@@ -9,6 +9,8 @@ const jwt = require('jsonwebtoken');
 const pool = require('./db');
 const { verificarToken, requerirRol } = require('./middleware/auth');
 
+process.on('unhandledRejection', (err) => console.error('[UNHANDLED_REJECTION]', err));
+
 const app = express();
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(cors());
@@ -641,8 +643,9 @@ app.post(
       return res.status(400).json({ error: 'El título del puesto es obligatorio' });
     }
 
-    const client = await pool.connect();
+    let client;
     try {
+      client = await pool.connect();
       await asegurarTablasSoporte();
       await client.query('BEGIN');
 
@@ -656,7 +659,7 @@ app.post(
         [codigoLimpio]
       );
       if (dup.rows.length) {
-        await client.query('ROLLBACK');
+        try { await client.query('ROLLBACK'); } catch (_) {}
         return res.status(409).json({ error: `El código de puesto "${codigoLimpio}" ya existe` });
       }
 
@@ -695,10 +698,10 @@ app.post(
         version_dp: versionInicial,
       });
     } catch (err) {
-      await client.query('ROLLBACK');
+      try { await client.query('ROLLBACK'); } catch (_) {}
       res.status(500).json({ error: err.message });
     } finally {
-      client.release();
+      if (client) client.release();
     }
   }
 );
@@ -855,8 +858,9 @@ app.post(
       });
     }
 
-    const client = await pool.connect();
+    let client;
     try {
+      client = await pool.connect();
       const dpRes = await client.query('SELECT codigo_dp, titulo_puesto FROM descripciones_puesto');
       await asegurarTablasSoporte();
       const areasRes = await client.query('SELECT codigo_area FROM areas');
@@ -1099,7 +1103,7 @@ app.post(
       try { await client.query('ROLLBACK'); } catch (_) {}
       res.status(500).json({ error: err.message });
     } finally {
-      client.release();
+      if (client) client.release();
     }
   }
 );
@@ -1120,9 +1124,10 @@ app.post(
     }
 
     const areaLimpia = String(codigo_area).trim();
-    const client = await pool.connect();
+    let client;
 
     try {
+      client = await pool.connect();
       await asegurarTablasSoporte();
       await client.query('BEGIN');
 
@@ -1131,7 +1136,7 @@ app.post(
         [codigo_dp]
       );
       if (!puestoRes.rows.length) {
-        await client.query('ROLLBACK');
+        try { await client.query('ROLLBACK'); } catch (_) {}
         return res.status(404).json({ error: 'Puesto no encontrado' });
       }
 
@@ -1140,7 +1145,7 @@ app.post(
         [areaLimpia]
       );
       if (!areaCheck.rows.length) {
-        await client.query('ROLLBACK');
+        try { await client.query('ROLLBACK'); } catch (_) {}
         return res.status(400).json({ error: `El código de área "${areaLimpia}" no existe en el catálogo de áreas` });
       }
 
@@ -1207,10 +1212,10 @@ app.post(
         version_dp: nuevaVersion,
       });
     } catch (err) {
-      await client.query('ROLLBACK');
+      try { await client.query('ROLLBACK'); } catch (_) {}
       res.status(500).json({ error: err.message });
     } finally {
-      client.release();
+      if (client) client.release();
     }
   }
 );
@@ -1235,8 +1240,9 @@ app.patch(
       });
     }
 
-    const client = await pool.connect();
+    let client;
     try {
+      client = await pool.connect();
       await asegurarTablasSoporte();
       await client.query('BEGIN');
 
@@ -1249,7 +1255,7 @@ app.patch(
       );
 
       if (!upd.rows.length) {
-        await client.query('ROLLBACK');
+        try { await client.query('ROLLBACK'); } catch (_) {}
         return res.status(404).json({ error: 'Función específica del área no encontrada' });
       }
 
@@ -1265,10 +1271,10 @@ app.patch(
       await client.query('COMMIT');
       res.json({ ...fila, version_dp: nuevaVersion });
     } catch (err) {
-      await client.query('ROLLBACK');
+      try { await client.query('ROLLBACK'); } catch (_) {}
       res.status(500).json({ error: err.message });
     } finally {
-      client.release();
+      if (client) client.release();
     }
   }
 );
@@ -1340,13 +1346,14 @@ app.patch(
       return res.status(400).json({ error: 'La decisión debe ser APROBADO o RECHAZADO' });
     }
 
-    const client = await pool.connect();
+    let client;
     try {
+      client = await pool.connect();
       await asegurarTablasSoporte();
       await client.query('BEGIN');
       const ccRes = await client.query('SELECT * FROM control_cambios_dp WHERE id = $1', [ccId]);
       if (!ccRes.rows.length) {
-        await client.query('ROLLBACK');
+        try { await client.query('ROLLBACK'); } catch (_) {}
         return res.status(404).json({ error: 'Solicitud de control de cambios no encontrada' });
       }
       const cc = ccRes.rows[0];
@@ -1374,10 +1381,10 @@ app.patch(
       await client.query('COMMIT');
       res.json({ ...updCc.rows[0], version_dp: nuevaVersion });
     } catch (err) {
-      await client.query('ROLLBACK');
+      try { await client.query('ROLLBACK'); } catch (_) {}
       res.status(500).json({ error: err.message });
     } finally {
-      client.release();
+      if (client) client.release();
     }
   }
 );
@@ -1398,8 +1405,9 @@ app.patch(
       return res.status(400).json({ error: 'Estatus debe ser APROBADA o RECHAZADA' });
     }
 
-    const client = await pool.connect();
+    let client;
     try {
+      client = await pool.connect();
       await asegurarTablasSoporte();
       await client.query('BEGIN');
       const activaFlag = estatus === 'APROBADA';
@@ -1413,7 +1421,7 @@ app.patch(
       );
 
       if (!upd.rows.length) {
-        await client.query('ROLLBACK');
+        try { await client.query('ROLLBACK'); } catch (_) {}
         return res.status(404).json({ error: 'Actividad no encontrada' });
       }
 
@@ -1429,10 +1437,10 @@ app.patch(
       await client.query('COMMIT');
       res.json({ ...act, version_dp: nuevaVersion });
     } catch (err) {
-      await client.query('ROLLBACK');
+      try { await client.query('ROLLBACK'); } catch (_) {}
       res.status(500).json({ error: err.message });
     } finally {
-      client.release();
+      if (client) client.release();
     }
   }
 );
@@ -1585,8 +1593,9 @@ app.post(
       return res.status(400).json({ error: 'id_empleado e items son obligatorios' });
     }
 
-    const client = await pool.connect();
+    let client;
     try {
+      client = await pool.connect();
       await asegurarTablasSoporte();
       await client.query('BEGIN');
       const empRes = await client.query(
@@ -1594,7 +1603,7 @@ app.post(
         [id_empleado]
       );
       if (!empRes.rows.length) {
-        await client.query('ROLLBACK');
+        try { await client.query('ROLLBACK'); } catch (_) {}
         return res.status(404).json({ error: 'Empleado no encontrado' });
       }
       const codigoDp = empRes.rows[0].codigo_dp;
@@ -1680,10 +1689,10 @@ app.post(
       await client.query('COMMIT');
       res.json({ ok: true, guardados: items.length, folio: folioAsignado, resumen: res8020 });
     } catch (err) {
-      await client.query('ROLLBACK');
+      try { await client.query('ROLLBACK'); } catch (_) {}
       res.status(500).json({ error: err.message });
     } finally {
-      client.release();
+      if (client) client.release();
     }
   }
 );
@@ -2188,12 +2197,13 @@ app.post('/api/public/paquete/:token/proponer-actividad', async (req, res) => {
   if (!token || !codigoDp) return res.status(400).json({ error: 'Token y código de puesto (DP) son requeridos.' });
   if (descripcion.length < 8) return res.status(400).json({ error: 'Describe la función específica con al menos 8 caracteres.' });
 
-  const client = await pool.connect();
+  let client;
   try {
+    client = await pool.connect();
     await client.query('BEGIN');
     const pRes = await client.query('SELECT * FROM paquetes_area_enlaces WHERE token = $1 AND activo = TRUE', [token]);
     if (!pRes.rows.length) {
-      await client.query('ROLLBACK');
+      try { await client.query('ROLLBACK'); } catch (_) {}
       return res.status(403).json({ error: 'Enlace no válido o cerrado.' });
     }
     const paq = pRes.rows[0];
@@ -2201,7 +2211,7 @@ app.post('/api/public/paquete/:token/proponer-actividad', async (req, res) => {
 
     const dpRes = await client.query('SELECT codigo_dp FROM descripciones_puesto WHERE codigo_dp = $1', [codigoDp]);
     if (!dpRes.rows.length) {
-      await client.query('ROLLBACK');
+      try { await client.query('ROLLBACK'); } catch (_) {}
       return res.status(404).json({ error: `El puesto ${codigoDp} no existe en el catálogo.` });
     }
 
@@ -2240,10 +2250,10 @@ app.post('/api/public/paquete/:token/proponer-actividad', async (req, res) => {
       }
     });
   } catch (err) {
-    await client.query('ROLLBACK');
+    try { await client.query('ROLLBACK'); } catch (_) {}
     res.status(500).json({ error: err.message });
   } finally {
-    client.release();
+    if (client) client.release();
   }
 });
 
@@ -2256,8 +2266,9 @@ app.post('/api/propuestas-area', verificarToken, requerirRol('SUPER_ADMIN', 'CON
   if (!codigoDp || !areaLimpia) return res.status(400).json({ error: 'Puesto (DP) y código de área son requeridos.' });
   if (descripcion.length < 8) return res.status(400).json({ error: 'Describe la función específica con al menos 8 caracteres.' });
 
-  const client = await pool.connect();
+  let client;
   try {
+    client = await pool.connect();
     await client.query('BEGIN');
     const gen = await generarCodigoFeaArea(client, areaLimpia);
 
@@ -2282,10 +2293,10 @@ app.post('/api/propuestas-area', verificarToken, requerirRol('SUPER_ADMIN', 'CON
     await client.query('COMMIT');
     res.status(201).json({ ok: true, actividad: ins.rows[0] });
   } catch (err) {
-    await client.query('ROLLBACK');
+    try { await client.query('ROLLBACK'); } catch (_) {}
     res.status(500).json({ error: err.message });
   } finally {
-    client.release();
+    if (client) client.release();
   }
 });
 
@@ -2336,12 +2347,13 @@ app.patch('/api/propuestas-area/:id', verificarToken, requerirRol('SUPER_ADMIN')
   const b = req.body || {};
   const accion = String(b.accion || 'APROBAR_AREA').trim().toUpperCase();
 
-  const client = await pool.connect();
+  let client;
   try {
+    client = await pool.connect();
     await client.query('BEGIN');
     const curRes = await client.query('SELECT * FROM area_dp_actividades WHERE id = $1', [idAct]);
     if (!curRes.rows.length) {
-      await client.query('ROLLBACK');
+      try { await client.query('ROLLBACK'); } catch (_) {}
       return res.status(404).json({ error: 'Propuesta no encontrada' });
     }
     const cur = curRes.rows[0];
@@ -2412,10 +2424,10 @@ app.patch('/api/propuestas-area/:id', verificarToken, requerirRol('SUPER_ADMIN')
     await client.query('COMMIT');
     res.json({ ok: true, estatus: 'APROBADA' });
   } catch (err) {
-    await client.query('ROLLBACK');
+    try { await client.query('ROLLBACK'); } catch (_) {}
     res.status(500).json({ error: err.message });
   } finally {
-    client.release();
+    if (client) client.release();
   }
 });
 
@@ -2440,8 +2452,9 @@ app.post('/api/cortes', verificarToken, requerirRol('SUPER_ADMIN'), async (req, 
   const periodo = String((req.body && req.body.periodo) || '').trim() || null;
   if (!titulo) return res.status(400).json({ error: 'Debes indicar el título del corte (ej. Evaluación Anual 2026).' });
 
-  const client = await pool.connect();
+  let client;
   try {
+    client = await pool.connect();
     await asegurarTablasSoporte();
     await client.query('BEGIN');
 
@@ -2485,10 +2498,10 @@ app.post('/api/cortes', verificarToken, requerirRol('SUPER_ADMIN'), async (req, 
     await client.query('COMMIT');
     res.json({ ok: true, corte: lote, paquetes_generados: creados });
   } catch (err) {
-    await client.query('ROLLBACK');
+    try { await client.query('ROLLBACK'); } catch (_) {}
     res.status(500).json({ error: err.message });
   } finally {
-    client.release();
+    if (client) client.release();
   }
 });
 
@@ -2719,19 +2732,20 @@ app.post('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) =>
     return res.status(400).json({ error: 'No se recibieron calificaciones de actividades.' });
   }
 
-  const client = await pool.connect();
+  let client;
   try {
+    client = await pool.connect();
     await client.query('BEGIN');
     const pRes = await client.query('SELECT * FROM paquetes_area_enlaces WHERE token = $1 AND activo = TRUE', [token]);
     if (!pRes.rows.length) {
-      await client.query('ROLLBACK');
+      try { await client.query('ROLLBACK'); } catch (_) {}
       return res.status(403).json({ error: 'Enlace no válido o cerrado.' });
     }
     const paq = pRes.rows[0];
 
     const empRes = await client.query('SELECT id_empleado, persona_id, codigo_dp, codigo_area FROM empleados WHERE id_empleado = $1 AND codigo_area = $2', [idEmp, paq.codigo_area]);
     if (!empRes.rows.length) {
-      await client.query('ROLLBACK');
+      try { await client.query('ROLLBACK'); } catch (_) {}
       return res.status(404).json({ error: 'Trabajador no encontrado en esta área.' });
     }
     const emp = empRes.rows[0];
@@ -2799,10 +2813,10 @@ app.post('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) =>
     await client.query('COMMIT');
     res.json({ ok: true, folio, evaluado_por: nombreEval, resumen: res8020 });
   } catch (err) {
-    await client.query('ROLLBACK');
+    try { await client.query('ROLLBACK'); } catch (_) {}
     res.status(500).json({ error: err.message });
   } finally {
-    client.release();
+    if (client) client.release();
   }
 });
 
@@ -3185,8 +3199,9 @@ app.get(
           return res.status(500).json({ error: 'Error validando credenciales de SUPER_ADMIN: ' + authErr.message });
         }
 
-        const client = await pool.connect();
+        let client;
         try {
+          client = await pool.connect();
           await asegurarTablasSoporte();
           await client.query('BEGIN');
 
@@ -3195,7 +3210,7 @@ app.get(
             [idEmp]
           );
           if (!empRes.rows.length) {
-            await client.query('ROLLBACK');
+            try { await client.query('ROLLBACK'); } catch (_) {}
             return res.status(404).json({ error: 'Trabajador no encontrado' });
           }
 
@@ -3223,7 +3238,7 @@ app.get(
           if (codigo_dp !== undefined) {
             const nuevoDp = String(codigo_dp || '').trim().toUpperCase();
             if (!nuevoDp) {
-              await client.query('ROLLBACK');
+              try { await client.query('ROLLBACK'); } catch (_) {}
               return res.status(400).json({ error: 'El código DP no puede quedar vacío' });
             }
             const dpCheck = await client.query(
@@ -3231,7 +3246,7 @@ app.get(
               [nuevoDp]
             );
             if (!dpCheck.rows.length) {
-              await client.query('ROLLBACK');
+              try { await client.query('ROLLBACK'); } catch (_) {}
               return res.status(400).json({ error: `El puesto "${nuevoDp}" no existe en descripciones_puesto` });
             }
             if (nuevoDp !== String(actual.codigo_dp || '').trim().toUpperCase()) {
@@ -3255,7 +3270,7 @@ app.get(
                 [nuevaArea]
               );
               if (!areaCheck.rows.length) {
-                await client.query('ROLLBACK');
+                try { await client.query('ROLLBACK'); } catch (_) {}
                 return res.status(400).json({ error: `El área "${nuevaArea}" no existe en el catálogo` });
               }
               if (nuevaArea !== String(actual.codigo_area || '').trim()) {
@@ -3300,7 +3315,7 @@ app.get(
             }
           }
           if (!sets.length && (!nuevoIdLimpio || nuevoIdLimpio === idEmp)) {
-            await client.query('ROLLBACK');
+            try { await client.query('ROLLBACK'); } catch (_) {}
             return res.json({ ok: true, sin_cambios: true });
           }
 
@@ -3323,10 +3338,10 @@ app.get(
           await client.query('COMMIT');
           res.json({ ok: true, id_empleado_vigente: idFinal, cambios });
         } catch (err) {
-          await client.query('ROLLBACK');
+          try { await client.query('ROLLBACK'); } catch (_) {}
           res.status(500).json({ error: err.message });
         } finally {
-          client.release();
+          if (client) client.release();
         }
       }
     );
@@ -4240,12 +4255,13 @@ app.put(
     if (!Array.isArray(b.perfil_actividades) || !b.perfil_actividades.length) {
       return res.status(400).json({ error: 'perfil_actividades es obligatorio.' });
     }
-    const client = await pool.connect();
+    let client;
     try {
+      client = await pool.connect();
       await client.query('BEGIN');
       const er = await client.query('SELECT id_empleado, persona_id, codigo_dp, codigo_area FROM empleados WHERE id_empleado = $1', [idEmp]);
       if (!er.rows.length) {
-        await client.query('ROLLBACK');
+        try { await client.query('ROLLBACK'); } catch (_) {}
         return res.status(404).json({ error: 'Trabajador no encontrado.' });
       }
       const emp = er.rows[0];
@@ -4254,10 +4270,10 @@ app.put(
       await client.query('COMMIT');
       res.json({ ok: true, guardadas: n });
     } catch (err) {
-      await client.query('ROLLBACK');
+      try { await client.query('ROLLBACK'); } catch (_) {}
       res.status(500).json({ error: err.message });
     } finally {
-      client.release();
+      if (client) client.release();
     }
   }
 );
