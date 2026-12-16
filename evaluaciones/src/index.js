@@ -1569,6 +1569,7 @@ app.get(
       } catch (_) {}
       res.json({ empleado: emp, area_activa: areaActiva || null, lote, actividades, folio_actual, perfil_memoria: { configurado: perfilMem.configurado, actualizado_en: perfilMem.actualizado_en, actualizado_por: perfilMem.actualizado_por } });
     } catch (err) {
+      console.error('[GET /api/empleados/:id_empleado/evaluacion]', req.params.id_empleado, err);
       res.status(500).json({ error: err.message });
     }
   }
@@ -2424,7 +2425,7 @@ app.get('/api/cortes', verificarToken, requerirRol('SUPER_ADMIN', 'CONSULTA_RRHH
     const r = await pool.query(`
       SELECT l.id, l.titulo, l.periodo, l.activo, l.creado_por, l.creado_en,
         (SELECT COUNT(*)::int FROM paquetes_area_enlaces p WHERE p.lote_id = l.id) AS total_areas,
-        (SELECT COUNT(DISTINCT f.id_empleado)::int FROM evaluaciones_folios f WHERE f.lote_id = l.id) AS total_evaluados
+        (SELECT COUNT(DISTINCT f.id_empleado)::int FROM evaluaciones_folios f WHERE f.lote_id = l.id::text) AS total_evaluados
       FROM lotes_evaluacion l
       ORDER BY l.id DESC
     `);
@@ -2512,7 +2513,7 @@ app.get('/api/cortes/:lote_id/paquetes', verificarToken, requerirRol('SUPER_ADMI
          WHERE e.codigo_area = p.codigo_area AND e.codigo_dp = 'DP_PEND') AS total_pendientes_dp,
         (SELECT COUNT(DISTINCT f.id_empleado)::int FROM evaluaciones_folios f
          JOIN empleados e2 ON e2.id_empleado = f.id_empleado
-         WHERE f.lote_id = p.lote_id AND e2.codigo_area = p.codigo_area) AS total_evaluados
+         WHERE f.lote_id = p.lote_id::text AND e2.codigo_area = p.codigo_area) AS total_evaluados
       FROM paquetes_area_enlaces p
       LEFT JOIN areas a ON a.codigo_area = p.codigo_area
       WHERE p.lote_id = $1
@@ -3039,7 +3040,7 @@ app.get(
           // Detalle de actividades evaluadas
           const detRes = await pool.query(
             `SELECT ed.id,
-                    COALESCE(ed.lote_id, 'SIN_LOTE') AS lote_key,
+                    COALESCE(ed.lote_id::text, 'SIN_LOTE') AS lote_key,
                     ed.lote_id,
                     ed.codigo_dp,
                     ed.codigo_actividad,
@@ -3149,6 +3150,7 @@ app.get(
             cambios: cambiosRes.rows,
           });
         } catch (err) {
+          console.error('[GET /api/empleados/:id_empleado/historial]', req.params.id_empleado, err);
           res.status(500).json({ error: err.message });
         }
       }
