@@ -9,6 +9,12 @@
 -- ------------------------------------------------------------------------------
 -- 1. RRHH MAESTRO: ÁREAS HOSPITALARIAS
 -- ------------------------------------------------------------------------------
+-- Columnas de correo que espera evaluaciones/src/index.js (directorio de areas y paquetes)
+ALTER TABLE rrhh_maestro.areas
+    ADD COLUMN IF NOT EXISTS correo_1 VARCHAR(150),
+    ADD COLUMN IF NOT EXISTS correo_2 VARCHAR(150),
+    ADD COLUMN IF NOT EXISTS correo_3 VARCHAR(150);
+
 INSERT INTO rrhh_maestro.areas (codigo_area, titulo_area, activa)
 VALUES
     ('CIR-GEN', 'CIRUGIA GENERAL', TRUE),
@@ -18,6 +24,12 @@ VALUES
     ('ADM-RH', 'RECURSOS HUMANOS Y ADMINISTRACION', TRUE)
 ON CONFLICT (codigo_area) DO UPDATE
 SET titulo_area = EXCLUDED.titulo_area, activa = EXCLUDED.activa;
+
+-- Correos ficticios (dominio .invalid, nunca enrutable)
+UPDATE rrhh_maestro.areas
+SET correo_1 = LOWER(REPLACE(codigo_area, '-', '')) || '.jefatura@ejemplo.invalid'
+WHERE codigo_area IN ('CIR-GEN', 'MED-INT', 'PED-ESP', 'ENF-HOSP', 'ADM-RH')
+  AND correo_1 IS NULL;
 
 -- ------------------------------------------------------------------------------
 -- 2. RRHH MAESTRO: DESCRIPCIONES DE PUESTO (DP / DPM)
