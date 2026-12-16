@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pre-Solicitud de Privilegios Médicos - HU</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css">
+<style>
+body { background-color: #f4f6f9; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; }
+.header-banner { background: linear-gradient(135deg, #0d6efd 0%, #0a58ca 100%); color: white; border-radius: 8px 8px 0 0; padding: 25px 20px; }
+.dpm-header { background-color: #0d6efd; color: white; font-weight: 700; font-size: 0.9rem; text-transform: uppercase; padding: 8px 12px; margin-top: 18px; border-radius: 4px; }
+.subcat-header { background-color: #f1f3f5; color: #495057; font-weight: 700; font-size: 0.8rem; text-transform: uppercase; padding: 6px 12px; margin-top: 8px; border-left: 3px solid #0d6efd; }
+.priv-item { padding: 8px 12px; border-bottom: 1px solid #f1f1f1; transition: background-color 0.15s ease-in-out; }
+.priv-item:hover { background-color: #f8f9fa; }
+.card-shadow { box-shadow: 0 4px 18px rgba(0, 0, 0, 0.08); }
+</style>
+</head>
+<body>
+
+<div class="container-fluid my-4" style="max-width: 920px;">
+<div class="card card-shadow border-0">
+<div class="header-banner">
+<div class="d-flex align-items-center justify-content-between">
+<div>
+<h4 class="m-0 fw-bold">Hospital Universitario "Dr. José Eleuterio González"</h4>
+<p class="m-0 mt-1 opacity-75 small">Universidad Autónoma de Nuevo León · Ventanilla de Pre-Registro de Privilegios Médicos</p>
+</div>
+<i class="bi bi-hospital fs-1 opacity-50"></i>
+</div>
+</div>
+
+<div class="card-body p-4">
+
+<div id="pantallaSeguridad" class="text-center py-5">
+<i class="bi bi-shield-lock-fill text-primary" style="font-size: 4rem;"></i>
+<h4 class="mt-3 text-dark fw-bold">Acceso Restringido</h4>
+<p class="text-muted small mb-4">Ingrese la clave de registro proporcionada en ventanilla<br>o recibida en su correo para iniciar su solicitud.</p>
+<div class="mx-auto" style="max-width: 280px;">
+<input type="text" id="inputCodigoSeguridad" class="form-control form-control-lg text-center fw-bold font-monospace text-uppercase mb-3" placeholder="CÓDIGO" onkeyup="if(event.key === 'Enter') window.validarCodigoAcceso()">
+<button type="button" class="btn btn-primary btn-lg w-100 fw-bold shadow-sm" onclick="window.validarCodigoAcceso()" id="btnValidarCodigo">
+<i class="bi bi-unlock-fill me-2"></i> Verificar Clave
+</button>
+<div id="alertaSeguridad" class="alert alert-danger mt-3 d-none fw-bold small p-2 shadow-sm"></div>
+<button type="button" id="btnAccesoDirectoSuperAdmin" class="btn btn-warning w-100 fw-bold shadow-sm mt-3 d-none" onclick="window.activarModoSuperAdminPreRegistro()">
+  <i class="bi bi-shield-check me-1"></i> Capturar Pre-Registro (SUPER_ADMIN)
+</button>
+</div>
+</div>
+
+<div id="pantallaFormularioPrincipal" class="d-none">
+<div id="bannerModoSuperAdmin" class="alert alert-warning border-warning d-none d-flex justify-content-between align-items-center py-2 px-3 mb-3 shadow-sm">
+  <span><i class="bi bi-shield-check text-dark me-2"></i><strong>Modo Captura Asistida (SUPER_ADMIN):</strong> Todos los departamentos y privilegios están habilitados para captura directa.</span>
+  <span class="badge bg-dark">SIN TOKEN</span>
+</div>
+<div id="bannerModoSuperAdmin" class="alert alert-warning border-warning d-none d-flex justify-content-between align-items-center py-2 px-3 mb-3 shadow-sm">
+  <span><i class="bi bi-shield-check text-dark me-2"></i><strong>Modo Captura Asistida (SUPER_ADMIN):</strong> Todos los departamentos y privilegios están habilitados para registro directo en ventanilla.</span>
+  <span class="badge bg-dark">SIN TOKEN</span>
+</div>
+<form id="formPreRegistroVentanilla" onsubmit="window.procesarEnvioCandidato(event)">
+<div class="d-flex align-items-center mb-3">
+<span class="badge rounded-circle bg-primary me-2 px-2 py-1">1</span>
+<h5 class="text-primary m-0 fw-bold">Datos de Identificación del Especialista</h5>
+</div>
+
+<div class="row g-3 mb-3">
+<div class="col-md-4">
+<label class="form-label fw-semibold small">Nombres: <span class="text-danger">*</span></label>
+<input type="text" class="form-control form-control-sm text-uppercase" id="regNombres" required>
+</div>
+<div class="col-md-4">
+<label class="form-label fw-semibold small">Apellido Paterno: <span class="text-danger">*</span></label>
+<input type="text" class="form-control form-control-sm text-uppercase" id="regApePat" required>
+</div>
+<div class="col-md-4">
+<label class="form-label fw-semibold small">Apellido Materno:</label>
+<input type="text" class="form-control form-control-sm text-uppercase" id="regApeMat">
+</div>
+<div class="col-md-4">
+<label class="form-label fw-semibold small">Fecha de Nacimiento: <span class="text-danger">*</span></label>
+<input type="date" class="form-control form-control-sm" id="regFechaNac" required>
+</div>
+<div class="col-md-4">
+<label class="form-label fw-semibold small">Estado Civil: <span class="text-danger">*</span></label>
+<select class="form-select form-select-sm" id="regEstadoCivil" required>
+<option value="">-- Seleccionar --</option>
+<option value="SOLTERO(A)">SOLTERO(A)</option>
+<option value="CASADO(A)">CASADO(A)</option>
+<option value="DIVORCIADO(A)">DIVORCIADO(A)</option>
+<option value="VIUDO(A)">VIUDO(A)</option>
+<option value="UNIÓN LIBRE">UNIÓN LIBRE</option>
+</select>
+</div>
+<div class="col-md-4">
+<label class="form-label fw-semibold small">Correo Electrónico: <span class="text-danger">*</span></label>
+<input type="email" class="form-control form-control-sm fw-bold" id="regCorreo" required>
+</div>
+</div>
+
+<div class="card bg-light border-0 p-3 mb-3 rounded-3">
+<h6 class="fw-bold text-secondary small mb-2"><i class="bi bi-geo-alt-fill me-1"></i> Domicilios y Teléfonos de Contacto</h6>
+<div class="row g-2">
+<div class="col-md-8">
+<label class="form-label fw-semibold extra-small mb-1">Dirección Particular: <span class="text-danger">*</span></label>
+<input type="text" class="form-control form-control-sm text-uppercase" id="regDirParticular" required>
+</div>
+<div class="col-md-4">
+<label class="form-label fw-semibold extra-small mb-1">Tel. Particular: <span class="text-danger">*</span></label>
+<input type="tel" class="form-control form-control-sm" id="regTelParticular" required>
+</div>
+<div class="col-md-8 mt-3">
+<label class="form-label fw-semibold extra-small mb-1">Dirección del Consultorio: <span class="text-muted fw-normal">(Opcional)</span></label>
+<input type="text" class="form-control form-control-sm text-uppercase" id="regDirConsultorio">
+</div>
+<div class="col-md-4 mt-3">
+<label class="form-label fw-semibold extra-small mb-1">Tel. Consultorio: <span class="text-muted fw-normal">(Opcional)</span></label>
+<input type="tel" class="form-control form-control-sm" id="regTelConsultorio">
+</div>
+<div class="col-md-4 mt-3">
+<label class="form-label fw-semibold extra-small mb-1">Tel. Celular / WhatsApp: <span class="text-danger">*</span></label>
+<input type="tel" class="form-control form-control-sm fw-bold border-primary" id="regTelefono" maxlength="10" pattern="[0-9]{10}" required>
+</div>
+
+<!-- SELECCIÓN DE TIPO DE RELACIÓN -->
+<div class="col-md-8 mt-3">
+<label class="form-label fw-semibold extra-small mb-0">Relación con el Hospital: <span class="text-danger">*</span></label>
+<div class="form-text mt-0 mb-1" style="font-size: 0.75rem; line-height: 1;">Indique el estatus actual de su relación laboral o proceso.</div>
+<select class="form-select form-select-sm" id="preTipoRelacion" onchange="window.evaluarRelacionHospitalaria()" required>
+<option value="">-- Seleccionar --</option>
+<option value="INTERNO">Médico INTERNO (Personal Activo)</option>
+<!-- 🔴 CORRECCIÓN: Externo agrupa las 3 opciones -->
+<option value="EXTERNO">Médico EXTERNO (Práctica Privada / SMUANL / Prof. Invitado)</option>
+<option value="PROCESO">EN PROCESO DE SELECCIÓN (Candidato sin # Empleado)</option>
+</select>
+</div>
+
+<div class="col-md-6 d-none mt-2" id="colSubRelacion">
+<label class="form-label fw-semibold extra-small mb-1">Dependencia / Adscripción / Destino: <span class="text-danger">*</span></label>
+<select class="form-select form-select-sm fw-bold border-primary" id="regRelHosp"></select>
+</div>
+<div class="col-md-6 d-none mt-2" id="divIdEmpleado">
+<label class="form-label fw-semibold extra-small mb-1">Número de Empleado UANL: <span class="text-danger">*</span></label>
+<input type="text" class="form-control form-control-sm font-monospace text-uppercase fw-bold" id="regIdEmpl">
+</div>
+</div>
+</div>
+
+<hr class="text-muted opacity-25 my-4">
+
+<div class="d-flex align-items-center justify-content-between mb-2">
+<div class="d-flex align-items-center">
+<span class="badge rounded-circle bg-primary me-2 px-2 py-1">2</span>
+<h5 class="text-primary m-0 fw-bold">Categorías de Privilegios Vigentes</h5>
+</div>
+<small class="text-muted fw-semibold" id="lblCantDpmSeleccionados">0 áreas</small>
+</div>
+<div class="form-text mt-0 mb-3 small text-muted">
+  <strong>Instrucciones:</strong> Haga clic en las categorías (servicios) a los que correspondan sus credenciales profesionales. Al seleccionarlas, se cargarán automáticamente en el <strong>Paso 3</strong> todos los procedimientos asociados para que pueda marcar, uno por uno, las funciones que desea solicitar.
+</div>
+<div class="mb-4" id="contenedorCheckboxesDPM" style="max-height: 320px; overflow-y: auto; overflow-x: hidden; padding-right: 5px;"></div>
+
+<hr class="text-muted opacity-25 my-4">
+
+<div class="d-flex align-items-center justify-content-between mb-3">
+<div class="d-flex align-items-center">
+<span class="badge rounded-circle bg-primary me-2 px-2 py-1">3</span>
+<h5 class="text-primary m-0 fw-bold">Catálogo de Privilegios Solicitados</h5>
+</div>
+<div id="contadorSeleccionados" class="badge bg-secondary font-monospace fs-6">0 seleccionados</div>
+</div>
+<div class="mb-2 d-none" id="contenedorFiltro">
+<input type="text" class="form-control form-control-sm" id="inputFiltroPrivilegio" placeholder="🔍 Filtrar..." onkeyup="window.filtrarProcedimientosPantalla()">
+</div>
+<div id="contenedorProcedimientos" class="border rounded p-3 bg-white mb-4" style="max-height: 380px; overflow-y: auto;"></div>
+
+<div class="card bg-light border-0 p-3 mb-4 rounded-3">
+<div class="d-flex align-items-center mb-2">
+<span class="badge bg-dark me-2">4</span>
+<h6 class="fw-bold m-0 text-dark">Título de Privilegios Solicitados <span class="text-danger">*</span></h6>
+</div>
+<div class="form-text mt-0 mb-3 small text-muted">
+<strong>Instrucciones:</strong> Indique el título oficial de los privilegios que solicita, tal como aparecerá en su dictamen final.<br>
+<em>Ejemplos: "PRIVILEGIOS CLÍNICO-QUIRÚRGICOS EN TRAUMATOLOGÍA Y ORTOPEDIA" o "PRIVILEGIOS MÉDICOS EN PEDIATRÍA".</em>
+</div>
+<textarea class="form-control form-control-sm text-uppercase font-monospace border-primary" id="regPrivSolicitadosText" rows="2" required></textarea>
+</div>
+
+<button type="submit" class="btn btn-success btn-lg w-100 fw-bold shadow-sm" id="btnGuardarCandidato">
+<i class="bi bi-send-check me-2"></i> Guardar Solicitud de Privilegios
+</button>
+</form>
+</div>
+
+<div id="pantallaExitoImpresion" class="d-none text-center py-5">
+<i class="bi bi-check-circle-fill text-success" style="font-size: 4.5rem;"></i>
+<h3 class="fw-bold text-dark mt-3">¡Pre-Registro Enviado Exitosamente!</h3>
+<p class="text-muted fs-5 mb-4">Folio Asignado: <strong id="lblFolioGenerado" class="text-primary font-monospace px-2 py-1 bg-light rounded">ESP-2026-000</strong></p>
+<div class="alert alert-success border-success border-opacity-25 bg-success bg-opacity-10 text-dark mx-auto shadow-sm" style="max-width: 550px; text-align: left;">
+<div class="d-flex">
+<i class="bi bi-info-circle-fill text-success fs-4 me-3 mt-1"></i>
+<div>
+<strong>Su información ha sido enviada al departamento de Calidad.</strong><br>
+<span class="small">El enlace de invitación que utilizó ha sido desactivado por seguridad. Por favor, acuda a la ventanilla de Recursos Humanos para recibir su formato oficial impreso.</span>
+</div>
+</div>
+</div>
+</div>
+
+</div>
+</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+
+<script>
+window.PRE_REGISTRO_VARS = { TOKEN_UTILIZADO: null, DPM_PERMITIDOS: null, DB_SERVICIOS: [], DB_PROCEDIMIENTOS: [], CARRITO: new Set(), ULTIMO_FOLIO: null };
+
+window.validarCodigoAcceso = function() {
+  var inputRaw = document.getElementById('inputCodigoSeguridad').value || '';
+  var input = inputRaw.replace(/\s+/g, '').trim().toUpperCase(); 
+  var alerta = document.getElementById('alertaSeguridad');
+  var btn = document.getElementById('btnValidarCodigo');
+  if (!input) return;
+
+  btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span> Autorizando...';
+  btn.disabled = true; alerta.classList.add('d-none');
+  google.script.run.withSuccessHandler(function(res) {
+    if (res && res.valido) {
+      window.PRE_REGISTRO_VARS.TOKEN_UTILIZADO = input; 
+      setTimeout(function() {
+        document.getElementById('pantallaSeguridad').classList.add('d-none');
+        document.getElementById('pantallaFormularioPrincipal').classList.remove('d-none');
+        if (res.tipo === 'ADMIN_ASISTIDO') {
+          var bAdmin = document.getElementById('bannerModoSuperAdmin');
+          if (bAdmin) bAdmin.classList.remove('d-none');
+        }
+        if (res.tipo === 'ADMIN_ASISTIDO') {
+          var bAdmin = document.getElementById('bannerModoSuperAdmin');
+          if (bAdmin) bAdmin.classList.remove('d-none');
+        }
+        if (res.tipo === 'TOKEN_CORREO' && res.correo) {
+          var inputCorreo = document.getElementById('regCorreo');
+          if (inputCorreo) inputCorreo.value = res.correo;
+          if (res.dpmPermitidos) window.PRE_REGISTRO_VARS.DPM_PERMITIDOS = res.dpmPermitidos.split(',').map(function(d){ return d.trim().toUpperCase(); });
+        }
+        if (window.PRE_REGISTRO_VARS.DB_SERVICIOS.length === 0) window.cargarCatalogosVentanilla();
+      }, 500); 
+    } else {
+      btn.innerHTML = '<i class="bi bi-unlock-fill me-2"></i> Verificar Clave';
+      btn.disabled = false; alerta.innerHTML = '<i class="bi bi-exclamation-triangle-fill me-1"></i> ' + (res ? res.mensaje : 'Clave no válida'); alerta.classList.remove('d-none');
+    }
+  }).withFailureHandler(function(err) {
+    btn.disabled = false; alerta.innerHTML = '<i class="bi bi-x-octagon-fill me-1"></i> Error: ' + err.message; alerta.classList.remove('d-none');
+  }).verificarTokenMagicoBackend(input); 
+};
+
+window.inicializarFormularioPreRegistro = function() {
+  if (typeof google !== 'undefined' && google.script && google.script.url) {
+    google.script.url.getLocation(function(loc) {
+      if (loc && loc.parameter && loc.parameter.token) {
+        var el = document.getElementById('inputCodigoSeguridad');
+        if (el) { el.value = loc.parameter.token; window.validarCodigoAcceso(); }
+      }
+    });
+  }
+  setTimeout(function() {
+    var el = document.getElementById('inputCodigoSeguridad');
+    if (el && !el.value) {
+      var urlParams = new URLSearchParams(window.location.search);
+      if (urlParams.get('modo') === 'admin') { el.value = 'ADMIN_ASISTIDO'; window.validarCodigoAcceso(); }
+      else if (urlParams.get('token')) { el.value = urlParams.get('token'); window.validarCodigoAcceso(); }
+    }
+  }, 500);
+};
+
+window.esSesionSuperAdminActiva = function() {
+  try {
+    if (window.USUARIO_ACTUAL && String(window.USUARIO_ACTUAL.rol || '').toUpperCase() === 'SUPER_ADMIN') return true;
+    var s = JSON.parse(sessionStorage.getItem('SESION_PRIVILEGIOS') || '{}');
+    if (s && String(s.rol || '').toUpperCase() === 'SUPER_ADMIN') return true;
+  } catch (e) {}
+  return false;
+};
+
+window.activarModoSuperAdminPreRegistro = function() {
+  var el = document.getElementById('inputCodigoSeguridad');
+  if (el) {
+    el.value = 'ADMIN_ASISTIDO';
+    window.validarCodigoAcceso();
+  }
+};
+
+document.addEventListener('DOMContentLoaded', window.inicializarFormularioPreRegistro);
+setTimeout(function() {
+  if (window.esSesionSuperAdminActiva()) {
+    var btnSA = document.getElementById('btnAccesoDirectoSuperAdmin');
+    if (btnSA) btnSA.classList.remove('d-none');
+    var pSeg = document.getElementById('pantallaSeguridad');
+    if (pSeg && !pSeg.classList.contains('d-none')) {
+      window.activarModoSuperAdminPreRegistro();
+    }
+  }
+}, 400);
+
+window.escapeHTML_Pre = function(str) { return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;'); };
+
+window.evaluarRelacionHospitalaria = function() {
+  var tipo = document.getElementById('preTipoRelacion').value;
+  var selectSub = document.getElementById('regRelHosp');
+  var inputId = document.getElementById('regIdEmpl');
+  
+  if (tipo === 'INTERNO') {
+    document.getElementById('colSubRelacion').classList.remove('d-none');
+    selectSub.innerHTML = '<option value="">-- Seleccionar --</option><option value="HU">Hospital Universitario (HU)</option><option value="FAC">Facultad de Medicina (FAC)</option>';
+    selectSub.required = true; 
+    document.getElementById('divIdEmpleado').classList.remove('d-none'); 
+    inputId.required = true;
+    if (inputId.value === 'N/A' || inputId.value === 'NA' || inputId.value === 'PENDIENTE') inputId.value = '';
+  } else if (tipo === 'EXTERNO') {
+    // 🔴 CORRECCIÓN: Profesor Invitado aparece aquí como una de las 3 opciones de externos
+    document.getElementById('colSubRelacion').classList.remove('d-none');
+    selectSub.innerHTML = '<option value="">-- Seleccionar --</option><option value="EXT">Práctica Privada (EXT)</option><option value="SMUANL">Servicios Médicos (SMUANL)</option><option value="PROFESOR_INVITADO">Profesor Invitado (INV)</option>';
+    selectSub.required = true; 
+    document.getElementById('divIdEmpleado').classList.add('d-none'); 
+    inputId.required = false; 
+    inputId.value = 'N/A';
+  } else if (tipo === 'PROCESO') {
+    document.getElementById('colSubRelacion').classList.remove('d-none');
+    selectSub.innerHTML = '<option value="">-- Seleccionar Destino --</option><option value="PROCESO_HU">En Proceso de Selección (HU)</option><option value="PROCESO_FAC">En Proceso de Selección (FAC)</option>';
+    selectSub.required = true; 
+    document.getElementById('divIdEmpleado').classList.add('d-none'); 
+    inputId.required = false; 
+    inputId.value = 'PENDIENTE';
+  } else {
+    document.getElementById('colSubRelacion').classList.add('d-none'); 
+    document.getElementById('divIdEmpleado').classList.add('d-none');
+    selectSub.required = false; 
+    inputId.required = false;
+  }
+};
+
+window.cargarCatalogosVentanilla = function() {
+  document.getElementById('contenedorCheckboxesDPM').innerHTML = '<p class="text-muted text-center m-0 py-3"><span class="spinner-border spinner-border-sm me-2"></span> Cargando catálogo...</p>';
+  google.script.run.withSuccessHandler(function(res) {
+    if (res && res.exito) {
+      window.PRE_REGISTRO_VARS.DB_SERVICIOS = res.servicios || [];
+      window.PRE_REGISTRO_VARS.DB_PROCEDIMIENTOS = res.procedimientos || [];
+      window.poblarCheckboxesDepartamentos();
+    }
+  }).obtenerCatalogosPreRegistroBackend();
+};
+
+window.poblarCheckboxesDepartamentos = function() {
+  var contenedor = document.getElementById('contenedorCheckboxesDPM');
+  var html = '<div class="row g-3">';
+  window.PRE_REGISTRO_VARS.DB_SERVICIOS.forEach(function(s) {
+    var dId = window.escapeHTML_Pre(s.depId);
+    var estaPermitido = (!window.PRE_REGISTRO_VARS.DPM_PERMITIDOS) || window.PRE_REGISTRO_VARS.DPM_PERMITIDOS.indexOf(dId.toUpperCase()) !== -1;
+    if (estaPermitido) {
+      html += `<div class="col-md-6"><input type="checkbox" class="btn-check chk-dpm-seleccion" id="dpm_${dId}" value="${dId}" data-nombre="${window.escapeHTML_Pre(s.dpmNombre)}" autocomplete="off" onchange="window.renderizarProcedimientosMultiDPM()">
+      <label class="btn btn-outline-primary w-100 text-start fw-bold shadow-sm p-3 h-100 d-flex align-items-center" for="dpm_${dId}">
+      <span class="badge bg-light text-primary border border-primary font-monospace me-3 fs-6 shadow-sm">${dId}</span><span class="text-wrap">${window.escapeHTML_Pre(s.dpmNombre)}</span></label></div>`;
+    }
+  });
+  html += '</div>';
+  contenedor.innerHTML = html;
+};
+
+window.renderizarProcedimientosMultiDPM = function() {
+  var chksDpm = document.getElementById('contenedorCheckboxesDPM').querySelectorAll('input[type="checkbox"]');
+  var seleccionadosDPM = []; chksDpm.forEach(function(c) { if(c.checked) seleccionadosDPM.push(c.value); });
+  document.getElementById('lblCantDpmSeleccionados').textContent = seleccionadosDPM.length + ' área(s)';
+  var contenedor = document.getElementById('contenedorProcedimientos');
+  if (seleccionadosDPM.length === 0) { window.PRE_REGISTRO_VARS.CARRITO.clear(); window.actualizarContadorBadge(); contenedor.innerHTML = ''; return; }
+
+  var filtrados = window.PRE_REGISTRO_VARS.DB_PROCEDIMIENTOS.filter(function(p) { return seleccionadosDPM.indexOf(p.depId) !== -1; });
+  var ag = {};
+  filtrados.forEach(function(p) {
+    if (!ag[p.depId]) ag[p.depId] = {};
+    if (!ag[p.depId][p.subcategoria]) ag[p.depId][p.subcategoria] = [];
+    ag[p.depId][p.subcategoria].push(p);
+  });
+
+  var html = '';
+  for (var dpmKey in ag) {
+    var sObj = window.PRE_REGISTRO_VARS.DB_SERVICIOS.find(function(s) { return s.depId === dpmKey; });
+    html += '<div class="dpm-header shadow-sm"><i class="bi bi-hospital me-2"></i>[' + dpmKey + '] ' + window.escapeHTML_Pre(sObj.dpmNombre) + '</div>';
+    for (var sub in ag[dpmKey]) {
+      html += '<div class="subcat-header">' + window.escapeHTML_Pre(sub) + '</div>';
+      ag[dpmKey][sub].forEach(function(p) {
+        var v = window.escapeHTML_Pre(p.codigoP) + '|' + window.escapeHTML_Pre(p.privilegio) + '|' + window.escapeHTML_Pre(p.depId) + '|' + window.escapeHTML_Pre(p.subcategoria);
+        var activo = window.PRE_REGISTRO_VARS.CARRITO.has(v);
+        html += `<div class="priv-item item-procedimiento py-2" data-texto="${p.codigoP} ${p.privilegio}">
+        <div class="d-flex justify-content-between align-items-center">
+        <div><span class="badge bg-secondary font-monospace me-2">${p.codigoP}</span><span class="fw-semibold text-dark small">${p.privilegio}</span></div>
+        <button type="button" class="btn btn-sm ${activo ? 'btn-success active' : 'btn-outline-secondary'} px-3 py-1 fw-bold btn-toggle-priv" data-val="${v}" onclick="window.togglePrivilegioDirecto(this)">
+        ${activo ? '✓ SELECCIONADO' : '+ SELECCIONAR'}
+        </button></div></div>`;
+      });
+    }
+  }
+  contenedor.innerHTML = html; window.actualizarContadorBadge(); document.getElementById('contenedorFiltro').classList.remove('d-none');
+};
+
+window.togglePrivilegioDirecto = function(btn) {
+  var val = btn.getAttribute('data-val');
+  if (window.PRE_REGISTRO_VARS.CARRITO.has(val)) { window.PRE_REGISTRO_VARS.CARRITO.delete(val); btn.className = 'btn btn-sm btn-outline-secondary px-3 py-1 fw-bold btn-toggle-priv'; btn.textContent = '+ SELECCIONAR'; } 
+  else { window.PRE_REGISTRO_VARS.CARRITO.add(val); btn.className = 'btn btn-sm btn-success active px-3 py-1 fw-bold btn-toggle-priv'; btn.textContent = '✓ SELECCIONADO'; }
+  window.actualizarContadorBadge();
+};
+
+window.actualizarContadorBadge = function() {
+  document.getElementById('contadorSeleccionados').textContent = window.PRE_REGISTRO_VARS.CARRITO.size + ' seleccionados';
+};
+
+window.filtrarProcedimientosPantalla = function() {
+  var txt = document.getElementById('inputFiltroPrivilegio').value.toLowerCase().trim();
+  document.querySelectorAll('.item-procedimiento').forEach(function(item) {
+    item.style.display = item.getAttribute('data-texto').toLowerCase().indexOf(txt) !== -1 ? 'block' : 'none';
+  });
+};
+
+window.procesarEnvioCandidato = function(e) {
+  e.preventDefault();
+
+  var seleccionadosPrivs = Array.from(window.PRE_REGISTRO_VARS.CARRITO);
+  if (seleccionadosPrivs.length === 0) return alert("Debe seleccionar al menos un procedimiento.");
+  var confirmacion = confirm("¿Está seguro de enviar la información?\n\nUna vez enviada, el enlace con el que accedió dejará de ser útil y no podrá modificar sus respuestas.");
+  if (!confirmacion) return;
+
+  var chksDpm = document.getElementById('contenedorCheckboxesDPM').querySelectorAll('input[type="checkbox"]');
+  var dpmSeleccionados = []; var dpmNombres = [];
+  chksDpm.forEach(function(c) { if(c.checked) { dpmSeleccionados.push(c.value); dpmNombres.push(c.getAttribute('data-nombre')); } });
+
+  var paqueteDatos = {
+    nombres: document.getElementById('regNombres').value.trim().toUpperCase(),
+    apePat: document.getElementById('regApePat').value.trim().toUpperCase(),
+    apeMat: document.getElementById('regApeMat').value.trim().toUpperCase(),
+    fechaNac: document.getElementById('regFechaNac').value,
+    idEmpl: document.getElementById('regIdEmpl').value.trim().toUpperCase() || 'PENDIENTE',
+    telefono: document.getElementById('regTelefono').value,
+    correo: document.getElementById('regCorreo').value.trim(),
+    estadoCivil: document.getElementById('regEstadoCivil').value,
+    dirConsultorio: document.getElementById('regDirConsultorio').value.trim().toUpperCase(),
+    telConsultorio: document.getElementById('regTelConsultorio').value.trim(),
+    dirParticular: document.getElementById('regDirParticular').value.trim().toUpperCase(),
+    telParticular: document.getElementById('regTelParticular').value.trim(),
+    tipoRelacion: document.getElementById('preTipoRelacion').value,
+    relHosp: document.getElementById('regRelHosp').value, 
+    depSolicitado: dpmSeleccionados.join(', '), 
+    dpmInstitucional: dpmNombres.join(' / '), 
+    privSolicitadosCarta: document.getElementById('regPrivSolicitadosText').value.trim().toUpperCase(), 
+    privilegiosList: seleccionadosPrivs,
+    tokenUtilizado: window.PRE_REGISTRO_VARS.TOKEN_UTILIZADO 
+  };
+
+  var btn = document.getElementById('btnGuardarCandidato');
+  btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span> Enviando información...';
+
+  google.script.run
+    .withSuccessHandler(function(res) {
+      if (res && res.exito) {
+        document.getElementById('pantallaFormularioPrincipal').classList.add('d-none');
+        document.getElementById('pantallaExitoImpresion').classList.remove('d-none');
+        document.getElementById('lblFolioGenerado').textContent = res.folio;
+      } else {
+        btn.disabled = false; btn.innerHTML = '<i class="bi bi-send-check me-2"></i> Reintentar';
+        alert("Error: " + (res.mensaje || "Desconocido"));
+      }
+    })
+    .withFailureHandler(function(err) {
+      btn.disabled = false; btn.innerHTML = '<i class="bi bi-send-check me-2"></i> Reintentar';
+      alert("Error de conexión con el servidor: " + err.message);
+    })
+    .guardarPreRegistroBackend(paqueteDatos);
+};
+</script>
+</body>
+</html>

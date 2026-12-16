@@ -1,0 +1,257 @@
+const express = require("express");
+const cors = require("cors");
+const fs = require("fs");
+const path = require("path");
+const helmet = require("helmet");
+const rateLimit = require("express-rate-limit");
+const jwt = require("jsonwebtoken");
+require("dotenv").config();
+
+const { pool } = require("./db");
+const { router: authRouter, JWT_SECRET, COOKIE_NAME, sesionesActivas, bloqueosActivas, obtenerPermisosRol, consultarEstadoSistema, esPeticionExterna } = require("./routes/auth");
+const medicosRouter = require("./routes/medicos");
+const comiteRouter = require("./routes/comite");
+const preregistroRouter = require("./routes/preregistro");
+const portalRouter = require("./routes/portal");
+const adminRouter = require("./routes/admin");
+const { iniciarCronJobs, ejecutarRobotVigilanciaDiaria } = require("./robot");
+
+const app = express();
+const PORT = Number(process.env.PORT || 3000);
+const VIEWS_DIR = path.join(__dirname, "views");
+const EXPEDIENTES_DIR = path.join(__dirname, "expedientes");
+
+app.set("trust proxy", 1);
+app.use(helmet({ contentSecurityPolicy: false, crossOriginOpenerPolicy: false }));
+app.use(cors());
+app.use(express.json({ limit: "100mb" }));
+app.use(express.urlencoded({ extended: true, limit: "100mb" }));
+
+const authLimiter = rateLimit({
+  windowMs: 3 * 60 * 1000,
+  max: 20,
+  skipSuccessfulRequests: true,
+  validate: false,
+  message: { autenticado: false, exito: false, mensaje: "Demasiados intentos de seguridad. Intente de nuevo en 3 minutos." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+function leerCookie(req, nombre) {
+  const raw = req.headers.cookie;
+  if (!raw) return null;
+  for (const parte of raw.split(";")) {
+    const [k, ...v] = parte.trim().split("=");
+    if (k === nombre) return decodeURIComponent(v.join("="));
+  }
+  return null;
+}
+
+// 🛡️ MIDDLEWARE: PROTECCIÓN Y SESIÓN ÚNICA ESTRICTA
+function verificarJWT(req, res, next) {
+  const authHeader = req.headers.authorization;
+  const token =
+    leerCookie(req, COOKIE_NAME) ||
+    (authHeader && authHeader.split(" ")[1]) ||
+    req.query.token;
+
+  if (!token) {
+    return res.status(401).json({ exito: false, mensaje: "Acceso denegado: Sesión no iniciada." });
+  }
+
+  jwt.verify(token, JWT_SECRET, async (err, user) => {
+    if (err) {
+      return res.status(403).json({ exito: false, mensaje: "Sesión expirada o token inválido." });
+    }
+    
+    // Validar bloqueo activo y Sesión Única Estricta
+    if (user.correo) {
+      const blq = bloqueosActivas.get(user.correo);
+      if (blq && blq.hasta > Date.now()) {
+        sesionesActivas.delete(user.correo);
+        res.clearCookie(COOKIE_NAME, { path: "/" });
+        return res.status(403).json({ exito: false, mensaje: "CUENTA_BLOQUEADA_TEMPORALMENTE" });
+      }
+      if (user.sessionId) {
+        const activeId = sesionesActivas.get(user.correo);
+        if (activeId && activeId !== user.sessionId) {
+          res.clearCookie(COOKIE_NAME, { path: "/" });
+          return res.status(403).json({ exito: false, mensaje: "DUPLICATED_SESSION" });
+        }
+        if (!activeId) sesionesActivas.set(user.correo, user.sessionId);
+      }
+    }
+
+    const estApi = await consultarEstadoSistema();
+    if (!estApi.accesoExternoActivo && esPeticionExterna(req)) {
+      if (user.correo) sesionesActivas.delete(user.correo);
+      res.clearCookie(COOKIE_NAME, { path: "/" });
+      return res.status(403).json({ exito: false, mensaje: "ACCESO_EXTERNO_SUSPENDIDO" });
+    }
+    req.usuarioSesion = user;
+    req.tokenActivo = token;
+    next();
+  });
+}
+
+app.use(express.static(path.join(__dirname, "public")));
+app.use("/api/auth/login", authLimiter);
+app.use("/api/auth/verificar-2fa", authLimiter);
+app.use("/api/auth/recuperar-solicitar", authLimiter);
+app.use("/api/auth/recuperar-confirmar", authLimiter);
+
+function renderizarVistaGAS(nombreArchivo) {
+  const candidatos = fs.existsSync(VIEWS_DIR) ? fs.readdirSync(VIEWS_DIR) : [];
+  const resolverArchivo = (nombre) => {
+    const limpio = nombre.replace(/\.html$/i, "");
+    const match = candidatos.find((f) => f.toLowerCase() === `${limpio.toLowerCase()}.html`);
+    if (!match) return null;
+    return fs.readFileSync(path.join(VIEWS_DIR, match), "utf8");
+  };
+
+  let html = resolverArchivo(nombreArchivo);
+  if (!html) return `<h1>Falta vista ${nombreArchivo}</h1>`;
+
+  let iteraciones = 0;
+  while (/<\?!=\s*include\(['"]([^'"]+)['"]\);?\s*\?>/.test(html) && iteraciones < 10) {
+    html = html.replace(/<\?!=\s*include\(['"]([^'"]+)['"]\);?\s*\?>/g, (_, incName) => {
+      const contenido = resolverArchivo(incName);
+      return contenido !== null ? contenido : `<!-- Falta componente: ${incName}.html -->`;
+    });
+    iteraciones++;
+  }
+
+  const scriptsInyectados = '  <script src="/api-bridge.js"></script>\n  <script src="/auth-2fa-ui.js"></script>\n</head>';
+  if (html.includes("</head>")) {
+    html = html.replace("</head>", scriptsInyectados);
+  }
+  return html;
+}
+
+app.get("/", (req, res) => res.send(renderizarVistaGAS("Index")));
+app.get("/preregistro.html", (req, res) => res.send(renderizarVistaGAS("Form_Preregistro")));
+
+app.use("/api/ia", verificarJWT, require("./routes/ia"));
+
+app.get("/api/estado", async (req, res) => {
+  try {
+    const result = await pool.query("SELECT NOW() AS hora, current_database() AS bd");
+    res.json({ estatus: "API Segura Activa 🚀", baseDatos: result.rows[0].bd, hora: result.rows[0].hora });
+  } catch (err) {
+    res.status(500).json({ estatus: "ERROR_BD", mensaje: err.message });
+  }
+});
+
+// Visor de expedientes protegido
+app.get("/expedientes/:carpeta", verificarJWT, (req, res, next) => {
+  const carpetaSeguro = path.basename(req.params.carpeta);
+  const rutaCarpeta = path.join(EXPEDIENTES_DIR, carpetaSeguro);
+  if (!fs.existsSync(rutaCarpeta) || !fs.statSync(rutaCarpeta).isDirectory()) return next();
+
+  const listarArchivos = (dir, rel = "") => {
+    let items = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      const relPath = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        items = items.concat(listarArchivos(fullPath, relPath));
+      } else {
+        const encodedSub = relPath.split("/").map(encodeURIComponent).join("/");
+        items.push({
+          nombre: relPath,
+          url: `/expedientes/${encodeURIComponent(carpetaSeguro)}/${encodedSub}?token=${encodeURIComponent(req.tokenActivo)}`,
+        });
+      }
+    }
+    return items;
+  };
+
+  const archivos = listarArchivos(rutaCarpeta);
+  const filas = archivos.length
+    ? archivos.map((a) => `<li><a href="${a.url}" target="_blank">📄 ${a.nombre}</a></li>`).join("")
+    : "<li><em>Esta carpeta aún no contiene documentos PDF.</em></li>";
+
+  res.send(`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>${carpetaSeguro}</title>
+    <style>body{font-family:sans-serif;background:#f4f6f9;padding:30px;} .box{max-width:750px;margin:auto;background:#fff;padding:25px;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.08);} li{padding:8px 0;border-bottom:1px solid #eee;} a{text-decoration:none;color:#0d6efd;font-weight:bold;}</style>
+    </head><body><div class="box"><h3>📂 Expediente Digital: ${carpetaSeguro}</h3><ul>${filas}</ul></div></body></html>`);
+});
+
+app.use("/expedientes", verificarJWT, express.static(EXPEDIENTES_DIR));
+
+
+function exigirModuloRol(moduloRequerido) {
+  return async (req, res, next) => {
+    try {
+      const rol = String((req.usuarioSesion && req.usuarioSesion.rol) || "").trim().toUpperCase();
+      if (rol === "SUPER_ADMIN") return next();
+      const perms = await obtenerPermisosRol(rol);
+      if (Array.isArray(perms.modulosPermitidos) && perms.modulosPermitidos.includes(moduloRequerido)) {
+        return next();
+      }
+      return res.status(403).json({ exito: false, mensaje: "Acceso denegado: Su rol (" + rol + ") no tiene permiso en este módulo." });
+    } catch (e) {
+      return res.status(403).json({ exito: false, mensaje: "Acceso denegado." });
+    }
+  };
+}
+
+app.use("/api/auth", authRouter);
+app.use("/api/migracion-sgc", verificarJWT, require("./routes/candidatos_sgc"));
+app.use("/api/medicos", verificarJWT, async (req, res, next) => {
+  const rol = String((req.usuarioSesion && req.usuarioSesion.rol) || "").trim().toUpperCase();
+  if (rol !== "SUPER_ADMIN") {
+    const rutasAuditoria = ["/inventario/auditoria", "/auditoria/guardar", "/auditoria/guardar-documento", "/historial/cambios"];
+    if (rutasAuditoria.includes(req.path) || /^\/[^/]+\/auditoria$/.test(req.path)) {
+      const perms = await obtenerPermisosRol(rol);
+      if (!perms.modulosPermitidos.includes("auditoria")) {
+        return res.status(403).json({ exito: false, mensaje: "Acceso denegado: Su rol no tiene permiso en Auditoría." });
+      }
+    }
+  }
+  next();
+}, medicosRouter);
+app.use("/api/comite", verificarJWT, exigirModuloRol("comite"), comiteRouter);
+const publicPreregLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  max: 15,
+  validate: false,
+  message: { valido: false, exito: false, mensaje: "Demasiados intentos. Intente nuevamente en 5 minutos." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+app.use("/api/preregistro/verificar-token", publicPreregLimiter);
+app.use("/api/preregistro/guardar", publicPreregLimiter);
+app.use(
+  "/api/preregistro",
+  (req, res, next) => {
+    const rutasPublicas = ["/verificar-token", "/catalogos", "/guardar"];
+    if (rutasPublicas.includes(req.path)) {
+      const tok = leerCookie(req, COOKIE_NAME);
+      if (tok) {
+        try {
+          req.usuarioSesion = jwt.verify(tok, JWT_SECRET);
+        } catch (e) {}
+      }
+      return next();
+    }
+    return verificarJWT(req, res, next);
+  },
+  preregistroRouter
+);
+app.use("/api/portal", portalRouter);
+app.use("/api/admin", verificarJWT, adminRouter);
+
+app.post("/api/robot/ejecutar", verificarJWT, exigirModuloRol("admin"), async (req, res) => {
+  try {
+    const resultado = await ejecutarRobotVigilanciaDiaria(req.body.enviarCorreo !== false);
+    res.json(resultado);
+  } catch (err) {
+    res.status(500).json({ exito: false, mensaje: err.message });
+  }
+});
+
+iniciarCronJobs();
+
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`Servidor Node Seguro (Sesión Única Estricta) corriendo en el puerto ${PORT}`);
+});

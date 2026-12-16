@@ -1,0 +1,1690 @@
+<script>
+// =========================================================================
+// FUNCIONALIDAD DE SEGURIDAD Y SANITIZACIÓN (PREVENCIÓN XSS)
+// =========================================================================
+function escapeHTML(str) {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+// =========================================================================
+// VARIABLES GLOBALES Y ESTADO DE LA APLICACIÓN
+// =========================================================================
+let usuarioSesion = null;
+let medicosCache = [];
+let medicosFiltradosActuales = [];
+let medicoSeleccionadoModal = null;
+let medicoEncontradoAsignacion = null;
+let medicoEncontradoExpediente = null;
+
+const MAX_INTENTOS_LOGIN = 3;
+const TIEMPO_BLOQUEO_MINUTOS = 5;
+
+// =========================================================================
+// 1. INICIALIZACIÓN Y CONTROL DE BLOQUEOS
+// =========================================================================
+document.addEventListener('DOMContentLoaded', function() {
+  console.log("Sistema de Privilegios Médicos cargado correctamente.");
+  inicializarInterfazArranque();
+  verificarEstadoBloqueoLogin();
+  
+  const itemTabBitacora = document.getElementById('itemTabBitacora');
+  if (itemTabBitacora) {
+    itemTabBitacora.addEventListener('click', function() {
+      cargarBitacoraAuditoria();
+    });
+  }
+});
+
+function inicializarInterfazArranque() {
+  const seccionAuth = document.getElementById('seccionAuth');
+  const seccionApp = document.getElementById('seccionAppPrincipal');
+
+  if (seccionAuth) seccionAuth.style.display = 'block';
+  if (seccionApp) seccionApp.style.display = 'none';
+
+  const lblRol = document.getElementById('lblUsuarioRol');
+  if (lblRol) {
+    lblRol.textContent = 'Acceso Restringido';
+    lblRol.className = 'badge bg-warning text-dark fs-6 px-3 py-2';
+  }
+}
+
+function verificarEstadoBloqueoLogin() {
+  const bloqueoHasta = parseInt(localStorage.getItem('login_bloqueado_hasta') || '0', 10);
+  const ahora = Date.now();
+
+  if (bloqueoHasta > ahora) {
+    const segundosRestantes = Math.ceil((bloqueoHasta - ahora) / 1000);
+    const minutos = Math.floor(segundosRestantes / 60);
+    const segundos = (segundosRestantes % 60).toString().padStart(2, '0');
+
+    mostrarErrorLogin(`⛔ Acceso bloqueado por seguridad (${MAX_INTENTOS_LOGIN} intentos fallidos). Reintente en ${minutos}:${segundos} min.`);
+    
+    const btnSubmit = document.getElementById('btnSubmitLogin');
+    if (btnSubmit) btnSubmit.disabled = true;
+
+    setTimeout(verificarEstadoBloqueoLogin, 1000);
+    return true;
+  } else if (bloqueoHasta > 0) {
+    localStorage.removeItem('login_bloqueado_hasta');
+    localStorage.removeItem('login_intentos_fallidos');
+    
+    const btnSubmit = document.getElementById('btnSubmitLogin');
+    if (btnSubmit) btnSubmit.disabled = false;
+    
+    const alertError = document.getElementById('alertLoginError');
+    if (alertError) alertError.classList.add('d-none');
+  }
+  return false;
+}
+
+function leerArchivoBase64(inputFile) {
+  return new Promise((resolve, reject) => {
+    if (!inputFile || !inputFile.files || inputFile.files.length === 0) {
+      resolve(null);
+      return;
+    }
+    const file = inputFile.files[0];
+    const reader = new FileReader();
+    reader.onload = () => {
+      const base64 = reader.result.split(',')[1];
+      resolve({
+        nombre: file.name,
+        type: file.type,
+        base64: base64,
+        data: base64
+      });
+    };
+    reader.onerror = error => reject(error);
+    reader.readAsDataURL(file);
+  });
+}
+
+// =========================================================================
+// 2. AUTENTICACIÓN
+// =========================================================================
+function procesarLoginFormulario(e) {
+  e.preventDefault();
+
+  if (verificarEstadoBloqueoLogin()) return;
+
+  const correoInput = document.getElementById('inputLoginCorreo');
+  const pinInput = document.getElementById('inputLoginPin');
+  const alertError = document.getElementById('alertLoginError');
+  const btnSubmit = document.getElementById('btnSubmitLogin');
+
+  const correo = correoInput ? correoInput.value.trim() : '';
+  const pin = pinInput ? pinInput.value.trim() : '';
+
+  if (!correo || !pin) {
+    mostrarErrorLogin('Por favor complete todos los campos.');
+    return;
+  }
+
+  if (alertError) alertError.classList.add('d-none');
+  if (btnSubmit) {
+    btnSubmit.disabled = true;
+    btnSubmit.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span> Validando...';
+  }
+
+  google.script.run
+    .withSuccessHandler(function(res) {
+      if (res && res.autenticado) {
+        localStorage.removeItem('login_intentos_fallidos');
+        localStorage.removeItem('login_bloqueado_hasta');
+
+        usuarioSesion = res;
+        usuarioSesion.pin = pin;
+        usuarioSesion.correo = correo; 
+
+        // Sincronización para otros módulos cliente que lean USUARIO_ACTUAL
+        window.USUARIO_ACTUAL = usuarioSesion;
+
+        const seccionAuth = document.getElementById('seccionAuth');
+        const seccionApp = document.getElementById('seccionAppPrincipal');
+        if (seccionAuth) seccionAuth.style.display = 'none';
+        if (seccionApp) seccionApp.style.display = 'block';
+
+        const lblRol = document.getElementById('lblUsuarioRol');
+        if (lblRol) {
+          lblRol.textContent = `Rol: ${res.rol || 'AUTORIZADO'}`;
+          lblRol.className = 'badge bg-success text-white fs-6 px-3 py-2';
+        }
+
+        const btnSalir = document.getElementById('btnCerrarSesion');
+        if (btnSalir) btnSalir.classList.remove('d-none');
+
+        try {
+          aplicarRestriccionesRol(res.rol, res.modulosPermitidos, res.soloLectura);
+        } catch (errRol) {
+          console.warn("Advertencia al aplicar restricciones de rol:", errRol);
+        }
+
+        try {
+          cargarDirectorioEspecialistas();
+        } catch (errDir) {
+          console.error("Error al iniciar la carga del directorio:", errDir);
+        }
+
+      } else {
+        // MANEJO DE MODO MANTENIMIENTO DESDE EL SERVIDOR
+        if (res && res.mantenimiento) {
+          if (typeof window.activarPantallaBloqueo === 'function') {
+            window.activarPantallaBloqueo(res.mensaje);
+          } else {
+            mostrarErrorLogin(res.mensaje);
+          }
+          if (btnSubmit) {
+            btnSubmit.disabled = false;
+            btnSubmit.innerHTML = '<i class="bi bi-box-arrow-in-right me-2"></i> Ingresar al Sistema';
+          }
+          return;
+        }
+
+        let intentos = parseInt(localStorage.getItem('login_intentos_fallidos') || '0', 10) + 1;
+        localStorage.setItem('login_intentos_fallidos', intentos.toString());
+
+        if (intentos >= MAX_INTENTOS_LOGIN) {
+          const tiempoFin = Date.now() + (TIEMPO_BLOQUEO_MINUTOS * 60 * 1000);
+          localStorage.setItem('login_bloqueado_hasta', tiempoFin.toString());
+          
+          if (typeof google !== 'undefined' && google.script && google.script.run) {
+            google.script.run.registrarBloqueoSeguridadBackend(correo, intentos);
+          }
+
+          verificarEstadoBloqueoLogin();
+        } else {
+          const faltantes = MAX_INTENTOS_LOGIN - intentos;
+          mostrarErrorLogin(`${res ? res.mensaje : 'Credenciales incorrectas.'} (Te quedan ${faltantes} intento/s antes del bloqueo).`);
+          
+          if (btnSubmit) {
+            btnSubmit.disabled = false;
+            btnSubmit.innerHTML = '<i class="bi bi-box-arrow-in-right me-2"></i> Ingresar al Sistema';
+          }
+        }
+      }
+    })
+    .withFailureHandler(function(err) {
+      if (btnSubmit) {
+        btnSubmit.disabled = false;
+        btnSubmit.innerHTML = '<i class="bi bi-box-arrow-in-right me-2"></i> Ingresar al Sistema';
+      }
+      mostrarErrorLogin('Error del servidor: ' + err.message);
+    })
+    .validarAccesoBackend(correo, pin);
+}
+
+function mostrarErrorLogin(mensaje) {
+  const alertError = document.getElementById('alertLoginError');
+  if (alertError) {
+    alertError.textContent = mensaje;
+    alertError.classList.remove('d-none');
+  }
+}
+
+function cerrarSesionUsuario() {
+  usuarioSesion = null;
+  window.USUARIO_ACTUAL = null;
+  medicosCache = [];
+  medicosFiltradosActuales = [];
+  location.reload();
+}
+
+// =========================================================================
+// 🔴 NUEVO: CONTROL DE ROLES (RBAC)
+// =========================================================================
+function aplicarRestriccionesRol(rol, modulosPermitidosArg, soloLecturaArg) {
+  const r = String(rol || "").trim().toUpperCase();
+  window.ROL_ACTUAL = r;
+
+  const esSuperAdmin  = (r === 'SUPER_ADMIN');
+  const esAnalista    = (r === 'ANALISTA');
+  const esConsultaPro = (r === 'CONSULTA_PRO');
+  const esConsulta    = (r === 'CONSULTA');
+  const esJefeDep     = r.startsWith('DEP_') || r.startsWith('DEP-');
+
+  const esSoloLectura = (typeof soloLecturaArg === 'boolean') ? soloLecturaArg : (esConsulta || esJefeDep);
+  window.ES_SOLO_LECTURA = esSoloLectura;
+  window.ROL_DEP = esJefeDep ? r.replace('_', '-') : null;
+
+  const mapaTabs = {
+    consulta:     document.getElementById('itemTabConsulta'),
+    comite:       document.getElementById('itemTabComite'),
+    invitaciones: document.getElementById('itemTabInvitaciones'),
+    ventanilla:   document.getElementById('itemTabVentanilla'),
+    portal:       document.getElementById('itemTabPortalMedico'),
+    jefaturas:    document.getElementById('itemTabJefaturas'),
+    asignacion:   document.getElementById('itemTabAsignacion'),
+    creacion:     document.getElementById('itemTabCreacionExpediente'),
+    auditoria:    document.getElementById('itemTabAuditoria'),
+    bitacora:     document.getElementById('itemTabBitacora'),
+    admin:        document.getElementById('itemTabAdmin')
+  };
+
+  let listaPermitidos = Array.isArray(modulosPermitidosArg) && modulosPermitidosArg.length > 0
+    ? modulosPermitidosArg.map(x => String(x).toLowerCase().trim())
+    : null;
+
+  if (!listaPermitidos) {
+    if (esSuperAdmin) {
+      listaPermitidos = Object.keys(mapaTabs);
+    } else if (esAnalista) {
+      listaPermitidos = ['consulta', 'invitaciones', 'creacion'];
+    } else if (esConsultaPro) {
+      listaPermitidos = ['consulta', 'comite', 'invitaciones', 'ventanilla', 'portal', 'jefaturas'];
+    } else if (esConsulta) {
+      listaPermitidos = ['consulta', 'comite'];
+    } else {
+      listaPermitidos = ['consulta'];
+    }
+  }
+
+  Object.keys(mapaTabs).forEach(modKey => {
+    const el = mapaTabs[modKey];
+    if (!el) return;
+    const permitido = esSuperAdmin || listaPermitidos.includes(modKey);
+    el.classList.toggle('d-none', !permitido);
+    if (!permitido) el.style.setProperty('display', 'none', 'important');
+    else el.style.removeProperty('display');
+  });
+
+  // Limpieza de botones huérfanos que puedan tener esas palabras
+  if (!esSuperAdmin) {
+    document.querySelectorAll('.nav-item, .nav-link, button, a').forEach(el => {
+      const texto = (el.textContent || '').trim().toLowerCase();
+      if (texto.includes('auditor') || texto.includes('inventario') || texto.includes('bitácora') || texto.includes('bitacora')) {
+        el.style.setProperty('display', 'none', 'important');
+        if (el.parentElement && el.parentElement.tagName === 'LI') {
+          el.parentElement.style.setProperty('display', 'none', 'important');
+        }
+      }
+    });
+  }
+
+  // 3. CANDADOS VISUALES (MODO SOLO LECTURA)
+  if (esSoloLectura) {
+    // ---- En Módulo Consulta ----
+    const inputComentario = document.getElementById('inputNuevoComentario');
+    const btnAgregarComentario = document.getElementById('btnAgregarComentario');
+    const secProgramar = document.getElementById('secProgramarComite');
+    const btnAsignarPriv = document.querySelector('button[onclick="window.irAAsignarPrivilegiosModal()"]');
+    const btnEnviarCorreo = document.querySelector('button[onclick="window.enviarCorreoPrueba()"]');
+
+    if (inputComentario) inputComentario.disabled = true;
+    if (btnAgregarComentario) btnAgregarComentario.classList.add('d-none');
+    if (secProgramar) secProgramar.classList.add('d-none');
+    if (btnAsignarPriv) btnAsignarPriv.classList.add('d-none');
+    if (btnEnviarCorreo) btnEnviarCorreo.classList.add('d-none');
+
+    // ---- En Módulo Comité ----
+    const inputCrearSesion = document.getElementById('inputCrearSesionComite');
+    const btnCrearSesion = document.getElementById('btnCrearSesion');
+    const inputReprogramar = document.getElementById('inputReprogramarSesion');
+    const btnReprogramar = document.getElementById('btnReprogramar');
+    const btnCancelarSesion = document.getElementById('btnCancelarSesion');
+    const btnConvocatoria = document.querySelector('button[onclick="window.togglePanelNotificacionesAreas()"]');
+
+    if (inputCrearSesion) inputCrearSesion.disabled = true;
+    if (btnCrearSesion) btnCrearSesion.classList.add('d-none');
+    if (inputReprogramar) inputReprogramar.disabled = true;
+    if (btnReprogramar) btnReprogramar.classList.add('d-none');
+    if (btnCancelarSesion) btnCancelarSesion.classList.add('d-none');
+    if (btnConvocatoria) btnConvocatoria.classList.add('d-none');
+  }
+
+  // 4. INTERCEPCIÓN DE FUNCIONES (Esperamos 1s para asegurar que los scripts de las vistas se hayan montado)
+  setTimeout(() => {
+    
+    // FORZAR MODO LECTURA EN DICTAMEN DE COMITÉ
+    if (esSoloLectura && typeof window.abrirModalDictamen === 'function') {
+      const oldAbrirModalDictamen = window.abrirModalDictamen;
+      window.abrirModalDictamen = function(folio, nombre, dpm, modoLectura) {
+        // Ignoramos el parámetro original y obligamos a que modoLectura sea TRUE
+        oldAbrirModalDictamen(folio, nombre, dpm, true); 
+      };
+    }
+
+    // FILTRO RESTRICTIVO IRREVERSIBLE PARA JEFES DE ÁREA (DEP_XX)
+    if (esJefeDep) {
+      // Bloqueamos el Dropdown del filtro visualmente
+      const dropDPM = document.getElementById('dropFiltroDPM');
+      if (dropDPM) {
+        dropDPM.disabled = true;
+        dropDPM.innerHTML = `<i class="bi bi-lock-fill me-1"></i> Filtrado: ${window.ROL_DEP}`;
+      }
+
+      // Interceptamos la función que renderiza la tabla para inyectar el filtro
+      if (typeof window.filtrarTablaDirectorio === 'function') {
+        const oldFiltrarTabla = window.filtrarTablaDirectorio;
+        window.filtrarTablaDirectorio = function() {
+          oldFiltrarTabla(); // Aplica filtros normales de búsqueda, vigencia, etc. primero
+
+          if (window.cacheDirectorioFiltrado) {
+            // Forzamos el filtro extra sobre el resultado final
+            window.cacheDirectorioFiltrado = window.cacheDirectorioFiltrado.filter(m => {
+              if (!m) return false;
+              // Respetar mensajes de diagnóstico del servidor
+              if (String(m.folio).startsWith('ERR-') || String(m.folio).startsWith('INFO-')) return true;
+              
+              // Buscamos la clave DEP_XX en toda el área de privilegios del médico
+              const textToSearch = (String(m.areaPrivilegios||'') + ' ' + String(m.areaPrivilegiosRaw||'') + ' ' + String(m.depListText||'')).toUpperCase();
+              return textToSearch.includes(window.ROL_DEP) || textToSearch.includes(window.ROL_ACTUAL);
+            });
+
+            // Volvemos a pintar la tabla y actualizar KPIs ya con el filtro forzado
+            window.paginaActual = 1;
+            if (typeof window.renderizarTablaPaginadaDirectorio === 'function') window.renderizarTablaPaginadaDirectorio();
+            if (typeof window.calcularYRenderizarKPIsReactivos === 'function') window.calcularYRenderizarKPIsReactivos(window.cacheDirectorioFiltrado);
+          }
+        };
+        
+        // Disparamos el filtro inicial para limpiar la pantalla de inmediato
+        window.filtrarTablaDirectorio();
+      }
+    }
+  }, 1000);
+
+  window.esSuperAdminGlobal = esSuperAdmin; 
+}
+
+// =========================================================================
+// 3. PUENTE DE SINCRONIZACIÓN CON EL MÓDULO DE CONSULTA MODERNO
+// =========================================================================
+window.cargarDirectorioEspecialistas = function() {
+  // Al iniciar sesión, delegamos la carga directamente a la vista moderna
+  if (typeof window.cargarDirectorioGeneral === 'function') {
+    window.cargarDirectorioGeneral();
+  } else {
+    // Si el DOM aún se está construyendo, intentamos de nuevo en medio segundo
+    setTimeout(function() {
+      if (typeof window.cargarDirectorioGeneral === 'function') {
+        window.cargarDirectorioGeneral();
+      } else {
+        console.warn("No se encontró la función cargarDirectorioGeneral de la vista.");
+      }
+    }, 500);
+  }
+};
+
+// =========================================================================
+// 4. BÚSQUEDAS Y FILTROS
+// =========================================================================
+if (!window.filtrarMedicosTabla) window.filtrarMedicosTabla = function() {
+  const tipoBusqueda = document.getElementById('selectTipoBusqueda') ? document.getElementById('selectTipoBusqueda').value : 'NOMBRE';
+  const inputBusqueda = document.getElementById('inputBusquedaMedicos');
+  const busqueda = inputBusqueda ? inputBusqueda.value.trim().toLowerCase() : '';
+  
+  const selRelacion = document.getElementById('filtroRelacion');
+  const relacion = selRelacion ? selRelacion.value : '';
+  const selArea = document.getElementById('filtroArea');
+  const area = selArea ? selArea.value : '';
+  const selVigencia = document.getElementById('filtroEstatusPrivilegios');
+  const vigencia = selVigencia ? selVigencia.value : '';
+  const selCert = document.getElementById('filtroEstatusCertificado');
+  const certificado = selCert ? selCert.value : '';
+
+  const filtrados = medicosCache.filter(m => {
+    const folioStr = String(m.folio || '').trim().toLowerCase();
+    const nombreStr = String(m.nombreCompleto || '').toLowerCase();
+
+    let coincideTexto = true;
+    if (busqueda !== '') {
+      if (tipoBusqueda === 'FOLIO') {
+        coincideTexto = (folioStr === busqueda);
+      } else {
+        coincideTexto = nombreStr.includes(busqueda);
+      }
+    }
+
+    const coincideRelacion = !relacion || m.relacionHospital === relacion;
+    const coincideArea = !area || m.areaPrivilegios === area;
+    const coincideVigencia = !vigencia || m.estatusPrivilegios === vigencia;
+    const coincideCertificado = !certificado || m.estatusCertificado === certificado;
+
+    return coincideTexto && coincideRelacion && coincideArea && coincideVigencia && coincideCertificado;
+  });
+
+  renderizarTablaDirectorio(filtrados);
+}
+
+if (!window.filtrarPorKPI) window.filtrarPorKPI = function(tipoKPI) {
+  limpiarTodosLosFiltros();
+
+  const filtrados = medicosCache.filter(m => {
+    const cat = evaluarCategoriaEspecialista(m);
+    return cat === tipoKPI;
+  });
+
+  const badgeKPI = document.getElementById('badgeFiltroKPI');
+  const btnLimpiar = document.getElementById('btnLimpiarKPI');
+  if (badgeKPI) badgeKPI.style.display = 'inline-block';
+  if (btnLimpiar) btnLimpiar.style.display = 'inline-block';
+
+  renderizarTablaDirectorio(filtrados);
+}
+
+if (!window.limpiarTodosLosFiltros) window.limpiarTodosLosFiltros = function() {
+  const inputBusqueda = document.getElementById('inputBusquedaMedicos');
+  const selRelacion = document.getElementById('filtroRelacion');
+  const selArea = document.getElementById('filtroArea');
+  const selVigencia = document.getElementById('filtroEstatusPrivilegios');
+  const selCert = document.getElementById('filtroEstatusCertificado');
+
+  if (inputBusqueda) inputBusqueda.value = '';
+  if (selRelacion) selRelacion.value = '';
+  if (selArea) selArea.value = '';
+  if (selVigencia) selVigencia.value = '';
+  if (selCert) selCert.value = '';
+
+  const badgeKPI = document.getElementById('badgeFiltroKPI');
+  const btnLimpiar = document.getElementById('btnLimpiarKPI');
+  if (badgeKPI) badgeKPI.style.display = 'none';
+  if (btnLimpiar) btnLimpiar.style.display = 'none';
+
+  renderizarTablaDirectorio(medicosCache);
+}
+
+// =========================================================================
+// 5. EXPEDIENTE COMPLETO Y CONTENEDOR DINÁMICO
+// =========================================================================
+function verDetalleMedico(folio) {
+  const medico = medicosCache.find(m => String(m.folio) === String(folio));
+  if (!medico) {
+    alert("No se encontró la información del especialista.");
+    return;
+  }
+
+  medicoSeleccionadoModal = medico;
+  alternarModoEdicionExpediente(false);
+
+  cargarSesionesComiteDropdown();
+
+  const btnDrive = document.getElementById('linkExpedienteDrive');
+  if (btnDrive) {
+    btnDrive.onclick = null;
+    
+    if (medico.enlaceExp && String(medico.enlaceExp).trim().startsWith('http')) {
+      btnDrive.classList.remove('d-none');
+      btnDrive.href = medico.enlaceExp;
+      btnDrive.target = "_blank";
+    } else {
+      btnDrive.classList.add('d-none');
+      btnDrive.removeAttribute('href');
+    }
+  }
+
+  const lblUbicacion = document.getElementById('lblUbicacionActualFisica');
+  if (lblUbicacion) lblUbicacion.textContent = medico.ubicacionFisica || 'ARCHIVO RH';
+  const selUbicacion = document.getElementById('selectNuevaUbicacionExpediente');
+  if (selUbicacion) selUbicacion.value = medico.ubicacionFisica || 'ARCHIVO RH';
+
+  document.getElementById('modalTituloMedico').textContent = medico.nombreCompleto || 'Expediente Médico';
+  document.getElementById('modalSubtituloMedico').textContent = `Folio: ${medico.folio || 'N/A'} · ${medico.relacionHospital || ''}`;
+
+  document.getElementById('editFolioMedico').value = medico.folio || '';
+  document.getElementById('editNombreCompleto').value = medico.nombreCompleto || '';
+  document.getElementById('editCurp').value = medico.curp || 'N/A';
+  document.getElementById('editEdad').value = medico.edad || 'N/A';
+  document.getElementById('editRelacion').value = medico.relacionHospital || '';
+  document.getElementById('editCorreo').value = medico.correo || '';
+  document.getElementById('editFechaPrimeraSolicitud').value = formatearFechaParaInput(medico.fechaPrimeraSolicitud);
+  document.getElementById('editCedulaMCyP').value = medico.cedula || '';
+
+  const contenedor = document.getElementById('contenedorEspecialidades');
+  contenedor.innerHTML = '';
+
+  const especialidades = (medico.dpmEsp || '').split(',').map(s => s.trim());
+  const titulosEsp = (medico.titEsp || '').split(',').map(s => s.trim());
+  const emisoresTit = (medico.foTitEsp || '').split(',').map(s => s.trim());
+  const cedulas = (medico.cedulaEsp || '').split(',').map(s => s.trim());
+  const certFolios = (medico.folioCertificado || '').split(',').map(s => s.trim());
+  const certInicios = (medico.inicioCertificado || '').split(',').map(s => s.trim());
+  const certFines = (medico.finCertificado || '').split(',').map(s => s.trim());
+  const consEmisores = (medico.titCons || '').split(',').map(s => s.trim());
+  const consTitulos = (medico.titCert || '').split(',').map(s => s.trim());
+
+  const numFilas = Math.max(1, especialidades.length);
+  for (let i = 0; i < numFilas; i++) {
+    const dpmVal = especialidades[i] || '';
+    if (dpmVal !== '' || i === 0) { 
+      agregarFilaEspecialidadUI(
+        dpmVal, 
+        titulosEsp[i] || '',
+        emisoresTit[i] || '',
+        cedulas[i] || '', 
+        consEmisores[i] || '',
+        consTitulos[i] || '',
+        certFolios[i] || '', 
+        formatearFechaParaInput(certInicios[i] || ''), 
+        formatearFechaParaInput(certFines[i] || '')
+      );
+    }
+  }
+
+  document.getElementById('editAreaPrivilegios').value = medico.areaPrivilegiosRaw || '';
+  document.getElementById('editEstatusPrivilegios').value = medico.estatusPrivilegios || 'SIN_PRIVILEGIOS';
+  document.getElementById('editInicioPrivilegios').value = formatearFechaParaInput(medico.fechaInicioPrivilegios);
+  document.getElementById('editFinPrivilegios').value = formatearFechaParaInput(medico.fechaFinPrivilegios);
+  document.getElementById('editFolioCarta').value = medico.folioCartaPrivilegios || '';
+  document.getElementById('editFechaComite').value = formatearFechaParaInput(medico.fechaComite);
+  document.getElementById('editPrivilegiosTexto').value = medico.privilegiosEnCarta || '';
+
+  const cardRC = document.getElementById('cardPolizaRC');
+  const esExterno = (String(medico.relacionHospital).toUpperCase() === 'EXTERNO' || String(medico.relacionHospital).toUpperCase() === 'SMUANL');
+  if (cardRC) cardRC.style.display = esExterno ? 'block' : 'none';
+
+  document.getElementById('editEstatusRC').value = medico.estatusRC || 'NO_VIGENTE';
+  document.getElementById('editExpRC').value = medico.expRC || '';
+  document.getElementById('editFolioRC').value = medico.folioRC || '';
+  document.getElementById('editInicioRC').value = formatearFechaParaInput(medico.inicioRC);
+  document.getElementById('editFinRC').value = formatearFechaParaInput(medico.finRC);
+  
+  document.getElementById('editCartasRec').value = medico.cartasRec || '';
+  document.getElementById('editCartaDir').value = medico.cartaDir || '';
+
+  document.getElementById('visorProcedimientosAsignados').innerHTML = '<div class="text-center py-5 text-muted"><div class="spinner-border spinner-border-sm text-primary mb-2"></div><p class="m-0">Buscando historial de procedimientos...</p></div>';
+  
+  const triggerFirstTabEl = document.querySelector('#tabsExpediente button[data-bs-target="#sec-exp-general"]');
+  if (triggerFirstTabEl) {
+    bootstrap.Tab.getInstance(triggerFirstTabEl)?.show() || new bootstrap.Tab(triggerFirstTabEl).show();
+  }
+
+  const modalElem = document.getElementById('modalDatosGenerales');
+  if (modalElem) {
+    const modalInstance = new bootstrap.Modal(modalElem);
+    modalInstance.show();
+  }
+}
+
+function cargarSesionesComiteDropdown() {
+  const select = document.getElementById('selectFechaProgramarComite');
+  if (!select) return;
+
+  select.innerHTML = '<option value="">-- Cargando sesiones disponibles... --</option>';
+
+  google.script.run
+    .withSuccessHandler(function(res) {
+      if (res && res.exito && res.sesiones && res.sesiones.length > 0) {
+        select.innerHTML = '<option value="">-- Seleccione una sesión --</option>';
+        res.sesiones.forEach(s => {
+          let opt = document.createElement('option');
+          opt.value = s.fecha;
+          opt.textContent = `[${escapeHTML(s.id)}] Sesión del ${escapeHTML(s.fecha)}`;
+          select.appendChild(opt);
+        });
+      } else {
+        select.innerHTML = '<option value="">-- No hay sesiones futuras aperturadas --</option>';
+      }
+    })
+    .withFailureHandler(function(err) {
+      select.innerHTML = '<option value="">-- Error al cargar sesiones --</option>';
+    })
+    .obtenerSesionesComiteDisponibles();
+}
+
+function ejecutarProgramacionComite() {
+  if (!medicoSeleccionadoModal || !medicoSeleccionadoModal.folio) {
+    alert("Atención: No hay un especialista seleccionado.");
+    return;
+  }
+
+  const select = document.getElementById('selectFechaProgramarComite');
+  const fechaVal = select ? select.value.trim() : '';
+
+  if (!fechaVal) {
+    alert("Por favor seleccione una junta de Comité válida de la lista desplegable.");
+    return;
+  }
+
+  const btn = document.getElementById('btnProgramarComiteModal');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Programando...';
+  }
+
+  const usuarioCorreo = (usuarioSesion && usuarioSesion.correo) ? usuarioSesion.correo : '';
+
+  google.script.run
+    .withSuccessHandler(function(res) {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-send-check me-1"></i> Asignar a Agenda de Comité';
+      }
+
+      if (res && res.exito) {
+        alert("¡" + res.mensaje + "!");
+        cargarDirectorioEspecialistas();
+      } else {
+        alert("Error: " + (res ? res.mensaje : "Error desconocido al programar."));
+      }
+    })
+    .withFailureHandler(function(err) {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-send-check me-1"></i> Asignar a Agenda de Comité';
+      }
+      alert("Error en el servidor: " + err.message);
+    })
+    .programarMedicoParaComite(medicoSeleccionadoModal.folio, fechaVal, usuarioCorreo);
+}
+
+function cargarPrivilegiosAsignadosVisor() {
+  if (!medicoSeleccionadoModal) return;
+  const visor = document.getElementById('visorProcedimientosAsignados');
+
+  google.script.run
+    .withSuccessHandler(function(res) {
+      if (!res || !res.exito || !res.datos || res.datos.length === 0) {
+        visor.innerHTML = '<div class="alert alert-warning text-center m-0"><i class="bi bi-info-circle me-2"></i>No hay registros de procedimientos clínicos/quirúrgicos asignados en el historial para este médico.</div>';
+        return;
+      }
+
+      const asignados = res.datos;
+      const agrupadosPorDPM = {};
+
+      asignados.forEach(p => {
+        if (!agrupadosPorDPM[p.dpm]) agrupadosPorDPM[p.dpm] = {};
+        if (!agrupadosPorDPM[p.dpm][p.categoria]) agrupadosPorDPM[p.dpm][p.categoria] = [];
+        agrupadosPorDPM[p.dpm][p.categoria].push(p.nombre);
+      });
+
+      let html = '';
+      for (let dpm in agrupadosPorDPM) {
+        html += `<div class="mb-4"><h6 class="fw-bold text-dark border-bottom pb-2"><i class="bi bi-hospital text-primary me-2"></i>${escapeHTML(dpm)}</h6>`;
+        const subcategorias = agrupadosPorDPM[dpm];
+        
+        for (let cat in subcategorias) {
+          html += `
+            <div class="card border mb-3 shadow-sm">
+              <div class="card-header bg-light py-2">
+                <span class="fw-semibold text-secondary small text-uppercase">${escapeHTML(cat)}</span>
+              </div>
+              <div class="card-body p-0">
+                <ul class="list-group list-group-flush">
+          `;
+          subcategorias[cat].forEach(nombre => {
+            html += `<li class="list-group-item list-group-item-action py-2"><i class="bi bi-check2 text-success me-2"></i>${escapeHTML(nombre)}</li>`;
+          });
+          html += `</ul></div></div>`;
+        }
+        html += `</div>`;
+      }
+
+      visor.innerHTML = html;
+    })
+    .withFailureHandler(function(err) {
+      visor.innerHTML = `<div class="alert alert-danger text-center"><i class="bi bi-exclamation-triangle me-2"></i>Error al consultar historial: ${escapeHTML(err.message)}</div>`;
+    })
+    .obtenerPrivilegiosAsignadosBackend(medicoSeleccionadoModal.folio);
+}
+
+function agregarFilaEspecialidad() {
+  agregarFilaEspecialidadUI('', '', '', '', '', '', '', '', '');
+  alternarModoEdicionExpediente(true); 
+}
+
+function agregarFilaEspecialidadUI(dpm, titulo, inst, cedula, consEmisor, consTitulo, folioCert, inicioCert, finCert) {
+  const contenedor = document.getElementById('contenedorEspecialidades');
+  const idUnico = 'fila_esp_' + new Date().getTime() + Math.floor(Math.random() * 1000);
+  
+  const htmlFila = `
+    <div class="fila-especialidad position-relative border rounded p-3 mb-3 bg-white shadow-sm" id="${idUnico}">
+      <button type="button" class="btn btn-sm btn-outline-danger position-absolute top-0 end-0 m-2 btn-eliminar-esp d-none" 
+              onclick="document.getElementById('${idUnico}').remove()" title="Quitar especialidad">
+        <i class="bi bi-trash"></i>
+      </button>
+      
+      <div class="row g-2">
+        <div class="col-md-12 mb-2">
+          <label class="form-label small fw-bold text-secondary mb-1">DPM Asociado (Categoría General)</label>
+          <input type="text" class="form-control form-control-sm campo-editable input-esp-nombre fw-bold" value="${escapeHTML(dpm)}" readonly>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label small fw-bold text-secondary mb-1">Título de Especialidad</label>
+          <input type="text" class="form-control form-control-sm campo-editable input-esp-tit" value="${escapeHTML(titulo)}" readonly>
+        </div>
+        <div class="col-md-5">
+          <label class="form-label small fw-bold text-secondary mb-1">Institución Emisora del Título</label>
+          <input type="text" class="form-control form-control-sm campo-editable input-esp-inst" value="${escapeHTML(inst)}" readonly>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label small fw-bold text-secondary mb-1">Cédula Especialidad</label>
+          <input type="text" class="form-control form-control-sm campo-editable input-esp-cedula" value="${escapeHTML(cedula)}" readonly>
+        </div>
+        
+        <div class="col-12 mt-3 pt-3 border-top border-light text-center">
+          <span class="badge bg-light text-dark border"><i class="bi bi-award me-1"></i>Certificado del Consejo</span>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label small fw-bold text-secondary mb-1">Consejo Emisor</label>
+          <input type="text" class="form-control form-control-sm campo-editable input-cons-emisor" value="${escapeHTML(consEmisor)}" readonly>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label small fw-bold text-secondary mb-1">Título Certificado</label>
+          <input type="text" class="form-control form-control-sm campo-editable input-cons-titulo" value="${escapeHTML(consTitulo)}" readonly>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label small fw-bold text-secondary mb-1">Folio Certificado</label>
+          <input type="text" class="form-control form-control-sm campo-editable input-cert-folio" value="${escapeHTML(folioCert)}" readonly>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label small fw-bold text-secondary mb-1">Fecha Inicio</label>
+          <input type="date" class="form-control form-control-sm campo-editable input-cert-inicio" value="${escapeHTML(inicioCert)}" readonly>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label small fw-bold text-secondary mb-1">Fecha Vencimiento</label>
+          <input type="date" class="form-control form-control-sm campo-editable input-cert-fin" value="${escapeHTML(finCert)}" readonly>
+        </div>
+      </div>
+    </div>
+  `;
+  
+  contenedor.insertAdjacentHTML('beforeend', htmlFila);
+}
+
+function alternarModoEdicionExpediente(activarEdicion) {
+  const campos = document.querySelectorAll('#formEditarExpedienteMedico .campo-editable');
+  campos.forEach(input => {
+    if (input.tagName === 'SELECT') {
+      input.disabled = !activarEdicion;
+    } else {
+      input.readOnly = !activarEdicion;
+    }
+  });
+
+  document.querySelectorAll('.btn-agregar-especialidad').forEach(btn => btn.classList.toggle('d-none', !activarEdicion));
+  document.querySelectorAll('.btn-eliminar-esp').forEach(btn => btn.classList.toggle('d-none', !activarEdicion));
+
+  document.getElementById('btnHabilitarEdicion').classList.toggle('d-none', activarEdicion);
+  document.getElementById('btnGuardarCambiosExpediente').classList.toggle('d-none', !activarEdicion);
+  document.getElementById('btnCancelarEdicion').classList.toggle('d-none', !activarEdicion);
+}
+
+function guardarEdicionExpedienteBackend() {
+  const folio = document.getElementById('editFolioMedico').value;
+  if (!folio) return;
+
+  const btnGuardar = document.getElementById('btnGuardarCambiosExpediente');
+  btnGuardar.disabled = true;
+  btnGuardar.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Guardando...';
+
+  const normalizarInputADDMMAAAA = (val) => {
+    if (!val) return '';
+    const partes = val.split('-');
+    if (partes.length === 3) {
+      return `${partes[2]}/${partes[1]}/${partes[0]}`;
+    }
+    return val;
+  };
+
+  let arrEsp = [], arrCed = [], arrFolCert = [], arrIniCert = [], arrFinCert = [];
+  
+  document.querySelectorAll('.fila-especialidad').forEach(fila => {
+    const esp = fila.querySelector('.input-esp-nombre').value.trim();
+    if (esp) { 
+      arrEsp.push(esp);
+      arrCed.push(fila.querySelector('.input-esp-cedula').value.trim() || 'N/A');
+      arrFolCert.push(fila.querySelector('.input-cert-folio').value.trim() || 'N/A');
+      arrIniCert.push(normalizarInputADDMMAAAA(fila.querySelector('.input-cert-inicio').value.trim()) || 'N/A');
+      arrFinCert.push(normalizarInputADDMMAAAA(fila.querySelector('.input-cert-fin').value.trim()) || 'N/A');
+    }
+  });
+
+  const usuarioOp = (usuarioSesion && usuarioSesion.correo) ? usuarioSesion.correo : '';
+
+  const datosActualizados = {
+    folio: folio,
+    usuarioOperador: usuarioOp,
+    correo: document.getElementById('editCorreo').value,
+    cedula: document.getElementById('editCedulaMCyP').value,
+    dpmEsp: arrEsp.join(', '),
+    cedulaEsp: arrCed.join(', '),
+    folioCertificado: arrFolCert.join(', '),
+    inicioCertificado: arrIniCert.join(', '),
+    finCertificado: arrFinCert.join(', '),
+    areaPrivilegios: document.getElementById('editAreaPrivilegios').value,
+    inicioRC: normalizarInputADDMMAAAA(document.getElementById('editInicioRC').value),
+    finRC: normalizarInputADDMMAAAA(document.getElementById('editFinRC').value),
+    folioRC: document.getElementById('editFolioRC').value,
+    fechaComite: normalizarInputADDMMAAAA(document.getElementById('editFechaComite').value),
+    fechaInicioPrivilegios: normalizarInputADDMMAAAA(document.getElementById('editInicioPrivilegios').value),
+    fechaFinPrivilegios: normalizarInputADDMMAAAA(document.getElementById('editFinPrivilegios').value),
+    privilegiosEnCarta: document.getElementById('editPrivilegiosTexto').value,
+    folioCartaPrivilegios: document.getElementById('editFolioCarta').value
+  };
+
+  google.script.run
+    .withSuccessHandler(function(res) {
+      btnGuardar.disabled = false;
+      btnGuardar.innerHTML = '<i class="bi bi-check-circle me-1"></i> Guardar Cambios';
+
+      if (res && res.exito) {
+        alert("Expediente actualizado exitosamente.");
+        alternarModoEdicionExpediente(false);
+        const modalElem = bootstrap.Modal.getInstance(document.getElementById('modalDatosGenerales'));
+        if (modalElem) modalElem.hide();
+        cargarDirectorioEspecialistas();
+      } else {
+        alert("Error al actualizar: " + (res ? res.mensaje : "Error desconocido"));
+      }
+    })
+    .withFailureHandler(function(err) {
+      btnGuardar.disabled = false;
+      btnGuardar.innerHTML = '<i class="bi bi-check-circle me-1"></i> Guardar Cambios';
+      alert("Error en el servidor: " + err.message);
+    })
+    .guardarMetadatosAuditoriaBackend(datosActualizados);
+}
+
+function ejecutarCambioUbicacionExpediente() {
+  if (!medicoSeleccionadoModal) return;
+
+  const nuevaUbicacion = document.getElementById('selectNuevaUbicacionExpediente').value;
+  const notas = document.getElementById('inputNotasPrestamoExpediente').value.trim();
+  const btn = document.getElementById('btnRegistrarPrestamo');
+
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Registrando...';
+
+  const usuarioOp = (usuarioSesion && usuarioSesion.correo) ? usuarioSesion.correo : '';
+
+  google.script.run
+    .withSuccessHandler(function(res) {
+      btn.disabled = false;
+      btn.innerHTML = '<i class="bi bi-arrow-left-right me-1"></i> Registrar Cambio de Ubicación en Historial';
+
+      if (res && res.exito) {
+        alert("¡" + res.mensaje + "!");
+        medicoSeleccionadoModal.ubicacionFisica = nuevaUbicacion;
+        document.getElementById('lblUbicacionActualFisica').textContent = nuevaUbicacion;
+        document.getElementById('inputNotasPrestamoExpediente').value = '';
+        cargarDirectorioEspecialistas();
+      } else {
+        alert("Error: " + (res ? res.mensaje : "Error desconocido"));
+      }
+    })
+    .withFailureHandler(function(err) {
+      btn.disabled = false;
+      btn.innerHTML = '<i class="bi bi-arrow-left-right me-1"></i> Registrar Cambio de Ubicación en Historial';
+      alert("Error del servidor: " + err.message);
+    })
+    .actualizarUbicacionExpedienteBackend(medicoSeleccionadoModal.folio, nuevaUbicacion, notas, usuarioOp);
+}
+
+function formatearFechaParaInput(fechaStr) {
+  if (!fechaStr || fechaStr === 'N/A') return '';
+  const str = String(fechaStr).trim();
+  
+  const numStr = str.replace(/\D/g, '');
+  if (numStr.length === 8) {
+    const dia = numStr.substring(0, 2);
+    const mes = numStr.substring(2, 4);
+    const anio = numStr.substring(4, 8);
+    return `${anio}-${mes}-${dia}`;
+  }
+
+  if (str.includes('/')) {
+    const partes = str.split('/');
+    if (partes.length === 3) {
+      const dia = partes[0].padStart(2, '0');
+      const mes = partes[1].padStart(2, '0');
+      const anio = partes[2];
+      return `${anio}-${mes}-${dia}`;
+    }
+  }
+
+  if (str.includes('-')) {
+    const partes = str.split('-');
+    if (partes.length === 3 && partes[0].length === 4) {
+      return str;
+    }
+  }
+
+  const d = new Date(str);
+  if (!isNaN(d.getTime())) {
+    return d.toISOString().split('T')[0];
+  }
+
+  return '';
+}
+
+// =========================================================================
+// 6. EXPORTACIÓN A PDF Y COMUNICADOS
+// =========================================================================
+function generarInformePDF() {
+  const btn = document.getElementById('btnExportarPDF');
+  const spinner = document.getElementById('spinnerPDF');
+  const icon = document.getElementById('iconPDF');
+
+  if (btn) {
+    btn.disabled = true;
+    btn.classList.add('opacity-75');
+  }
+  if (spinner) spinner.classList.remove('d-none');
+  if (icon) icon.classList.add('d-none');
+
+  const usuarioActual = (usuarioSesion && usuarioSesion.correo) ? usuarioSesion.correo : '';
+
+  google.script.run
+    .withSuccessHandler(function(url) {
+      if (btn) {
+        btn.disabled = false;
+        btn.classList.remove('opacity-75');
+      }
+      if (spinner) spinner.classList.add('d-none');
+      if (icon) icon.classList.remove('d-none');
+
+      if (url) {
+        window.open(url, '_blank');
+      } else {
+        alert("No se pudo obtener la URL del informe.");
+      }
+    })
+    .withFailureHandler(function(err) {
+      if (btn) {
+        btn.disabled = false;
+        btn.classList.remove('opacity-75');
+      }
+      if (spinner) spinner.classList.add('d-none');
+      if (icon) icon.classList.remove('d-none');
+
+      alert("Error al generar PDF: " + err.message);
+    })
+    .generarInformePDFListado(medicosFiltradosActuales, usuarioActual);
+}
+
+function generarExpedientePDFIndividual() {
+  if (!medicoSeleccionadoModal) {
+    alert("No se ha seleccionado ningún médico.");
+    return;
+  }
+
+  const btn = document.getElementById('btnExportarExpedientePDF');
+  const spinner = document.getElementById('spinnerExpedientePDF');
+  const icon = document.getElementById('iconExpedientePDF');
+
+  if (btn) {
+    btn.disabled = true;
+    btn.classList.add('opacity-75');
+  }
+  if (spinner) spinner.classList.remove('d-none');
+  if (icon) icon.classList.add('d-none');
+
+  const usuarioActual = (usuarioSesion && usuarioSesion.correo) ? usuarioSesion.correo : '';
+
+  google.script.run
+    .withSuccessHandler(function(url) {
+      if (btn) {
+        btn.disabled = false;
+        btn.classList.remove('opacity-75');
+      }
+      if (spinner) spinner.classList.add('d-none');
+      if (icon) icon.classList.remove('d-none');
+
+      if (url) {
+        const nuevaVentana = window.open(url, '_blank');
+        if (!nuevaVentana || nuevaVentana.closed || typeof nuevaVentana.closed === 'undefined') {
+          alert("El PDF se generó con éxito. Haz clic en Aceptar para abrirlo.");
+          window.location.href = url;
+        }
+      } else {
+        alert("No se pudo obtener la URL del expediente.");
+      }
+    })
+    .withFailureHandler(function(err) {
+      if (btn) {
+        btn.disabled = false;
+        btn.classList.remove('opacity-75');
+      }
+      if (spinner) spinner.classList.add('d-none');
+      if (icon) icon.classList.remove('d-none');
+
+      alert("Error del servidor al generar PDF: " + err.message);
+    })
+    .generarInformePDFIndividual(medicoSeleccionadoModal, usuarioActual);
+}
+
+function abrirModalEnviarCorreo() {
+  if (!medicoSeleccionadoModal) return;
+
+  document.getElementById('correoMedicoDestino').value = medicoSeleccionadoModal.correo || '';
+  document.getElementById('nombreMedicoDestino').value = medicoSeleccionadoModal.nombreCompleto || '';
+  document.getElementById('asuntoAviso').value = 'Actualización de Privilegios / Documentación - HU UANL';
+
+  const modalDatos = bootstrap.Modal.getInstance(document.getElementById('modalDatosGenerales'));
+  if (modalDatos) modalDatos.hide();
+
+  const modalCorreo = new bootstrap.Modal(document.getElementById('modalEnviarAviso'));
+  modalCorreo.show();
+}
+
+function ejecutarEnvioAvisoCorreo() {
+  const correo = document.getElementById('correoMedicoDestino').value;
+  const asunto = document.getElementById('asuntoAviso').value.trim();
+  const mensaje = document.getElementById('mensajeAviso').value.trim();
+
+  if (!asunto || !mensaje) {
+    alert("Por favor ingrese asunto y mensaje.");
+    return;
+  }
+
+  const btn = document.getElementById('btnEnviarAviso');
+  btn.disabled = true;
+
+  google.script.run
+    .withSuccessHandler(function(res) {
+      btn.disabled = false;
+      if (res && res.exito) {
+        alert("Comunicado enviado correctamente.");
+        const modalCorreo = bootstrap.Modal.getInstance(document.getElementById('modalEnviarAviso'));
+        if (modalCorreo) modalCorreo.hide();
+      } else {
+        alert("Error al enviar: " + (res ? res.mensaje : 'Desconocido'));
+      }
+    })
+    .withFailureHandler(function(err) {
+      btn.disabled = false;
+      alert("Error del servidor: " + err.message);
+    })
+    .enviarComunicadoBackend(correo, asunto, mensaje);
+}
+
+function irAAsignarPrivilegiosDirecto() {
+  if (!medicoSeleccionadoModal) return;
+
+  const modalDatos = bootstrap.Modal.getInstance(document.getElementById('modalDatosGenerales'));
+  if (modalDatos) modalDatos.hide();
+
+  const tabAsignacion = document.getElementById('tab-asignacion');
+  if (tabAsignacion) tabAsignacion.click();
+
+  const inputSearch = document.getElementById('inputBuscarMedicoAsignacion');
+  if (inputSearch) {
+    inputSearch.value = medicoSeleccionadoModal.folio;
+    buscarMedicoParaAsignacion();
+  }
+}
+
+// =========================================================================
+// 7. MÓDULO DE ASIGNACIÓN DE PRIVILEGIOS (DPM > PESTAÑAS)
+// =========================================================================
+function buscarMedicoParaAsignacion() {
+  const inputSearch = document.getElementById('inputBuscarMedicoAsignacion');
+  const criterio = inputSearch ? inputSearch.value.trim() : '';
+  if (!criterio) {
+    alert("Ingrese un folio o correo para buscar.");
+    return;
+  }
+
+  const panel = document.getElementById('panelFormularioAsignacion');
+  const contenedor = document.getElementById('contenedorCatalogoPrivilegios');
+
+  if (panel) panel.classList.add('d-none');
+  if (contenedor) {
+    contenedor.innerHTML = '<div class="text-center py-4 text-muted border rounded bg-light"><div class="spinner-border spinner-border-sm text-primary me-2"></div> Cargar el especialista para extraer sus procedimientos...</div>';
+  }
+
+  google.script.run
+    .withSuccessHandler(function(res) {
+      if (!res || !res.exito) {
+        alert(res ? res.mensaje : "Médico no encontrado o sin departamento asignado.");
+        if (contenedor) contenedor.innerHTML = '';
+        return;
+      }
+
+      medicoEncontradoAsignacion = res.medico;
+      
+      const elemNombre = document.getElementById('labelNombreMedicoAsignacion');
+      const elemFolio = document.getElementById('labelFolioAsignacion');
+      const elemDeps = document.getElementById('labelDepsAsignacion');
+      const inputSol = document.getElementById('inputFechaSolicitudPriv');
+
+      if (elemNombre) elemNombre.textContent = medicoEncontradoAsignacion.nombreCompleto;
+      if (elemFolio) elemFolio.textContent = medicoEncontradoAsignacion.folio;
+      if (elemDeps) elemDeps.textContent = medicoEncontradoAsignacion.areaPrivilegiosTraducida || medicoEncontradoAsignacion.areaPrivilegiosRaw;
+      if (inputSol && medicoEncontradoAsignacion.fechaSolicitud) {
+        inputSol.value = formatearFechaParaInput(medicoEncontradoAsignacion.fechaSolicitud);
+      }
+
+      dibujarCatalogoProcedimientosPorPestanas(res.procedimientos);
+
+      if (panel) panel.classList.remove('d-none');
+    })
+    .withFailureHandler(function(err) {
+      alert("Error al buscar médico: " + err.message);
+      if (contenedor) contenedor.innerHTML = '';
+    })
+    .obtenerDatosYPrivilegiosMedicoBackend(criterio);
+}
+
+function dibujarCatalogoProcedimientosPorPestanas(listaProcedimientos) {
+  const contenedor = document.getElementById('contenedorCatalogoPrivilegios');
+  if (!contenedor) return;
+  
+  if (!listaProcedimientos || listaProcedimientos.length === 0) {
+    contenedor.innerHTML = '<div class="alert alert-warning text-center m-0">No se encontraron procedimientos en el Catálogo Maestro (PRIV_MTRO) para los departamentos de este médico.</div>';
+    return;
+  }
+
+  const agrupadosPorDPM = {};
+  listaProcedimientos.forEach(p => {
+    const dpm = p.dpm || 'DEPARTAMENTO GENERAL';
+    const cat = p.categoria || 'PROCEDIMIENTOS GENERALES';
+    
+    if (!agrupadosPorDPM[dpm]) agrupadosPorDPM[dpm] = {};
+    if (!agrupadosPorDPM[dpm][cat]) agrupadosPorDPM[dpm][cat] = [];
+    
+    agrupadosPorDPM[dpm][cat].push(p);
+  });
+
+  let html = '';
+
+  for (let dpm in agrupadosPorDPM) {
+    html += `
+      <div class="card border-primary mb-4 shadow-sm overflow-hidden">
+        <div class="card-header bg-primary bg-opacity-10 border-bottom border-primary border-opacity-25 py-3">
+          <h6 class="m-0 fw-bold text-primary"><i class="bi bi-hospital me-2"></i>${escapeHTML(dpm)}</h6>
+        </div>
+        <div class="card-body p-0 bg-white">
+    `;
+
+    const subcategorias = agrupadosPorDPM[dpm];
+    const randomId = Math.floor(Math.random() * 100000); 
+    
+    let navHtml = `<ul class="nav nav-tabs pt-3 px-3 bg-light border-bottom" role="tablist">`;
+    let contentHtml = `<div class="tab-content p-3" style="max-height: 400px; overflow-y: auto;">`;
+    
+    let isFirst = true;
+    for (let cat in subcategorias) {
+      const safeId = 'tab_' + randomId + '_' + cat.replace(/[^a-zA-Z0-9]/g, '_');
+      const procedimientos = subcategorias[cat];
+
+      navHtml += `
+        <li class="nav-item" role="presentation">
+          <button class="nav-link ${isFirst ? 'active' : ''} fw-semibold text-secondary" id="nav-${safeId}" data-bs-toggle="tab" data-bs-target="#content-${safeId}" type="button" role="tab">
+            ${escapeHTML(cat)} <span class="badge bg-secondary ms-1">${procedimientos.length}</span>
+          </button>
+        </li>
+      `;
+
+      contentHtml += `<div class="tab-pane fade ${isFirst ? 'show active' : ''}" id="content-${safeId}" role="tabpanel"><div class="row g-2">`;
+
+      procedimientos.forEach(p => {
+        contentHtml += `
+          <div class="col-12">
+            <div class="form-check bg-white border rounded p-2 shadow-sm m-0 d-flex align-items-center">
+              <input class="form-check-input chk-privilegio me-3 ms-1 mt-0" type="checkbox" value="${escapeHTML(p.nombre)}" id="priv_${escapeHTML(p.id)}">
+              <label class="form-check-label small fw-semibold text-secondary flex-grow-1" for="priv_${escapeHTML(p.id)}" style="cursor: pointer;">${escapeHTML(p.nombre)}</label>
+            </div>
+          </div>`;
+      });
+
+      contentHtml += `</div></div>`;
+      isFirst = false;
+    }
+
+    navHtml += `</ul>`;
+    contentHtml += `</div>`; 
+    
+    html += navHtml + contentHtml + `</div></div>`; 
+  }
+
+  contenedor.innerHTML = html;
+}
+
+function marcarTodosPrivilegios(marcar) {
+  const panelesActivos = document.querySelectorAll('#contenedorCatalogoPrivilegios .tab-pane.active');
+  panelesActivos.forEach(panel => {
+    panel.querySelectorAll('.chk-privilegio').forEach(chk => chk.checked = marcar);
+  });
+}
+
+function cancelarAsignacion() {
+  const panel = document.getElementById('panelFormularioAsignacion');
+  const inputSearch = document.getElementById('inputBuscarMedicoAsignacion');
+  
+  if (panel) panel.classList.add('d-none');
+  if (inputSearch) inputSearch.value = '';
+  medicoEncontradoAsignacion = null;
+}
+
+function inicializarModuloAsignacionManual() {
+  console.log("Módulo de Asignación de Privilegios listo.");
+}
+
+async function procesarAsignacionManual(e) {
+  e.preventDefault();
+  if (!medicoEncontradoAsignacion) return;
+
+  const seleccionados = [];
+  document.querySelectorAll('.chk-privilegio:checked').forEach(chk => {
+    seleccionados.push(chk.value);
+  });
+
+  if (seleccionados.length === 0) {
+    alert("Debe seleccionar al menos un procedimiento del catálogo para emitir el dictamen.");
+    return;
+  }
+
+  const btn = document.getElementById('btnGuardarAsignacion');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Procesando PDFs y Guardando...';
+  }
+
+  try {
+    const fileSolicitud = await leerArchivoBase64(document.getElementById('inputFileSolicitud'));
+    const fileFormatoPriv = await leerArchivoBase64(document.getElementById('inputFileFormatoPriv'));
+    const fileCarta = await leerArchivoBase64(document.getElementById('inputFileCarta'));
+
+    const normalizarInputADDMMAAAA = (val) => {
+      if (!val) return '';
+      const partes = val.split('-');
+      return partes.length === 3 ? `${partes[2]}/${partes[1]}/${partes[0]}` : val;
+    };
+
+    const usuarioOp = (usuarioSesion && usuarioSesion.correo) ? usuarioSesion.correo : '';
+
+    const payload = {
+      folio: medicoEncontradoAsignacion.folio,
+      usuarioOperador: usuarioOp,
+      folioCarta: document.getElementById('inputFolioCarta') ? document.getElementById('inputFolioCarta').value.trim() : '',
+      privilegiosEnCarta: document.getElementById('inputPrivilegiosEnCarta') ? document.getElementById('inputPrivilegiosEnCarta').value.trim() : '',
+      fechaSolicitud: normalizarInputADDMMAAAA(document.getElementById('inputFechaSolicitudPriv') ? document.getElementById('inputFechaSolicitudPriv').value : ''),
+      fechaComite: normalizarInputADDMMAAAA(document.getElementById('inputFechaComite') ? document.getElementById('inputFechaComite').value : ''),
+      fechaInicio: normalizarInputADDMMAAAA(document.getElementById('inputVigenciaInicio') ? document.getElementById('inputVigenciaInicio').value : ''),
+      fechaFin: normalizarInputADDMMAAAA(document.getElementById('inputVigenciaFin') ? document.getElementById('inputVigenciaFin').value : ''),
+      listaSeleccionados: seleccionados,
+      archivoSolicitud: fileSolicitud,
+      archivoFormatoPriv: fileFormatoPriv,
+      archivoCarta: fileCarta
+    };
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="bi bi-shield-check me-1"></i> Guardar Dictamen y Generar Expediente PDF';
+        }
+
+        if (res && res.exito) {
+          alert("¡Dictamen registrado, expediente digital creado en Google Drive y grabado en REGISTRO_PRIV exitosamente!");
+          cancelarAsignacion();
+          cargarDirectorioEspecialistas();
+        } else {
+          alert("Error: " + (res ? res.mensaje : "Error desconocido"));
+        }
+      })
+      .withFailureHandler(function(err) {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="bi bi-shield-check me-1"></i> Guardar Dictamen y Generar Expediente PDF';
+        }
+        alert("Error en el servidor: " + err.message);
+      })
+      .guardarDictamenPrivilegiosBackend(payload);
+
+  } catch (err) {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = '<i class="bi bi-shield-check me-1"></i> Guardar Dictamen y Generar Expediente PDF';
+    }
+    alert("Error al procesar los archivos PDF: " + err.message);
+  }
+}
+
+// =========================================================================
+// 8. MÓDULO DE CREACIÓN DE EXPEDIENTES
+// =========================================================================
+
+function buscarMedicoParaExpediente() {
+  const inputSearch = document.getElementById('inputBuscarMedicoExpediente');
+  const criterio = inputSearch ? inputSearch.value.trim() : '';
+
+  if (!criterio) {
+    alert("Ingrese un folio o correo del médico.");
+    return;
+  }
+
+  const panel = document.getElementById('panelCreacionExpediente');
+  if (panel) panel.classList.add('d-none');
+
+  google.script.run
+    .withSuccessHandler(function(res) {
+      if (!res || !res.exito) {
+        alert(res ? res.mensaje : "Médico no encontrado.");
+        return;
+      }
+
+      medicoEncontradoExpediente = res.medico;
+
+      document.getElementById('labelExpNombreMedico').textContent = medicoEncontradoExpediente.nombreCompleto;
+      document.getElementById('labelExpFolio').textContent = medicoEncontradoExpediente.folio;
+      document.getElementById('labelExpRelacion').textContent = medicoEncontradoExpediente.relacionHospital || 'EXTERNO';
+      document.getElementById('labelExpArea').textContent = medicoEncontradoExpediente.areaPrivilegiosTraducida;
+
+      const cardRC = document.getElementById('cardSeccionRC');
+      const esExterno = (String(medicoEncontradoExpediente.relacionHospital).toUpperCase() === 'EXTERNO' || String(medicoEncontradoExpediente.relacionHospital).toUpperCase() === 'SMUANL');
+      if (cardRC) cardRC.style.display = esExterno ? 'block' : 'none';
+
+      poblarFilasTitulosIniciales();
+      poblarFilasConsejosIniciales();
+
+      if (panel) panel.classList.remove('d-none');
+    })
+    .withFailureHandler(function(err) {
+      alert("Error al buscar especialista: " + err.message);
+    })
+    .obtenerDatosYPrivilegiosMedicoBackend(criterio);
+}
+
+function poblarFilasTitulosIniciales() {
+  const contenedor = document.getElementById('contenedorEntradasTitulos');
+  if (!contenedor) return;
+  contenedor.innerHTML = '';
+  agregarFilaTituloExpediente();
+}
+
+function agregarFilaTituloExpediente() {
+  const contenedor = document.getElementById('contenedorEntradasTitulos');
+  if (!contenedor) return;
+  const idUnico = 'fila_tit_' + new Date().getTime() + Math.floor(Math.random()*1000);
+
+  const html = `
+    <div class="row g-2 mb-2 p-2 border rounded bg-white position-relative fila-tit-exp" id="${idUnico}">
+      <button type="button" class="btn btn-sm btn-outline-danger position-absolute top-0 end-0 m-1 p-0 px-1" onclick="document.getElementById('${idUnico}').remove()">×</button>
+      <div class="col-md-4">
+        <label class="form-label micro-label fw-bold">Nombre/Título de Especialidad</label>
+        <input type="text" class="form-control form-control-sm input-exp-tit-nombre" placeholder="Ej. Cirugía General">
+      </div>
+      <div class="col-md-4">
+        <label class="form-label micro-label fw-bold">Institución que Emite Título</label>
+        <input type="text" class="form-control form-control-sm input-exp-tit-inst" placeholder="Ej. UANL">
+      </div>
+      <div class="col-md-4">
+        <label class="form-label micro-label fw-bold">Cédula Profesional Especialidad</label>
+        <input type="text" class="form-control form-control-sm input-exp-tit-ced" placeholder="Ej. 1234567">
+      </div>
+    </div>
+  `;
+  contenedor.insertAdjacentHTML('beforeend', html);
+}
+
+function poblarFilasConsejosIniciales() {
+  const contenedor = document.getElementById('contenedorEntradasConsejo');
+  if (!contenedor) return;
+  contenedor.innerHTML = '';
+  agregarFilaConsejoExpediente();
+}
+
+function agregarFilaConsejoExpediente() {
+  const contenedor = document.getElementById('contenedorEntradasConsejo');
+  if (!contenedor) return;
+  const idUnico = 'fila_cons_' + new Date().getTime() + Math.floor(Math.random()*1000);
+
+  const html = `
+    <div class="row g-2 mb-2 p-2 border rounded bg-white position-relative fila-cons-exp" id="${idUnico}">
+      <button type="button" class="btn btn-sm btn-outline-danger position-absolute top-0 end-0 m-1 p-0 px-1" onclick="document.getElementById('${idUnico}').remove()">×</button>
+      <div class="col-md-3">
+        <label class="form-label micro-label fw-bold">Consejo Emisor</label>
+        <input type="text" class="form-control form-control-sm input-exp-cons-nombre" placeholder="Ej. Consejo Mexicano de Cirugía">
+      </div>
+      <div class="col-md-3">
+        <label class="form-label micro-label fw-bold">Título del Certificado</label>
+        <input type="text" class="form-control form-control-sm input-exp-cons-cert" placeholder="Ej. Certificado de Especialidad">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label micro-label fw-bold">Folio Certificado</label>
+        <input type="text" class="form-control form-control-sm input-exp-cons-folio" placeholder="Ej. C-8899">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label micro-label fw-bold">Inicio Vigencia</label>
+        <input type="date" class="form-control form-control-sm input-exp-cons-inicio">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label micro-label fw-bold">Fin Vigencia</label>
+        <input type="date" class="form-control form-control-sm input-exp-cons-fin">
+      </div>
+    </div>
+  `;
+  contenedor.insertAdjacentHTML('beforeend', html);
+}
+
+async function guardarSeccionTituloEsp() {
+  const chk = document.getElementById('chkVerifTitulo');
+  if (chk && !chk.checked) {
+    alert("DEBE CONFIRMAR LA VERIFICACIÓN DE FUENTE ORIGINAL ANTES DE CARGAR.");
+    return;
+  }
+
+  let titulos = [], insts = [], cedulas = [];
+  document.querySelectorAll('.fila-tit-exp').forEach(f => {
+    const t = f.querySelector('.input-exp-tit-nombre').value.trim();
+    if (t) {
+      titulos.push(t);
+      insts.push(f.querySelector('.input-exp-tit-inst').value.trim() || 'N/A');
+      cedulas.push(f.querySelector('.input-exp-tit-ced').value.trim() || 'N/A');
+    }
+  });
+
+  const fileObj = await leerArchivoBase64(document.getElementById('fileExpTitulo'));
+  const usuarioOp = (usuarioSesion && usuarioSesion.correo) ? usuarioSesion.correo : '';
+
+  const payload = {
+    folio: medicoEncontradoExpediente.folio,
+    usuarioOperador: usuarioOp,
+    seccion: 'TITULO_ESP',
+    titEsp: titulos.join(', '),
+    foTitEsp: insts.join(', '),
+    cedEsp: cedulas.join(', '),
+    archivo: fileObj
+  };
+
+  enviarSeccionExpedienteAlBackend(payload);
+}
+
+async function guardarSeccionConsejo() {
+  const chk = document.getElementById('chkVerifConsejo');
+  if (chk && !chk.checked) {
+    alert("DEBE CONFIRMAR LA VERIFICACIÓN DE FUENTE ORIGINAL ANTES DE CARGAR.");
+    return;
+  }
+
+  const normalizarInputADDMMAAAA = (val) => {
+    if (!val) return '';
+    const partes = val.split('-');
+    return partes.length === 3 ? `${partes[2]}/${partes[1]}/${partes[0]}` : val;
+  };
+
+  let consejos = [], certs = [], folios = [], inicios = [], fines = [];
+  document.querySelectorAll('.fila-cons-exp').forEach(f => {
+    const c = f.querySelector('.input-exp-cons-nombre').value.trim();
+    if (c) {
+      consejos.push(c);
+      certs.push(f.querySelector('.input-exp-cons-cert').value.trim() || 'N/A');
+      folios.push(f.querySelector('.input-exp-cons-folio').value.trim() || 'N/A');
+      inicios.push(normalizarInputADDMMAAAA(f.querySelector('.input-exp-cons-inicio').value) || 'N/A');
+      fines.push(normalizarInputADDMMAAAA(f.querySelector('.input-exp-cons-fin').value) || 'N/A');
+    }
+  });
+
+  const fileObj = await leerArchivoBase64(document.getElementById('fileExpConsejo'));
+  const usuarioOp = (usuarioSesion && usuarioSesion.correo) ? usuarioSesion.correo : '';
+
+  const payload = {
+    folio: medicoEncontradoExpediente.folio,
+    usuarioOperador: usuarioOp,
+    seccion: 'CONSEJO',
+    titCons: consejos.join(', '),
+    titCert: certs.join(', '),
+    folioCert: folios.join(', '),
+    inicioCert: inicios.join(', '),
+    finCert: fines.join(', '),
+    archivo: fileObj
+  };
+
+  enviarSeccionExpedienteAlBackend(payload);
+}
+
+async function guardarSeccionRC() {
+  const chk = document.getElementById('chkVerifRC');
+  if (chk && !chk.checked) {
+    alert("DEBE CONFIRMAR LA VERIFICACIÓN DE FUENTE ORIGINAL ANTES DE CARGAR.");
+    return;
+  }
+
+  const normalizarInputADDMMAAAA = (val) => {
+    if (!val) return '';
+    const partes = val.split('-');
+    return partes.length === 3 ? `${partes[2]}/${partes[1]}/${partes[0]}` : val;
+  };
+
+  const fileObj = await leerArchivoBase64(document.getElementById('fileExpRC'));
+  const usuarioOp = (usuarioSesion && usuarioSesion.correo) ? usuarioSesion.correo : '';
+
+  const payload = {
+    folio: medicoEncontradoExpediente.folio,
+    usuarioOperador: usuarioOp,
+    seccion: 'RC',
+    expRC: document.getElementById('expEmisorRC').value.trim(),
+    numCont: document.getElementById('expNumContratoRC').value.trim(),
+    inicioRC: normalizarInputADDMMAAAA(document.getElementById('expInicioRC').value),
+    finRC: normalizarInputADDMMAAAA(document.getElementById('expFinRC').value),
+    archivo: fileObj
+  };
+
+  enviarSeccionExpedienteAlBackend(payload);
+}
+
+async function guardarSeccionCartasRec() {
+  const chk = document.getElementById('chkVerifRec');
+  if (chk && !chk.checked) {
+    alert("DEBE CONFIRMAR LA VERIFICACIÓN DE FUENTE ORIGINAL ANTES DE CARGAR.");
+    return;
+  }
+
+  const p1 = document.getElementById('expProfesor1').value.trim();
+  const p2 = document.getElementById('expProfesor2').value.trim();
+  const profesores = [p1, p2].filter(p => p !== '').join(', ');
+
+  const fileObj = await leerArchivoBase64(document.getElementById('fileExpCartasRec'));
+  const usuarioOp = (usuarioSesion && usuarioSesion.correo) ? usuarioSesion.correo : '';
+
+  const payload = {
+    folio: medicoEncontradoExpediente.folio,
+    usuarioOperador: usuarioOp,
+    seccion: 'CARTAS_REC',
+    cartasRec: profesores,
+    archivo: fileObj
+  };
+
+  enviarSeccionExpedienteAlBackend(payload);
+}
+
+async function guardarSeccionCartaDir() {
+  const chk = document.getElementById('chkVerifCartaDir');
+  if (chk && !chk.checked) {
+    alert("DEBE CONFIRMAR LA VERIFICACIÓN DE FUENTE ORIGINAL ANTES DE CARGAR.");
+    return;
+  }
+
+  const fileObj = await leerArchivoBase64(document.getElementById('fileExpCartaDir'));
+  const usuarioOp = (usuarioSesion && usuarioSesion.correo) ? usuarioSesion.correo : '';
+
+  const payload = {
+    folio: medicoEncontradoExpediente.folio,
+    usuarioOperador: usuarioOp,
+    seccion: 'CARTA_DIR',
+    cartaDir: document.getElementById('expCartaDirTexto').value.trim(),
+    archivo: fileObj
+  };
+
+  enviarSeccionExpedienteAlBackend(payload);
+}
+
+function enviarSeccionExpedienteAlBackend(payload) {
+  google.script.run
+    .withSuccessHandler(function(res) {
+      if (res && res.exito) {
+        alert("¡" + (res.mensaje || "Sección guardada exitosamente") + "!");
+        cargarDirectorioEspecialistas();
+      } else {
+        alert("Error: " + (res ? res.mensaje : "Error desconocido"));
+      }
+    })
+    .withFailureHandler(function(err) {
+      alert("Error en el servidor: " + err.message);
+    })
+    .guardarMetadatosAuditoriaBackend(payload);
+}
+
+// =========================================================================
+// 9. MÓDULO DE AUDITORÍA Y BITÁCORA DE ACCESOS
+// =========================================================================
+function cargarBitacoraAuditoria() {
+  const tbody = document.getElementById('tbodyBitacora');
+  if (tbody) {
+    tbody.innerHTML = '<tr><td colspan="4" class="text-center py-4 text-muted"><div class="spinner-border spinner-border-sm text-primary me-2"></div>Cargando registros de seguridad...</td></tr>';
+  }
+
+  google.script.run
+    .withSuccessHandler(function(registros) {
+      if (!tbody) return;
+
+      if (!registros || registros.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-4">No hay registros de auditoría disponibles.</td></tr>';
+        return;
+      }
+
+      let html = '';
+      registros.forEach(r => {
+        let badgeClass = 'bg-secondary';
+        const tipoUpper = (r.tipoEvento || '').toUpperCase();
+        
+        if (tipoUpper.includes('EXITOSO') || tipoUpper.includes('DIRECTO')) badgeClass = 'bg-success';
+        if (tipoUpper.includes('FALLIDO') || tipoUpper.includes('BLOQUEADO')) badgeClass = 'bg-danger';
+        if (tipoUpper.includes('EXPORTACION')) badgeClass = 'bg-info text-dark';
+        if (tipoUpper.includes('EDICION')) badgeClass = 'bg-warning text-dark';
+
+        html += `
+          <tr>
+            <td class="fw-semibold text-secondary small">${escapeHTML(r.fechaHora)}</td>
+            <td class="fw-bold text-dark">${escapeHTML(r.usuario)}</td>
+            <td class="text-center"><span class="badge ${badgeClass}">${escapeHTML(r.tipoEvento)}</span></td>
+            <td>${escapeHTML(r.detalle)}</td>
+          </tr>
+        `;
+      });
+
+      tbody.innerHTML = html;
+    })
+    .withFailureHandler(function(err) {
+      if (tbody) {
+        tbody.innerHTML = `<tr><td colspan="4" class="text-center text-danger py-4"><i class="bi bi-exclamation-triangle me-2"></i>Error: ${escapeHTML(err.message)}</td></tr>`;
+      }
+    })
+    .obtenerHistorialAuditoriaBackend();
+}
+
+// Asegurar que la primera carga espere a que existan credenciales en la memoria
+function inicializarVistaConsulta() {
+  // Si la sesión aún no se ha leído, intenta recuperarla de sessionStorage primero
+  if (!window.USUARIO_ACTUAL || !window.USUARIO_ACTUAL.correo) {
+    var sesionGuardada = sessionStorage.getItem('SESION_PRIVILEGIOS');
+    if (sesionGuardada) {
+      try { window.USUARIO_ACTUAL = JSON.parse(sesionGuardada); } catch(e) {}
+    }
+  }
+
+  // Carga los datos solo si ya tenemos el correo del usuario
+  if (window.USUARIO_ACTUAL && window.USUARIO_ACTUAL.correo) {
+    window.cargarDirectorioEspecialistas();
+  }
+}
+</script>

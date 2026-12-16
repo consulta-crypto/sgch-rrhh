@@ -1,0 +1,578 @@
+<!-- ============================================================================
+     ARCHIVO: View_Comite.html
+     SISTEMA: Control de Credenciales y Privilegios Médicos v5.0
+     INSTITUCIÓN: Hospital Universitario "Dr. José Eleuterio González" (UANL)
+     MÓDULO: Tablero Visual de Sesiones de Comité y Dictamen Granular
+     ============================================================================ -->
+
+<!-- Importar SweetAlert2 -->
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+<div class="container-fluid py-3">
+
+  <!-- BARRA SUPERIOR: CREACIÓN Y SELECCIÓN DE SESIONES -->
+  <div class="card border-0 shadow-sm mb-4">
+    <div class="card-body bg-white rounded p-3">
+      
+      <!-- Título Principal -->
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+          <h4 class="m-0 fw-bold text-primary">
+            <i class="bi bi-person-check-fill me-2"></i>Comité de Credenciales y Privilegios
+          </h4>
+          <small class="text-muted">Hospital Universitario "Dr. José Eleuterio González" · UANL</small>
+        </div>
+      </div>
+
+      <!-- Controles de Sesión (Crear y Seleccionar) -->
+      <div class="row g-3 border-top pt-3">
+        <!-- 1. CREAR NUEVA SESIÓN -->
+        <div class="col-md-5 border-end">
+          <label class="form-label small fw-bold text-secondary mb-1">1. Aperturar Nueva Sesión (Comité)</label>
+          <div class="input-group input-group-sm">
+            <span class="input-group-text bg-light"><i class="bi bi-calendar-plus"></i></span>
+            <input type="date" class="form-control" id="inputCrearSesionComite">
+            <button class="btn btn-success fw-bold" id="btnCrearSesion" onclick="window.ejecutarCrearSesion()">
+              Crear Sesión
+            </button>
+          </div>
+        </div>
+        
+        <!-- 2. CARGAR AGENDA EXISTENTE -->
+        <div class="col-md-7">
+          <label class="form-label small fw-bold text-secondary mb-1">2. Cargar Agenda de Sesión Programada</label>
+          <div class="d-flex gap-2 align-items-center">
+            <select class="form-select form-select-sm" id="selectSesionesComite" style="max-width: 300px;">
+              <option value="">-- Cargando sesiones disponibles... --</option>
+            </select>
+            <button class="btn btn-sm btn-primary fw-bold" id="btnCargarAgendaComite" onclick="window.cargarListasComite()">
+              <i class="bi bi-arrow-clockwise me-1"></i> Cargar Agenda
+            </button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- PANEL DE GESTIÓN DE SESIÓN ACTIVA -->
+  <div class="card border-warning shadow-sm mb-4 d-none" id="panelGestionSesion">
+    <div class="card-header bg-warning text-dark font-semibold d-flex justify-content-between align-items-center py-2">
+      <span class="fw-bold"><i class="bi bi-gear-fill me-2"></i>Gestión de la Sesión Activa: <span id="lblSesionActiva" class="font-monospace ms-1"></span></span>
+      <div class="d-flex gap-2">
+        <button class="btn btn-sm btn-dark fw-bold" id="btnDescargarOrdenDia" onclick="window.descargarOrdenDelDiaPDF()">
+          <i class="bi bi-file-earmark-pdf me-1"></i> Orden del Día (PDF)
+        </button>
+        <button class="btn btn-sm btn-outline-dark fw-bold bg-white" onclick="window.togglePanelNotificacionesAreas()">
+          <i class="bi bi-envelope me-1"></i> Convocatoria
+        </button>
+      </div>
+    </div>
+    <div class="card-body bg-light p-3">
+      <div class="row g-3 align-items-end">
+        <div class="col-md-5">
+          <label class="form-label small fw-bold text-secondary mb-1">Reprogramar (Mover a nueva fecha):</label>
+          <div class="input-group input-group-sm">
+            <input type="date" class="form-control" id="inputReprogramarSesion">
+            <button class="btn btn-secondary fw-bold" id="btnReprogramar" onclick="window.ejecutarReprogramarSesion()">
+              <i class="bi bi-calendar-event me-1"></i> Aplicar Cambio
+            </button>
+          </div>
+        </div>
+        <div class="col-md-3 ms-auto">
+          <button class="btn btn-sm btn-danger fw-bold w-100" id="btnCancelarSesion" onclick="window.ejecutarCancelarSesion()">
+            <i class="bi bi-x-circle me-1"></i> Cancelar Sesión Completa
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PANEL DESPLEGABLE: ENVÍO DE CONVOCATORIA -->
+  <div class="card border-primary shadow-sm mb-4 d-none" id="panelNotificacionesAreas">
+    <div class="card-header bg-primary text-white font-semibold d-flex justify-content-between align-items-center">
+      <span><i class="bi bi-send me-2"></i>Enviar Convocatoria y Orden del Día a Jefaturas de Área</span>
+      <button type="button" class="btn-close btn-close-white" onclick="window.togglePanelNotificacionesAreas()"></button>
+    </div>
+    <div class="card-body bg-white">
+      <div class="row g-3 align-items-end">
+        <div class="col-md-6">
+          <label class="form-label small fw-bold text-secondary mb-1">Destinatarios Institucionales (separados por coma):</label>
+          <input type="text" class="form-control form-control-sm" id="inputCorreosNotificacionAreas" 
+                 value="calidad@hu.uanl.mx, spdyc@hu.uanl.mx, direccion.medica@hu.uanl.mx">
+        </div>
+        <div class="col-md-4">
+          <label class="form-label small fw-bold text-secondary mb-1">Nota o Mensaje Adicional (Opcional):</label>
+          <input type="text" class="form-control form-control-sm" id="inputMensajeConvocatoria" placeholder="Ej: Se solicita puntualidad...">
+        </div>
+        <div class="col-md-2">
+          <button class="btn btn-sm btn-success fw-bold w-100" id="btnEnviarConvocatoria" onclick="window.enviarConvocatoriaComite()">
+            <i class="bi bi-envelope-paper me-1"></i> Enviar Correo
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 🔴 NUEVA ARQUITECTURA DE 3 BADGES -->
+  <div class="row g-3 mb-4">
+    <div class="col-4">
+      <div class="card border-0 bg-primary text-white shadow-sm p-2 text-center">
+        <small class="text-uppercase fw-bold opacity-75" style="font-size: 0.75rem;">Internos · Nuevos</small>
+        <h3 class="m-0 fw-bold" id="badgeIntNuevos">0</h3>
+      </div>
+    </div>
+    <div class="col-4">
+      <div class="card border-0 bg-info text-white shadow-sm p-2 text-center">
+        <small class="text-uppercase fw-bold opacity-75" style="font-size: 0.75rem;">Externos · Nuevos</small>
+        <h3 class="m-0 fw-bold" id="badgeExtNuevos">0</h3>
+      </div>
+    </div>
+    <div class="col-4">
+      <div class="card border-0 bg-warning text-dark shadow-sm p-2 text-center">
+        <small class="text-uppercase fw-bold opacity-75" style="font-size: 0.75rem;">Casos Especiales</small>
+        <h3 class="m-0 fw-bold" id="badgeEspeciales">0</h3>
+      </div>
+    </div>
+  </div>
+
+  <!-- NAVEGACIÓN POR PESTAÑAS (TABS) PARA SEPARAR PENDIENTES DE YA SESIONADOS -->
+  <ul class="nav nav-tabs fw-bold mb-3" id="comiteTabs" role="tablist">
+    <li class="nav-item" role="presentation">
+      <button class="nav-link active text-primary" id="pendientes-tab" data-bs-toggle="tab" data-bs-target="#tab-pendientes" type="button" role="tab">
+        <i class="bi bi-clock-history me-1"></i> Por Sesionar (Pendientes)
+      </button>
+    </li>
+    <li class="nav-item" role="presentation">
+      <button class="nav-link text-success" id="sesionados-tab" data-bs-toggle="tab" data-bs-target="#tab-sesionados" type="button" role="tab">
+        <i class="bi bi-check-circle me-1"></i> Ya Sesionados (Pre-Autorizados)
+      </button>
+    </li>
+  </ul>
+
+  <div class="tab-content" id="comiteTabsContent">
+    <!-- TAB 1: PENDIENTES POR SESIONAR -->
+    <div class="tab-pane fade show active" id="tab-pendientes" role="tabpanel">
+      <div class="row g-3" id="contenedorListasComitePendientes">
+        
+        <!-- LISTA 1: Internos -->
+        <div class="col-lg-6">
+          <div class="card border-0 shadow-sm h-100">
+            <div class="card-header bg-primary text-white font-semibold">1. Cuerpo Médico (Internos) — Nuevo Ingreso</div>
+            <div class="card-body p-0 table-responsive">
+              <table class="table table-hover align-middle mb-0 text-sm">
+                <thead class="table-light"><tr><th style="width: 15%;">Folio</th><th style="width: 45%;">Especialista</th><th style="width: 25%;">DPM</th><th style="width: 15%;" class="text-center">Acciones</th></tr></thead>
+                <tbody id="tbIntNuevos"><tr><td colspan="4" class="text-center text-muted p-3">Seleccione una fecha de la agenda para cargar.</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- LISTA 2: Externos -->
+        <div class="col-lg-6">
+          <div class="card border-0 shadow-sm h-100">
+            <div class="card-header bg-info text-white font-semibold">2. Especialistas Externos — Nuevo Ingreso</div>
+            <div class="card-body p-0 table-responsive">
+              <table class="table table-hover align-middle mb-0 text-sm">
+                <thead class="table-light"><tr><th style="width: 15%;">Folio</th><th style="width: 45%;">Especialista</th><th style="width: 25%;">DPM</th><th style="width: 15%;" class="text-center">Acciones</th></tr></thead>
+                <tbody id="tbExtNuevos"><tr><td colspan="4" class="text-center text-muted p-3">Seleccione una fecha de la agenda para cargar.</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- LISTA 3: CASOS ESPECIALES -->
+        <div class="col-lg-12">
+          <div class="card border-warning shadow-sm h-100">
+            <div class="card-header bg-warning text-dark font-semibold d-flex justify-content-between align-items-center">
+              <span><i class="bi bi-star-fill me-2"></i>3. Casos Especiales y Revisiones Extraordinarias</span>
+              <!-- 🔴 BOTÓN DE LIMPIEZA MASIVA -->
+              <button class="btn btn-sm btn-danger fw-bold shadow-sm d-none" id="btnQuitarSeleccionados" onclick="window.quitarSeleccionadosDeSesion()">
+                <i class="bi bi-trash-fill me-1"></i> Quitar Seleccionados (<span id="contadorSeleccionados">0</span>)
+              </button>
+            </div>
+            <div class="card-body p-0 table-responsive">
+              <table class="table table-hover align-middle mb-0 text-sm">
+                <thead class="table-light">
+                  <tr>
+                    <th style="width: 5%;" class="text-center">
+                      <input class="form-check-input" type="checkbox" id="chkTodosEspeciales" onchange="window.toggleCheckboxesEspeciales(this)">
+                    </th>
+                    <th style="width: 10%;">Folio</th>
+                    <th style="width: 40%;">Especialista</th>
+                    <th style="width: 15%;">Área / DPM</th>
+                    <th style="width: 15%;">Relación</th>
+                    <th style="width: 15%;" class="text-center">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="tbCasosEspeciales"><tr><td colspan="6" class="text-center text-muted p-3">No hay casos especiales programados.</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- TAB 2: YA SESIONADOS -->
+    <div class="tab-pane fade" id="tab-sesionados" role="tabpanel">
+      <div class="card border-0 shadow-sm">
+        <div class="card-header bg-light font-semibold text-success">
+          <i class="bi bi-shield-check me-2"></i>Especialistas Dictaminados (Pre-Autorizados o Denegados)
+        </div>
+        <div class="card-body p-0 table-responsive">
+          <table class="table table-hover align-middle mb-0 text-sm">
+            <thead class="table-light">
+              <tr>
+                <th style="width: 10%;">Folio</th>
+                <th style="width: 35%;">Especialista</th>
+                <th style="width: 20%;">Área / DPM</th>
+                <th style="width: 15%;">Tipo / Relación</th>
+                <th style="width: 20%;" class="text-center">Ver Dictamen Guardado</th>
+              </tr>
+            </thead>
+            <tbody id="tbYaSesionados">
+              <tr><td colspan="5" class="text-center text-muted p-3">Seleccione una fecha de la agenda para cargar.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- ============================================================================
+     MODAL INTERACTIVO: DICTAMEN GRANULAR
+     ============================================================================ -->
+<div class="modal fade" id="modalDictamenGranular" tabindex="-1" data-bs-backdrop="static">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+    <div class="modal-content border-0 shadow-lg">
+      
+      <div class="modal-header bg-primary text-white py-3">
+        <h5 class="modal-title fw-bold">
+          <i class="bi bi-journal-check me-2"></i>Dictamen Individual de Privilegios Médicos
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      
+      <div class="modal-body p-4">
+        <!-- Tarjeta Informativa del Especialista Evaluado -->
+        <div class="card border-0 bg-light mb-3" id="tarjetaInfoMedico">
+          <div class="card-body p-3">
+            <div class="row align-items-center g-3">
+              <div class="col-md-7">
+                <span class="badge bg-primary mb-1" id="dictamenFolioMed">FOLIO</span>
+                <h5 class="m-0 fw-bold text-dark" id="dictamenNombreMed">NOMBRE DEL ESPECIALISTA</h5>
+                <small class="text-muted d-block" id="dictamenDpmMed">DEPARTAMENTO (DPM)</small>
+                <!-- 🔴 AQUÍ SE INYECTAN LAS VIGENCIAS DE LOS CERTIFICADOS -->
+                <div class="mt-2 small fw-bold text-primary" id="dictamenVigenciasMed"></div>
+              </div>
+              <div class="col-md-5 text-end">
+                <span class="badge bg-warning text-dark fs-6 p-2 fw-semibold" id="badgeAvisoModal">
+                  <i class="bi bi-info-circle me-1"></i> Evaluación de Sesión
+                </span>
+                <small class="d-block text-muted mt-1" style="font-size: 0.75rem;" id="subtituloAvisoModal">
+                  Las vigencias reales se otorgarán basándose en el certificado.
+                </small>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h6 class="fw-bold m-0 text-secondary">Listado de Procedimientos:</h6>
+          <div class="btn-group btn-group-sm" role="group" id="grupoBotonesAccionRapida">
+            <button type="button" class="btn btn-outline-success fw-bold" onclick="window.marcarTodosDictamen(true)">
+              <i class="bi bi-check-all me-1"></i> Aceptar Todos
+            </button>
+            <button type="button" class="btn btn-outline-danger fw-bold" onclick="window.marcarTodosDictamen(false)">
+              <i class="bi bi-x-circle me-1"></i> Denegar Todos
+            </button>
+          </div>
+        </div>
+
+        <div class="table-responsive border rounded">
+          <table class="table table-bordered table-hover align-middle mb-0">
+            <thead class="table-secondary small text-uppercase">
+              <tr>
+                <th style="width: 15%;">CÓDIGO</th>
+                <th style="width: 45%;">PROCEDIMIENTO SOLICITADO</th>
+                <th style="width: 15%;" class="text-center">DICTAMEN DEL COMITÉ</th>
+                <th style="width: 25%;">MOTIVO DE DENEGACIÓN</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyProcedimientosDictamen">
+              <tr><td colspan="4" class="text-center text-muted p-4"><span class="spinner-border spinner-border-sm me-2"></span>Cargando procedimientos...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+      </div>
+      
+      <div class="modal-footer bg-light d-flex justify-content-between">
+        <button type="button" class="btn btn-outline-danger btn-sm d-none fw-bold" id="btnDesbloquearAdmin" onclick="window.desbloquearEdicionModal()">
+          <i class="bi bi-unlock-fill me-1"></i> Desbloquear Edición (Admin)
+        </button>
+        <div>
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar / Cerrar</button>
+          <button type="button" class="btn btn-success fw-bold px-4" id="btnGuardarDictamenModal" onclick="window.confirmarGuardarDictamen()">
+            <i class="bi bi-check-lg me-1"></i> Asentar Dictamen de Comité
+          </button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<!-- INYECTOR DE SCRIPT CLIENTE COMITÉ -->
+<img src="x" onerror="
+  if (!window.scriptComiteCargado) {
+    window.scriptComiteCargado = true;
+    var s = document.createElement('script');
+    s.text = document.getElementById('scriptComiteLogic').text;
+    document.body.appendChild(s);
+  }
+  this.remove();
+" style="display:none;">
+
+<script id="scriptComiteLogic" type="text/plain">
+  var medicoDictamenActual = null;
+  var procedimientosCargadosDictamen = [];
+  var esModoSoloLectura = false;
+
+  function escapeHTMLComite(str) { return str == null ? '' : String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;'); }
+  function escapeJSArg(str) { return str == null ? '' : String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"'); }
+
+  window.cargarSesionesComiteDisponibles = function() {
+    var select = document.getElementById('selectSesionesComite');
+    if (!select) return;
+    google.script.run.withSuccessHandler(function(res) {
+      if (res && res.exito && res.sesiones.length > 0) {
+        var html = '<option value="">-- Seleccione una sesión --</option>';
+        res.sesiones.slice().reverse().forEach(function(s) { html += '<option value="' + escapeHTMLComite(s.fecha) + '">[' + escapeHTMLComite(s.id) + '] Sesión del ' + escapeHTMLComite(s.fecha) + '</option>'; });
+        select.innerHTML = html;
+      } else select.innerHTML = '<option value="">-- No hay sesiones --</option>';
+    }).obtenerSesionesComiteDisponibles();
+  };
+
+  window.ejecutarCrearSesion = function() {
+    var input = document.getElementById('inputCrearSesionComite');
+    if (!input.value) return Swal.fire('Aviso', 'Seleccione una fecha válida.', 'warning');
+    var btn = document.getElementById('btnCrearSesion');
+    btn.disabled = true; btn.innerHTML = 'Creando...';
+    google.script.run.withSuccessHandler(function(res) {
+      btn.disabled = false; btn.innerHTML = 'Crear Sesión';
+      if (res.exito) { Swal.fire('Éxito', res.mensaje, 'success'); input.value = ''; window.cargarSesionesComiteDisponibles(); }
+      else Swal.fire('Error', res.mensaje, 'error');
+    }).crearNuevaSesionComiteBackend(input.value);
+  };
+
+  window.cargarListasComite = function() {
+    var select = document.getElementById('selectSesionesComite');
+    if (!select.value) return Swal.fire('Aviso', 'Seleccione una sesión.', 'warning');
+    
+    document.getElementById('lblSesionActiva').textContent = select.value;
+    document.getElementById('panelGestionSesion').classList.remove('d-none');
+
+    // Resetear botón de borrado masivo
+    document.getElementById('btnQuitarSeleccionados').classList.add('d-none');
+    document.getElementById('chkTodosEspeciales').checked = false;
+
+    ['tbIntNuevos', 'tbExtNuevos', 'tbCasosEspeciales', 'tbYaSesionados'].forEach(id => {
+      var colSpan = id === 'tbCasosEspeciales' ? '6' : (id === 'tbYaSesionados' ? '5' : '4');
+      document.getElementById(id).innerHTML = '<tr><td colspan="'+colSpan+'" class="text-center text-muted p-3"><div class="spinner-border spinner-border-sm"></div></td></tr>';
+    });
+
+    google.script.run.withSuccessHandler(function(res) {
+      if (!res.exito) return alert(res.mensaje);
+      var L = res.listas;
+
+      var renderTabla = function(tbodyId, lista, tieneRelacion, esTablaEspecial) {
+        var tbody = document.getElementById(tbodyId);
+        var colSpan = esTablaEspecial ? '6' : (tieneRelacion ? '5' : '4');
+        if (!lista.length) return tbody.innerHTML = '<tr><td colspan="'+colSpan+'" class="text-center text-muted p-3">Sin especialistas programados.</td></tr>';
+        
+        var html = '';
+        lista.forEach(function(m) {
+          var fArg = escapeJSArg(m.folio), nArg = escapeJSArg(m.nombreCompleto), dArg = escapeJSArg(m.dpm), vArg = escapeJSArg(m.vigenciaCertificados);
+          var esEspecial = m.observaciones.includes('[⭐ CASO ESPECIAL');
+          var tagEspecial = esEspecial ? '<div class="mt-1" style="color:#d9534f; font-size:0.85rem;">★ ' + escapeHTMLComite(m.observaciones.match(/\[⭐ CASO ESPECIAL:(.*?)\]/)?.[1]||'') + '</div>' : '';
+          var btnClase = esEspecial ? 'btn-light border-secondary text-secondary' : 'btn-warning text-dark';
+          var btnIcon = esEspecial ? 'bi-star' : 'bi-star-fill';
+          var btnTexto = esEspecial ? 'Normal' : 'Especial';
+          var estadoEspecial = esEspecial ? 'false' : 'true';
+
+          html += '<tr class="' + (esEspecial ? 'table-warning' : '') + '">';
+          
+          // 🔴 Checkbox solo para tabla Casos Especiales
+          if (esTablaEspecial) {
+             html += '<td class="text-center"><input class="form-check-input chk-folio-especial" type="checkbox" value="' + escapeHTMLComite(m.folio) + '" onchange="window.actualizarContadorCheckbox()"></td>';
+          }
+          
+          html += '<td class="font-monospace fw-bold">' + escapeHTMLComite(m.folio) + '</td>';
+          html += '<td><div class="fw-bold">' + escapeHTMLComite(m.nombreCompleto) + '</div>' + tagEspecial + '</td>';
+          html += '<td class="small">' + escapeHTMLComite(m.dpm) + '</td>';
+          if (tieneRelacion || esTablaEspecial) html += '<td class="small">' + escapeHTMLComite(m.relacion) + '</td>';
+          
+          html += '<td class="text-center pe-2"><div class="d-flex flex-column gap-1">';
+          html += '<button type="button" class="btn btn-sm btn-primary fw-bold px-2 py-0 w-100" onclick="window.abrirModalDictamen(\''+fArg+'\',\''+nArg+'\',\''+dArg+'\',false,\''+vArg+'\')"><i class="bi bi-pencil-square"></i> Dictaminar</button>';
+          html += '<button type="button" class="btn btn-sm '+btnClase+' fw-bold px-2 py-0 w-100" onclick="window.marcarComoEspecial(\''+fArg+'\', '+estadoEspecial+')"><i class="bi '+btnIcon+'"></i> '+btnTexto+'</button>';
+          html += '<button type="button" class="btn btn-sm btn-outline-danger fw-bold px-2 py-0 w-100" onclick="window.quitarMedicoDeSesion(\''+fArg+'\')"><i class="bi bi-trash"></i> Quitar</button>';
+          html += '</div></td></tr>';
+        });
+        tbody.innerHTML = html;
+      };
+
+      var renderYaSesionados = function(lista) {
+        var tbody = document.getElementById('tbYaSesionados');
+        if (!lista.length) return tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted p-3">Sin dictámenes.</td></tr>';
+        var html = '';
+        lista.forEach(function(m) {
+          var fArg = escapeJSArg(m.folio), nArg = escapeJSArg(m.nombreCompleto), dArg = escapeJSArg(m.dpm), vArg = escapeJSArg(m.vigenciaCertificados);
+          var tagEspecial = m.observaciones.includes('[⭐ CASO ESPECIAL') ? '<div class="mt-1" style="color:#d9534f; font-size:0.85rem;">★ ' + escapeHTMLComite(m.observaciones.match(/\[⭐ CASO ESPECIAL:(.*?)\]/)?.[1]||'') + '</div>' : '';
+          html += '<tr><td class="font-monospace fw-bold"><span class="badge bg-secondary">' + escapeHTMLComite(m.folio) + '</span></td>';
+          html += '<td><div class="fw-bold text-success"><i class="bi bi-check-circle-fill me-1"></i>' + escapeHTMLComite(m.nombreCompleto) + '</div>' + tagEspecial + '</td>';
+          html += '<td class="small">' + escapeHTMLComite(m.dpm) + '</td><td class="small"><span class="badge bg-light text-dark border">' + escapeHTMLComite(m.relacion) + '</span></td>';
+          html += '<td class="text-center"><button class="btn btn-sm btn-outline-success fw-bold px-2 py-0" onclick="window.abrirModalDictamen(\''+fArg+'\',\''+nArg+'\',\''+dArg+'\',true,\''+vArg+'\')"><i class="bi bi-eye-fill"></i> Ver</button></td></tr>';
+        });
+        tbody.innerHTML = html;
+      };
+
+      renderTabla('tbIntNuevos', L.intNuevos, false, false);
+      renderTabla('tbExtNuevos', L.extNuevos, false, false);
+      renderTabla('tbCasosEspeciales', L.casosEspeciales, true, true);
+      renderYaSesionados(L.yaSesionados);
+
+      document.getElementById('badgeIntNuevos').innerText = L.intNuevos.length;
+      document.getElementById('badgeExtNuevos').innerText = L.extNuevos.length;
+      document.getElementById('badgeEspeciales').innerText = L.casosEspeciales.length;
+    }).obtenerMedicosParaSesionComite(select.value);
+  };
+
+  // 🔴 FUNCIONES DE LIMPIEZA MASIVA (NUEVAS)
+  window.toggleCheckboxesEspeciales = function(checkPrincipal) {
+    var checkboxes = document.querySelectorAll('.chk-folio-especial');
+    checkboxes.forEach(function(chk) { chk.checked = checkPrincipal.checked; });
+    window.actualizarContadorCheckbox();
+  };
+
+  window.actualizarContadorCheckbox = function() {
+    var checkboxes = document.querySelectorAll('.chk-folio-especial:checked');
+    var btn = document.getElementById('btnQuitarSeleccionados');
+    document.getElementById('contadorSeleccionados').innerText = checkboxes.length;
+    if (checkboxes.length > 0) { btn.classList.remove('d-none'); } 
+    else { btn.classList.add('d-none'); }
+  };
+
+  window.quitarSeleccionadosDeSesion = function() {
+    var checkboxes = document.querySelectorAll('.chk-folio-especial:checked');
+    if (checkboxes.length === 0) return;
+    
+    var foliosArray = [];
+    checkboxes.forEach(function(chk) { foliosArray.push(chk.value); });
+
+    Swal.fire({ 
+      title: '¿Limpiar agenda?', 
+      text: `Se retirarán ${foliosArray.length} especialistas de esta sesión de comité.`, 
+      icon: 'warning', 
+      showCancelButton: true, 
+      confirmButtonColor: '#dc3545', 
+      confirmButtonText: 'Sí, quitar a todos'
+    }).then((r) => { 
+      if (r.isConfirmed) {
+        Swal.fire({title: 'Procesando...', text: 'Actualizando base de datos', allowOutsideClick: false, didOpen: () => { Swal.showLoading(); }});
+        google.script.run.withSuccessHandler(function(res) {
+          if (res.exito) {
+            Swal.fire('Completado', res.mensaje, 'success').then(() => { window.cargarListasComite(); });
+          } else {
+            Swal.fire('Error', res.mensaje, 'error');
+          }
+        }).quitarMultiplesMedicosDeSesionBackend(foliosArray);
+      } 
+    });
+  };
+
+  window.marcarComoEspecial = function(folio, marcar) {
+    if (marcar) {
+      Swal.fire({
+        title: 'Caso Especial de Sesión', text: 'Nota (Ej: Faltó carta)', input: 'text', showCancelButton: true, confirmButtonColor: '#ffc107',
+        preConfirm: (nota) => { if (!nota) Swal.showValidationMessage('Ingresa la nota'); return nota; }
+      }).then((r) => { if (r.isConfirmed) google.script.run.withSuccessHandler(window.cargarListasComite).alternarCasoEspecialBackend(folio, r.value, true); });
+    } else google.script.run.withSuccessHandler(window.cargarListasComite).alternarCasoEspecialBackend(folio, '', false);
+  };
+
+  window.quitarMedicoDeSesion = function(folio) {
+    Swal.fire({ title: '¿Retirar de sesión?', text: "El folio " + folio + " saldrá de esta agenda.", icon: 'warning', showCancelButton: true, confirmButtonColor: '#dc3545', confirmButtonText: 'Sí, retirar'
+    }).then((r) => { if (r.isConfirmed) google.script.run.withSuccessHandler(window.cargarListasComite).quitarMedicoDeSesionBackend(folio); });
+  };
+
+  window.abrirModalDictamen = function(folio, nombre, dpm, modoLectura, vigencias) {
+    esModoSoloLectura = modoLectura; medicoDictamenActual = { folio: folio, nombre: nombre, dpm: dpm };
+    document.getElementById('dictamenFolioMed').textContent = 'FOLIO: ' + folio;
+    document.getElementById('dictamenNombreMed').textContent = nombre;
+    document.getElementById('dictamenDpmMed').textContent = dpm;
+    document.getElementById('dictamenVigenciasMed').innerHTML = '<i class="bi bi-award me-1"></i>Vigencias AF: ' + escapeHTMLComite(vigencias.replace(/\n/g, ' | '));
+
+    var btn = document.getElementById('btnGuardarDictamenModal');
+    if (modoLectura) {
+      btn.disabled = true; btn.innerHTML = '<i class="bi bi-lock-fill"></i> Bloqueado'; btn.className = 'btn btn-secondary fw-bold px-4';
+      document.getElementById('grupoBotonesAccionRapida').classList.add('d-none');
+      document.getElementById('btnDesbloquearAdmin').classList.remove('d-none');
+    } else {
+      btn.disabled = false; btn.innerHTML = '<i class="bi bi-check-lg"></i> Asentar'; btn.className = 'btn btn-success fw-bold px-4';
+      document.getElementById('grupoBotonesAccionRapida').classList.remove('d-none');
+      document.getElementById('btnDesbloquearAdmin').classList.add('d-none');
+    }
+
+    document.getElementById('tbodyProcedimientosDictamen').innerHTML = '<tr><td colspan="4" class="text-center p-4"><span class="spinner-border spinner-border-sm"></span> Cargando...</td></tr>';
+    google.script.run.withSuccessHandler(function(res) {
+      procedimientosCargadosDictamen = res.privilegios || [];
+      var html = '';
+      procedimientosCargadosDictamen.forEach(function(p) {
+        var cod = escapeHTMLComite(p.codigo), nom = escapeHTMLComite(p.procedimiento), mot = escapeHTMLComite(p.motivoDenegacion);
+        var isDen = (p.estatusActual||'').toUpperCase().includes('DEN');
+        html += '<tr data-codigo="'+cod+'" data-nombre="'+nom+'"><td><b>'+cod+'</b></td><td>'+nom+'</td>';
+        html += '<td><select class="form-select form-select-sm sel-dictamen-item" onchange="window.onCambioDictamenItem(this)" '+(modoLectura?'disabled':'')+'>';
+        html += '<option value="AUTORIZADO" class="text-success" '+(!isDen?'selected':'')+'>AUTORIZADO</option>';
+        html += '<option value="DENEGADO" class="text-danger" '+(isDen?'selected':'')+'>DENEGADO</option></select></td>';
+        html += '<td><input type="text" class="form-control form-control-sm txt-motivo-denegacion" value="'+mot+'" '+(modoLectura||!isDen?'disabled':'')+'></td></tr>';
+      });
+      document.getElementById('tbodyProcedimientosDictamen').innerHTML = html || '<tr><td colspan="4">No hay procedimientos.</td></tr>';
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('modalDictamenGranular')).show();
+    }).obtenerDetallePrivilegiosMedico(folio);
+  };
+
+  window.onCambioDictamenItem = function(sel) {
+    var txt = sel.closest('tr').querySelector('.txt-motivo-denegacion');
+    if (sel.value === 'DENEGADO') { txt.disabled = false; txt.focus(); } else { txt.disabled = true; txt.value = ''; }
+  };
+  window.marcarTodosDictamen = function(esAut) { document.querySelectorAll('.sel-dictamen-item').forEach(s => { s.value = esAut?'AUTORIZADO':'DENEGADO'; window.onCambioDictamenItem(s); }); };
+  window.desbloquearEdicionModal = function() {
+    Swal.fire({title:'¿Desbloquear?', text:'Sobreescribirás el dictamen previo.', icon:'warning', showCancelButton:true}).then(r => {
+      if(r.isConfirmed) { esModoSoloLectura = false; document.querySelectorAll('select, input').forEach(el=>el.disabled=false); document.getElementById('btnDesbloquearAdmin').classList.add('d-none'); document.getElementById('grupoBotonesAccionRapida').classList.remove('d-none'); document.getElementById('btnGuardarDictamenModal').disabled=false;}
+    });
+  };
+  window.confirmarGuardarDictamen = function() {
+    var arr = [], sinMotivo = false;
+    document.querySelectorAll('#tbodyProcedimientosDictamen tr').forEach(tr => {
+      var sel = tr.querySelector('select'), txt = tr.querySelector('input');
+      if (sel) {
+        if (sel.value === 'DENEGADO' && !txt.value.trim()) sinMotivo = true;
+        arr.push({codigo: tr.getAttribute('data-codigo'), nombre: tr.getAttribute('data-nombre'), estatus: sel.value, motivo: txt.value});
+      }
+    });
+    if (sinMotivo) return Swal.fire('Atención', 'Escribe el motivo de denegación.', 'warning');
+    google.script.run.withSuccessHandler(res => { Swal.fire('Éxito', res.mensaje, 'success').then(()=> { bootstrap.Modal.getInstance(document.getElementById('modalDictamenGranular')).hide(); window.cargarListasComite();}); }).guardarDictamenGranularComite({folio: medicoDictamenActual.folio, dictamenes: arr, fechaSesion: document.getElementById('lblSesionActiva').textContent});
+  };
+
+  window.descargarOrdenDelDiaPDF = function() {
+    var f = document.getElementById('lblSesionActiva').textContent;
+    if (!f) return Swal.fire('Aviso', 'Seleccione una sesión.', 'warning');
+    Swal.fire({title: 'Generando PDF...', willOpen: () => Swal.showLoading()});
+    google.script.run.withSuccessHandler(url => { Swal.close(); if(url) window.open(url, '_blank'); }).descargarOrdenDeDiaPDF(f, '');
+  };
+
+  document.addEventListener('DOMContentLoaded', window.cargarSesionesComiteDisponibles);
+</script>

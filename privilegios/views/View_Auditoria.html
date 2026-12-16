@@ -1,0 +1,1300 @@
+<!-- ============================================================================
+ARCHIVO: View_Auditoria.html
+SISTEMA: Control de Credenciales y Privilegios Médicos v5.0
+MÓDULO: Digitalización, Auditoría y Actualización de Expedientes
+============================================================================ -->
+
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+<div class="container-fluid py-4">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <div>
+      <h4 class="m-0 fw-bold text-primary"><i class="bi bi-clipboard-check-fill me-2"></i>Auditoría e Inventario de Expedientes</h4>
+      <small class="text-muted">Digitalización de Soportes, Auditoría de Metadatos y Control de Comunicaciones</small>
+    </div>
+    <div class="d-flex gap-2">
+      <button type="button" class="btn btn-outline-primary btn-sm fw-bold shadow-sm" onclick="window.cargarListaAuditoria()">
+        <i class="bi bi-arrow-clockwise me-1"></i> Actualizar
+      </button>
+    </div>
+  </div>
+
+  <!-- NAVEGACIÓN TABS -->
+  <ul class="nav nav-tabs mb-4 border-bottom-0" id="tabsAuditoriaTop" role="tablist">
+    <li class="nav-item" role="presentation">
+      <button class="nav-link active fw-bold text-primary border border-bottom-0 bg-white shadow-sm" id="tab-inventario" data-bs-toggle="tab" data-bs-target="#pane-inventario" type="button" role="tab" onclick="document.getElementById('tab-inventario').classList.replace('bg-light','bg-white'); document.getElementById('tab-retroactivo').classList.replace('bg-white','bg-light'); document.getElementById('tab-correos').classList.replace('bg-white','bg-light');">
+        <i class="bi bi-hdd-network me-1"></i> 1. Inventario y Digitalización Escalonada
+      </button>
+    </li>
+    <li class="nav-item ms-2" role="presentation">
+      <button class="nav-link fw-bold text-success border border-bottom-0 bg-light shadow-sm" id="tab-retroactivo" data-bs-toggle="tab" data-bs-target="#pane-retroactivo" type="button" role="tab" onclick="document.getElementById('tab-retroactivo').classList.replace('bg-light','bg-white'); document.getElementById('tab-inventario').classList.replace('bg-white','bg-light'); document.getElementById('tab-correos').classList.replace('bg-white','bg-light');">
+        <i class="bi bi-folder-symlink-fill me-1"></i> 2. Alta Directa y Actualización de Expedientes
+      </button>
+    </li>
+    <li class="nav-item ms-2" role="presentation">
+      <button class="nav-link fw-bold text-dark border border-bottom-0 bg-light shadow-sm" id="tab-correos" data-bs-toggle="tab" data-bs-target="#pane-correos" type="button" role="tab" onclick="document.getElementById('tab-correos').classList.replace('bg-light','bg-white'); document.getElementById('tab-retroactivo').classList.replace('bg-white','bg-light'); document.getElementById('tab-inventario').classList.replace('bg-white','bg-light'); window.cargarHistorialCorreos();">
+        <i class="bi bi-envelope-check-fill me-1 text-warning"></i> 3. Registro de Correos Enviados
+      </button>
+    </li>
+  </ul>
+
+  <div class="tab-content" id="tabsAuditoriaTopContent">
+
+    <!-- PANE 1: INVENTARIO, FILTROS Y TABLA -->
+    <div class="tab-pane fade show active" id="pane-inventario" role="tabpanel">
+      <div class="d-flex justify-content-end align-items-end mb-2">
+        <h6 class="m-0 fw-bold text-secondary"><i class="bi bi-file-earmark-medical me-1"></i> Expedientes Visibles: <span id="lblCountAuditoria" class="text-primary fs-5">0</span></h6>
+      </div>
+
+      <div class="card border-0 shadow-sm mb-3">
+        <div class="card-body p-0">
+          <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0" style="table-layout: fixed; width: 100%;">
+              <thead class="table-light text-secondary small">
+                <tr><th class="ps-3" style="width: 8%;">FOLIO</th><th style="width: 28%;">MÉDICO ESPECIALISTA</th><th style="width: 10%;">RELACIÓN</th><th style="width: 26%;">ÁREA (DPM)</th><th class="text-center" style="width: 16%;">ÚLTIMA AUDITORÍA</th><th class="text-center pe-3" style="width: 12%;">ACCIÓN</th></tr>
+              </thead>
+              <tbody id="tbodyListaAuditoria">
+                <tr><td colspan="6" class="text-center py-5 text-muted"><div class="spinner-border spinner-border-sm me-2 text-primary"></div> Cargando expedientes...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="d-flex justify-content-between align-items-center bg-white p-3 rounded shadow-sm">
+        <small class="text-muted fw-bold" id="lblInfoPaginacionAuditoria">Mostrando 0 - 0 de 0 expedientes</small>
+        <ul class="pagination pagination-sm m-0" id="ulPaginacionAuditoria"></ul>
+      </div>
+    </div>
+
+
+    <!-- PANE 2: ACTUALIZACIÓN Y ALTA DIRECTA DE EXPEDIENTES (ASISTENTE WIZARD) -->
+    <div class="tab-pane fade" id="pane-retroactivo" role="tabpanel">
+      <div class="card border-0 shadow-lg rounded-3 mb-4">
+        <div class="card-header bg-dark text-white fw-bold py-3">
+          <i class="bi bi-journal-medical me-2 text-warning"></i>Asistente de Alta Directa y Actualización de Expedientes
+        </div>
+        <div class="card-body p-4 bg-light">
+          <form id="formRetroactivo" onsubmit="event.preventDefault(); window.procesarActualizacionUI();" novalidate>
+            
+            <div class="row g-2 align-items-end border-bottom pb-3 mb-3">
+              <div class="col-md-5">
+                <label class="form-label small fw-bold text-primary">Folio Oficial a Operar <span class="text-danger">*</span></label>
+                <div class="input-group">
+                  <span class="input-group-text bg-primary text-white"><i class="bi bi-search"></i></span>
+                  <input type="text" class="form-control font-monospace text-uppercase fw-bold" id="retFolioBuscar" placeholder="Ej: 1500" required>
+                  <button class="btn btn-outline-primary fw-bold" type="button" onclick="window.buscarFolioParaActualizar()" title="Buscar un folio para editar sus documentos">Buscar</button>
+                  <button class="btn btn-warning fw-bold text-dark shadow-sm" type="button" onclick="window.iniciarAltaDirecta()" title="Registrar un expediente histórico completamente nuevo">Alta Directa</button>
+                </div>
+              </div>
+              <div class="col-md-7 pt-2">
+                <div class="alert alert-warning m-0 p-2 small border-0 shadow-sm" id="alertaEdicionRol">
+                  <i class="bi bi-shield-lock-fill me-1"></i> <strong id="lblRolAlerta">Verificando Permisos...</strong><br>
+                  Solo los usuarios con rol SUPER_ADMIN pueden editar nombres, CURP y DPM en expedientes existentes.
+                </div>
+              </div>
+            </div>
+
+                        <!-- CARGA INTELIGENTE DE EXPEDIENTE COMPLETO (PDF ÚNICO) -->
+            <div class="card border-primary shadow-sm mb-3" id="cardExpedienteCompletoIA" style="display: none;">
+              <div class="card-header bg-primary text-white py-2 d-flex justify-content-between align-items-center">
+                <span class="fw-bold small"><i class="bi bi-stars me-1"></i> Asistente IA: Carga de Expediente Completo (PDF Único)</span>
+                <span class="badge bg-light text-primary">Clasifica · Autorrellena · Separa con Código</span>
+              </div>
+              <div class="card-body bg-white py-3">
+                <div class="row g-2 align-items-center">
+                  <div class="col-md-7">
+                    <input type="file" class="form-control form-control-sm border-primary" id="fileExpedienteCompletoIA" accept=".pdf">
+                    <small class="text-muted">Sube 1 solo PDF con todo el expediente (INE, CURP, Títulos/Cédulas, CONACEM, Solicitud, Carta y Formato de Privilegios).</small>
+                  </div>
+                  <div class="col-md-5 d-grid">
+                    <button type="button" class="btn btn-primary btn-sm fw-bold shadow-sm" id="btnProcesarPdfUnicoIA" onclick="window.procesarExpedienteCompletoIA()">
+                      <i class="bi bi-cpu-fill me-1"></i> Analizar, Autorrellenar y Separar PDF
+                    </button>
+                  </div>
+                </div>
+                <div id="estadoExpedienteCompletoIA" class="small mt-2"></div>
+                <div id="resumenSeparacionIA" class="mt-2"></div>
+              </div>
+            </div>
+
+<div class="accordion shadow-sm" id="accordionRetroactivo" style="display: none;">
+              <!-- PASO 1: DATOS GENERALES -->
+              <div class="accordion-item border-0 mb-2 rounded">
+                <h2 class="accordion-header" id="headingOne">
+                  <button class="accordion-button fw-bold bg-white text-primary rounded" type="button" data-bs-toggle="collapse" data-bs-target="#collapseOne" aria-expanded="true">
+                    1. Datos Generales y Especialidades
+                  </button>
+                </h2>
+                <div id="collapseOne" class="accordion-collapse collapse show">
+                  <div class="accordion-body bg-white border-top">
+                    <div class="row g-3">
+                      <div class="col-md-6">
+                        <label class="form-label small fw-bold">Nombre Completo <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control text-uppercase ret-locked" id="retNombre" required>
+                      </div>
+                      <div class="col-md-3">
+                        <label class="form-label small fw-bold">CURP <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control font-monospace text-uppercase ret-locked" id="retCurp" maxlength="18" required>
+                      </div>
+                      <div class="col-md-3">
+                        <label class="form-label small fw-bold">Servicio (DPM) <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control text-uppercase ret-locked" id="retDpm" required>
+                      </div>
+                      
+                      <div class="col-md-3">
+                        <label class="form-label small fw-bold">Tipo Contratación</label>
+                        <select class="form-select ret-locked" id="retRelacion" onchange="window.evaluarRelacionRC()">
+                          <option value="HU">Base (HU)</option><option value="FAC">Facultad (FAC)</option>
+                          <option value="SMUANL">SMUANL</option><option value="EXTERNO">Externo</option>
+                        </select>
+                      </div>
+                      <div class="col-md-3">
+                        <label class="form-label small fw-bold">Correo Electrónico</label>
+                        <input type="email" class="form-control" id="retCorreo">
+                      </div>
+                      <div class="col-md-3">
+                        <label class="form-label small fw-bold">Teléfono Celular</label>
+                        <input type="text" class="form-control font-monospace" id="retTelefono">
+                      </div>
+                      <div class="col-md-3">
+                        <label class="form-label small fw-bold text-primary">Ubicación Exp. Físico (UBIC)</label>
+                        <input type="text" class="form-control border-primary" id="retUbicacion" placeholder="Ej: ARCHIVO GAVETA 3">
+                      </div>
+                      
+                      <div class="col-md-6">
+                        <label class="form-label small fw-bold text-dark">Cédula MCyP (General)</label>
+                        <input type="text" class="form-control font-monospace" id="retCedMcp" placeholder="Ej: 123456">
+                      </div>
+                    </div>
+
+                    <!-- Múltiples Especialidades -->
+                    <div class="row g-3 mt-2 border-top pt-2">
+                      <div class="col-md-4">
+                        <label class="form-label small fw-bold text-secondary">Especialidades (Separar con comas)</label>
+                        <input type="text" class="form-control form-control-sm" id="retTitEsp" placeholder="Ej: Cirugía General, Pediatría">
+                      </div>
+                      <div class="col-md-5">
+                        <label class="form-label small fw-bold text-secondary">Instituciones Emisoras (Separar con comas)</label>
+                        <input type="text" class="form-control form-control-sm" id="retFoTitEsp" placeholder="Ej: UANL, UNAM">
+                      </div>
+                      <div class="col-md-3">
+                        <label class="form-label small fw-bold text-secondary">Cédulas de Especialidad</label>
+                        <input type="text" class="form-control form-control-sm font-monospace" id="retCedEsp" placeholder="Ej: 123456, 987654">
+                      </div>
+                    </div>
+
+                    <!-- Múltiples Certificados -->
+                    <div class="row g-3 mt-2 border-top pt-2">
+                      <div class="col-md-4">
+                        <label class="form-label small fw-bold text-primary">Certificados (Separar con comas)</label>
+                        <input type="text" class="form-control form-control-sm" id="retTitCert" placeholder="Ej: Consejo de Cirugía">
+                      </div>
+                      <div class="col-md-5">
+                        <label class="form-label small fw-bold text-primary">Consejo Emisor (Separar con comas)</label>
+                        <input type="text" class="form-control form-control-sm" id="retTitCons" placeholder="Ej: CMCP">
+                      </div>
+                      <div class="col-md-3">
+                        <label class="form-label small fw-bold text-primary">Folios de Certificado</label>
+                        <input type="text" class="form-control form-control-sm font-monospace" id="retFolioCert" placeholder="Ej: C-900, P-100">
+                      </div>
+                      
+                      <div class="col-md-6">
+                        <label class="form-label small fw-bold text-primary">Inicio Vigencia Certificados (Separar con comas)</label>
+                        <input type="text" class="form-control form-control-sm border-primary" id="retInicCert" placeholder="Ej: 01/01/2024, 15/06/2025">
+                      </div>
+                      <div class="col-md-6">
+                        <label class="form-label small fw-bold text-danger">Vencimiento de Certificados (Separar con comas) <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control form-control-sm border-danger fw-bold" id="retFinCert" placeholder="Ej: 01/01/2029, 15/06/2030">
+                      </div>
+                    </div>
+
+                    <!-- Sección Condicional Póliza RC -->
+                    <div class="row g-3 mt-3 border-top pt-3 bg-light rounded d-none" id="divPolizaRC">
+                      <h6 class="fw-bold text-warning mb-0"><i class="bi bi-shield-exclamation me-1"></i> Datos de Póliza de Responsabilidad Civil (Solo Externos/SMUANL)</h6>
+                      <div class="col-md-3">
+                        <label class="form-label small fw-bold">Aseguradora</label>
+                        <input type="text" class="form-control form-control-sm" id="retExpRc">
+                      </div>
+                      <div class="col-md-3">
+                        <label class="form-label small fw-bold">Núm. de Contrato / Póliza</label>
+                        <input type="text" class="form-control form-control-sm font-monospace" id="retNumContRc">
+                      </div>
+                      <div class="col-md-3">
+                        <label class="form-label small fw-bold">Inicio Póliza RC</label>
+                        <input type="date" class="form-control form-control-sm" id="retInicioRc">
+                      </div>
+                      <div class="col-md-3">
+                        <label class="form-label small fw-bold">Vencimiento Póliza RC</label>
+                        <input type="date" class="form-control form-control-sm border-warning" id="retFinRc">
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- PASO 2: DICTAMEN Y PRIVILEGIOS -->
+              <div class="accordion-item border-0 mb-2 rounded">
+                <h2 class="accordion-header" id="headingTwo">
+                  <button class="accordion-button collapsed fw-bold bg-white text-success rounded" type="button" data-bs-toggle="collapse" data-bs-target="#collapseTwo" aria-expanded="false">
+                    2. Carta de Privilegios, Vigencias y Asignación
+                  </button>
+                </h2>
+                <div id="collapseTwo" class="accordion-collapse collapse">
+                  <div class="accordion-body bg-white border-top">
+                    <div class="row g-3">
+                      <div class="col-md-3">
+                        <label class="form-label small fw-bold">Fecha Sol. Privilegios (Col. D)</label>
+                        <input type="date" class="form-control" id="retFechaSol">
+                      </div>
+                      <div class="col-md-3">
+                        <label class="form-label small fw-bold text-success">Fecha de Comité (Aprobación)</label>
+                        <input type="date" class="form-control border-success fw-bold" id="retFechaSesion">
+                      </div>
+                      <div class="col-md-3">
+                        <label class="form-label small fw-bold text-success">Inicio Carta Privilegios</label>
+                        <input type="date" class="form-control border-success" id="retIniVigencia" required>
+                      </div>
+                      <div class="col-md-3">
+                        <label class="form-label small fw-bold text-success">Vencimiento Carta Privilegios <span class="text-danger">*</span></label>
+                        <input type="date" class="form-control border-success fw-bold" id="retFinVigencia" required>
+                      </div>
+                      
+                      <div class="col-md-6">
+                        <label class="form-label small fw-bold">Profesores Recomendantes</label>
+                        <input type="text" class="form-control" id="retProfesores" placeholder="Separados por coma...">
+                      </div>
+                      <div class="col-md-6">
+                        <label class="form-label small fw-bold">Folio de Carta de Privilegios</label>
+                        <input type="text" class="form-control font-monospace fw-bold" id="retFolioCarta" placeholder="Ej: CARTA-2026-001">
+                      </div>
+
+                      <div class="col-md-12">
+                        <label class="form-label small fw-bold text-secondary">Privilegios Solicitados (Originales)</label>
+                        <textarea class="form-control font-monospace text-secondary" id="retPrivilegiosSolTxt" rows="2" placeholder="Redacta los privilegios que solicitó..."></textarea>
+                      </div>
+                      <div class="col-md-12">
+                        <label class="form-label small fw-bold text-primary">Resumen de Privilegios Autorizados en Carta <span class="text-danger">*</span></label>
+                        <textarea class="form-control font-monospace text-primary fw-bold" id="retPrivilegiosTxt" rows="2" placeholder="Redacta los privilegios otorgados..."></textarea>
+                      </div>
+                    </div>
+
+                    <!-- CATÁLOGO DE PRIVILEGIOS -->
+                    <div class="mt-4 border-top pt-3">
+                      <div class="d-flex justify-content-between align-items-center mb-2">
+                        <h6 class="fw-bold text-primary m-0"><i class="bi bi-card-checklist me-1"></i> Asignar o Agregar Privilegios Procedimentales</h6>
+                        <div>
+                          <input type="text" class="form-control form-control-sm border-primary d-inline-block w-auto me-2" id="inputBuscarPrivAct" placeholder="Buscar procedimiento..." onkeyup="window.filtrarTablaPrivilegiosAct()">
+                        </div>
+                      </div>
+                      <div class="table-responsive border rounded" style="max-height: 250px; overflow-y: auto;">
+                        <table class="table table-sm table-hover align-middle small mb-0">
+                          <thead class="table-dark" style="position: sticky; top: 0; z-index: 2;">
+                            <tr><th class="text-center" style="width: 8%;">SELEC.</th><th style="width: 15%;">CÓDIGO</th><th style="width: 77%;">PROCEDIMIENTO</th></tr>
+                          </thead>
+                          <tbody id="tbodyPrivilegiosAct">
+                            <tr><td colspan="3" class="text-center py-3 text-muted">Buscando catálogo...</td></tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- PASO 3: CARGA DE ARCHIVOS -->
+              <div class="accordion-item border-0 rounded">
+                <h2 class="accordion-header" id="headingThree">
+                  <button class="accordion-button collapsed fw-bold bg-white text-danger rounded" type="button" data-bs-toggle="collapse" data-bs-target="#collapseThree" aria-expanded="false">
+                    3. Actualización de Soportes Documentales (Oficiales)
+                  </button>
+                </h2>
+                <div id="collapseThree" class="accordion-collapse collapse">
+                  <div class="accordion-body bg-white border-top">
+                    <div class="alert alert-info border-0 shadow-sm small py-2 mb-4">
+                      <i class="bi bi-stars me-2 text-primary"></i><strong>Asistente IA Local Activo:</strong> Al adjuntar CURP, Títulos/Cédulas, Consejos CONACEM, Póliza RC o Formato/Carta de Privilegios, la IA validará la identidad del médico, autorrellenará los campos y marcará los privilegios detectados.<br><span id="iaStatusAuditoria" class="d-block mt-1 fw-bold text-primary"></span><hr class="my-2"><i class="bi bi-info-circle-fill me-2"></i><strong>Opcional:</strong> Sube únicamente los documentos que falten o que deban ser reemplazados en Drive (Max. 5MB).
+                    </div>
+                    
+                    <div class="row g-3">
+                      <div class="col-md-6"><label class="form-label small fw-bold">ID Oficial</label><input type="file" class="form-control form-control-sm" id="fileIneRet" accept=".pdf,image/*"></div>
+                      <div class="col-md-6"><label class="form-label small fw-bold">CURP</label><input type="file" class="form-control form-control-sm" id="fileCurpRet" accept=".pdf,image/*"></div>
+                      
+                      <div class="col-md-12">
+                        <label class="form-label small fw-bold text-primary">Títulos y Cédulas (MCyP y Especialidades con VFO)</label>
+                        <input class="form-control form-control-sm border-primary" type="file" id="fileAcadRet" accept=".pdf">
+                        <small class="text-muted">Carga 1 solo PDF que contenga todos los títulos y cédulas.</small>
+                      </div>
+
+                      <div class="col-md-12">
+                        <label class="form-label small fw-bold text-primary">Certificados de Especialidad Actualizados (VFO)</label>
+                        <input class="form-control form-control-sm border-primary" type="file" id="fileCertRet" accept=".pdf">
+                      </div>
+
+                      <div class="col-md-6"><label class="form-label small fw-bold">Cartas de Recomendación</label><input type="file" class="form-control form-control-sm" id="fileCartasRet" accept=".pdf"></div>
+                      <div class="col-md-6"><label class="form-label small fw-bold">Carta al Director</label><input type="file" class="form-control form-control-sm" id="fileCartaDirRet" accept=".pdf"></div>
+                      <div class="col-md-6"><label class="form-label small fw-bold">Curriculum Vitae (CV)</label><input type="file" class="form-control form-control-sm" id="fileCvRet" accept=".pdf"></div>
+                      <div class="col-md-6"><label class="form-label small fw-bold">Solicitud Original de Privilegios</label><input type="file" class="form-control form-control-sm" id="fileSolRet" accept=".pdf"></div>
+                      
+                      <div class="col-md-6" id="divFilePolizaRC" style="display: none;">
+                        <label class="form-label small fw-bold text-warning">Póliza Responsabilidad Civil</label>
+                        <input class="form-control form-control-sm border-warning" type="file" id="fileRcRet" accept=".pdf">
+                      </div>
+                      
+                      <div class="col-md-12 mt-3 pt-3 border-top">
+                        <label class="form-label small fw-bold text-success">Formato Físico de Privilegios Autorizado / Carta (DICTAMEN)</label>
+                        <input class="form-control form-control-sm border-success" type="file" id="filePrivRet" accept=".pdf">
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+            </div> <!-- Fin Acordeón -->
+
+            <div class="d-grid gap-2 mt-4" id="divBtnGuardarAct" style="display: none;">
+              <button type="submit" class="btn btn-success btn-lg fw-bold shadow" id="btnProcesarActualizacion">
+                <i class="bi bi-cloud-arrow-up-fill me-2"></i> Guardar Actualización de Expediente y Privilegios
+              </button>
+            </div>
+
+          </form>
+        </div>
+      </div>
+    </div> <!-- FIN PANE 2 -->
+
+    <!-- PANE 3: HISTORIAL DE CORREOS ENVIADOS -->
+    <div class="tab-pane fade" id="pane-correos" role="tabpanel">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h6 class="m-0 fw-bold text-secondary"><i class="bi bi-envelope-history me-1"></i> Correos Enviados por el Sistema</h6>
+        <div class="input-group input-group-sm w-25">
+          <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
+          <input type="text" class="form-control" id="filtroCorreosGeneral" placeholder="Buscar folio, correo o tipo..." onkeyup="window.filtrarTablaCorreos()">
+        </div>
+      </div>
+
+      <div class="card border-0 shadow-sm">
+        <div class="card-body p-0">
+          <div class="table-responsive" style="max-height: 500px; overflow-y: auto;">
+            <table class="table table-hover align-middle mb-0" id="tablaHistorialCorreos">
+              <thead class="table-dark small" style="position: sticky; top: 0; z-index: 2;">
+                <tr>
+                  <th class="ps-3" style="width: 15%;">FECHA Y HORA</th>
+                  <th style="width: 10%;">FOLIO</th>
+                  <th style="width: 25%;">CORREO DESTINO</th>
+                  <th style="width: 30%;">TIPO DE AVISO</th>
+                  <th style="width: 20%;">OPERADOR / MODO</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyCorreos">
+                <tr><td colspan="5" class="text-center py-5 text-muted"><div class="spinner-border spinner-border-sm me-2 text-primary"></div> Cargando historial de correos...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div> <!-- FIN PANE 3 -->
+
+  </div> <!-- FIN TAB CONTENT -->
+</div>
+
+<script>
+function esc(s) { return s == null ? '' : String(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+
+window.modoAltaDirecta = false;
+
+window.cargarListaAuditoria = function() {
+  var tbody = document.getElementById('tbodyListaAuditoria');
+  tbody.innerHTML = '<tr><td colspan="6" class="text-center py-5 text-muted"><div class="spinner-border spinner-border-sm me-2 text-primary"></div> Cargando expedientes...</td></tr>';
+  
+  // 🔴 CORRECCIÓN: Pasar el usuario actual a la función del backend
+  var operador = window.USUARIO_ACTUAL ? window.USUARIO_ACTUAL.correo : 'consulta@psicmeizoso.com';
+  
+  google.script.run
+    .withSuccessHandler(function(res) {
+      if (!res || !res.exito) {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center py-5 text-danger"><i class="bi bi-exclamation-triangle-fill"></i> Error: ' + (res ? res.mensaje : 'Desconocido') + '</td></tr>';
+        return;
+      }
+      
+      var lista = res.expedientes || [];
+      document.getElementById('lblCountAuditoria').textContent = lista.length;
+      document.getElementById('lblInfoPaginacionAuditoria').textContent = 'Mostrando 1 - ' + lista.length + ' de ' + lista.length + ' expedientes';
+
+      if (lista.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center py-5 text-muted">No hay expedientes en el sistema.</td></tr>';
+        return;
+      }
+
+      var html = '';
+      lista.forEach(function(m) {
+        var fArg = esc(m.folio);
+        var badgeRel = m.relacionHospital === 'HU' ? 'bg-primary' : (m.relacionHospital === 'FAC' ? 'bg-success' : 'bg-warning text-dark');
+        var dpmStr = (m.areaPrivilegiosRaw && m.areaPrivilegiosRaw.length > 30) ? m.areaPrivilegiosRaw.substring(0,27) + '...' : (m.areaPrivilegiosRaw || '');
+        var badgeAuditoria = m.fechaAuditoria === 'NUNCA' ? '<span class="badge bg-danger">Sin Auditoría</span>' : '<span class="badge border border-success text-success"><i class="bi bi-check-circle-fill me-1"></i>' + m.fechaAuditoria + '</span>';
+
+        html += '<tr>';
+        html += '  <td class="font-monospace fw-bold ps-3">' + esc(m.folio) + '</td>';
+        html += '  <td><div class="fw-bold text-dark">' + esc(m.nombreCompleto) + '</div></td>';
+        html += '  <td><span class="badge ' + badgeRel + '">' + esc(m.relacionHospital) + '</span></td>';
+        html += '  <td class="small" title="' + esc(m.areaPrivilegiosRaw) + '">' + esc(dpmStr) + '</td>';
+        html += '  <td class="text-center">' + badgeAuditoria + '</td>';
+        html += '  <td class="text-center pe-3"><button class="btn btn-sm btn-outline-primary fw-bold px-3 py-1" onclick="document.getElementById(\'retFolioBuscar\').value=\'' + fArg + '\'; window.buscarFolioParaActualizar(); document.getElementById(\'tab-retroactivo\').click();"><i class="bi bi-pencil-square me-1"></i> Editar</button></td>';
+        html += '</tr>';
+      });
+      tbody.innerHTML = html;
+    })
+    .withFailureHandler(function(err) {
+      tbody.innerHTML = '<tr><td colspan="6" class="text-center py-5 text-danger"><i class="bi bi-x-circle-fill"></i> Error de conexión: ' + err.message + '</td></tr>';
+    })
+    .obtenerListaAuditoriaBackend(operador); // <--- Aquí se envía la identidad
+};
+
+window.cargarHistorialCorreos = function() {
+  var tbody = document.getElementById('tbodyCorreos');
+  tbody.innerHTML = '<tr><td colspan="5" class="text-center py-5 text-muted"><div class="spinner-border spinner-border-sm me-2 text-warning"></div> Obteniendo registros de servidor...</td></tr>';
+  
+  var operador = window.USUARIO_ACTUAL ? window.USUARIO_ACTUAL.correo : 'consulta@psicmeizoso.com';
+  
+  google.script.run
+    .withSuccessHandler(function(res) {
+      if (!res || !res.exito) {
+        tbody.innerHTML = '<tr><td colspan="5" class="text-center py-5 text-danger"><i class="bi bi-exclamation-triangle-fill"></i> Error: ' + (res ? res.mensaje : 'Desconocido') + '</td></tr>';
+        return;
+      }
+      var datos = res.datos || [];
+      if (datos.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" class="text-center py-5 text-muted">Aún no se han enviado correos a través del sistema.</td></tr>';
+        return;
+      }
+      var html = '';
+      datos.forEach(function(row) {
+        var badgeColor = row.tipo_aviso && row.tipo_aviso.includes("PREVENTIVO") ? "bg-warning text-dark" : (row.tipo_aviso && row.tipo_aviso.includes("VENCIMIENTO") ? "bg-danger" : "bg-primary");
+        var iconOp = row.enviado_por === "ROBOT_SISTEMA" ? '<i class="bi bi-robot me-1 text-primary"></i>' : '<i class="bi bi-person-fill me-1 text-secondary"></i>';
+        
+        html += '<tr>';
+        html += '  <td class="ps-3 small text-muted">' + esc(row.fecha_envio) + '</td>';
+        html += '  <td class="font-monospace fw-bold">' + esc(row.folio) + '</td>';
+        html += '  <td class="small fw-semibold text-primary">' + esc(row.correo_destino) + '</td>';
+        html += '  <td><span class="badge ' + badgeColor + '">' + esc(row.tipo_aviso) + '</span></td>';
+        html += '  <td class="small font-monospace">' + iconOp + esc(row.enviado_por) + '</td>';
+        html += '</tr>';
+      });
+      tbody.innerHTML = html;
+    })
+    .withFailureHandler(function(err) {
+      tbody.innerHTML = '<tr><td colspan="5" class="text-center py-5 text-danger"><i class="bi bi-x-circle-fill"></i> Error de conexión: ' + err.message + '</td></tr>';
+    })
+    .obtenerHistorialCorreosBackend(null, operador);
+};
+
+window.filtrarTablaCorreos = function() {
+  var input = document.getElementById("filtroCorreosGeneral").value.toUpperCase();
+  var rows = document.getElementById("tbodyCorreos").getElementsByTagName("tr");
+  for (var i = 0; i < rows.length; i++) {
+    var txtValue = rows[i].textContent || rows[i].innerText;
+    if (txtValue.toUpperCase().indexOf(input) > -1) {
+      rows[i].style.display = "";
+    } else {
+      rows[i].style.display = "none";
+    }
+  }
+};
+
+function aplicarReglasDeRol(esAltaNueva) {
+  var esSuperAdmin = (window.USUARIO_ACTUAL && window.USUARIO_ACTUAL.rol === 'SUPER_ADMIN');
+  var locks = document.querySelectorAll('.ret-locked');
+  locks.forEach(el => el.disabled = !(esSuperAdmin || esAltaNueva));
+  var alerta = document.getElementById('alertaEdicionRol');
+  var lblRol = document.getElementById('lblRolAlerta');
+  
+  if (esAltaNueva) {
+    lblRol.textContent = 'Modo Creación (Alta Directa Activada)';
+    alerta.className = 'alert alert-info m-0 p-2 small border-0 shadow-sm';
+    alerta.innerHTML = '<i class="bi bi-info-circle-fill me-1"></i> <strong id="lblRolAlerta">Modo Alta Directa Activado</strong><br>Estás creando un folio histórico desde cero. Completa todos los campos obligatorios.';
+  } else if (esSuperAdmin) {
+    lblRol.textContent = 'Rol: SUPER_ADMIN (Edición Total Permitida)';
+    alerta.className = 'alert alert-success m-0 p-2 small border-0 shadow-sm';
+    alerta.innerHTML = '<i class="bi bi-shield-lock-fill me-1"></i> <strong id="lblRolAlerta">Rol: SUPER_ADMIN (Edición Total Permitida)</strong><br>Solo los usuarios con rol SUPER_ADMIN pueden editar nombres, CURP y DPM en expedientes existentes.';
+  } else {
+    lblRol.textContent = 'Rol: Administrador (Campos Clave Bloqueados)';
+    alerta.className = 'alert alert-warning m-0 p-2 small border-0 shadow-sm';
+    alerta.innerHTML = '<i class="bi bi-shield-lock-fill me-1"></i> <strong id="lblRolAlerta">Rol: Administrador (Campos Clave Bloqueados)</strong><br>Solo los usuarios con rol SUPER_ADMIN pueden editar nombres, CURP y DPM en expedientes existentes.';
+  }
+}
+
+window.evaluarRelacionRC = function() {
+  var rel = document.getElementById('retRelacion').value;
+  var divRC = document.getElementById('divPolizaRC');
+  var fileRC = document.getElementById('divFilePolizaRC');
+  if (rel === 'EXTERNO' || rel === 'SMUANL') {
+    divRC.classList.remove('d-none');
+    fileRC.style.display = 'block';
+  } else {
+    divRC.classList.add('d-none');
+    fileRC.style.display = 'none';
+  }
+};
+
+function formatFechaHtml(dateStr) {
+  if(!dateStr || dateStr.includes('dd/mm')) return '';
+  var p = dateStr.split('/');
+  if(p.length === 3) return `${p[2]}-${p[1].padStart(2,'0')}-${p[0].padStart(2,'0')}`;
+  return dateStr;
+}
+
+window.buscarFolioParaActualizar = function() {
+  var folInput = document.getElementById('retFolioBuscar').value.trim();
+  if (!folInput) return Swal.fire('Atención', 'Ingrese un Folio.', 'warning');
+
+  Swal.fire({ title: 'Buscando...', willOpen: () => Swal.showLoading() });
+  window.modoAltaDirecta = false;
+  var btnProcesar = document.getElementById('btnProcesarActualizacion');
+  btnProcesar.innerHTML = '<i class="bi bi-cloud-arrow-up-fill me-2"></i> Guardar Actualización de Expediente y Privilegios';
+  btnProcesar.className = 'btn btn-success btn-lg fw-bold shadow';
+
+  var operador = window.USUARIO_ACTUAL ? window.USUARIO_ACTUAL.correo : 'consulta@psicmeizoso.com';
+
+  google.script.run
+    .withSuccessHandler(function(res) {
+      if (res && res.exito) {
+        Swal.close();
+        var m = res.data;
+        document.getElementById('retNombre').value = m.nombreCompleto || '';
+        document.getElementById('retCurp').value = m.curp || '';
+        document.getElementById('retDpm').value = m.areaPrivilegiosRaw || m.dpmEsp || '';
+        document.getElementById('retRelacion').value = m.relacionHospital || 'HU';
+        document.getElementById('retCorreo').value = m.correo || '';
+        document.getElementById('retTelefono').value = m.telefono || '';
+        document.getElementById('retUbicacion').value = m.ubicacionFisica || m.ubic || '';
+        document.getElementById('retCedMcp').value = m.cedulaMcp || m.cedula || '';
+        document.getElementById('retTitEsp').value = m.titEsp || '';
+        document.getElementById('retFoTitEsp').value = m.foTitEsp || '';
+        document.getElementById('retCedEsp').value = m.cedulaEsp || '';
+        document.getElementById('retTitCons').value = m.titCons || '';
+        document.getElementById('retTitCert').value = m.titCert || '';
+        document.getElementById('retFolioCert').value = m.folioCertificado || m.folioCert || '';
+        document.getElementById('retInicCert').value = m.inicioCertificado || m.inicCert || '';
+        document.getElementById('retFinCert').value = m.finCertificado || m.finCert || '';
+        document.getElementById('retExpRc').value = m.expRC || '';
+        document.getElementById('retNumContRc').value = m.numContRC || m.folioRC || '';
+        document.getElementById('retInicioRc').value = formatFechaHtml(m.inicioRC || m.inicRC);
+        document.getElementById('retFinRc').value = formatFechaHtml(m.finRc || m.finRC);
+        document.getElementById('retFechaSol').value = formatFechaHtml(m.fechaSolicitud || m.fechaPrimeraSolicitud || m.fecha || '');
+        document.getElementById('retFechaSesion').value = formatFechaHtml(m.fechaComite);
+        document.getElementById('retIniVigencia').value = formatFechaHtml(m.fechaInicioPrivilegios);
+        document.getElementById('retFinVigencia').value = formatFechaHtml(m.fechaFinPrivilegios);
+        document.getElementById('retProfesores').value = m.cartasRec || '';
+        document.getElementById('retFolioCarta').value = m.folioCartaPrivilegios || m.folioCarta || '';
+        if (document.getElementById('retFechaEntregaPriv')) document.getElementById('retFechaEntregaPriv').value = formatFechaHtml(m.fechaEntregaPriv || '');
+        if (document.getElementById('retEntregadoAPriv')) document.getElementById('retEntregadoAPriv').value = m.entregadoAPriv || '';
+        document.getElementById('retPrivilegiosSolTxt').value = m.privilegiosSolicitados || '';
+        document.getElementById('retPrivilegiosTxt').value = m.privilegiosAutorizados || '';
+
+        aplicarReglasDeRol(false);
+        window.evaluarRelacionRC();
+
+        document.getElementById('cardExpedienteCompletoIA').style.display = 'block';
+        document.getElementById('accordionRetroactivo').style.display = 'block';
+        document.getElementById('divBtnGuardarAct').style.display = 'block';
+
+        cargarPrivilegiosActualizacion(m.folio, String(m.areaPrivilegiosRaw || m.dpmEsp));
+      } else {
+        Swal.fire('No encontrado', 'El folio no existe en la Base de Datos. Si desea registrar este folio desde cero, presione "Alta Directa".', 'error');
+      }
+    })
+    .obtenerDetalleAuditoriaBackend(folInput, operador); // <--- Operador
+};
+
+window.iniciarAltaDirecta = function() {
+  var folInput = document.getElementById('retFolioBuscar').value.trim().toUpperCase();
+  if (!folInput) return Swal.fire('Atención', 'Escribe primero el Folio Oficial que quieres asignar en la barra de búsqueda.', 'warning');
+
+  Swal.fire({
+    title: 'Alta Directa de Expediente',
+    text: `¿Deseas registrar un expediente histórico COMPLETAMENTE NUEVO usando el folio ${folInput}?`,
+    icon: 'question',
+    showCancelButton: true,
+    confirmButtonText: 'Sí, crear nuevo folio',
+    cancelButtonText: 'Cancelar'
+  }).then((result) => {
+    if (result.isConfirmed) {
+      Swal.fire({ title: 'Verificando disponibilidad...', willOpen: () => Swal.showLoading() });
+      var operador = window.USUARIO_ACTUAL ? window.USUARIO_ACTUAL.correo : 'consulta@psicmeizoso.com';
+      
+      google.script.run
+        .withSuccessHandler(function(res) {
+          Swal.close();
+          if (res && res.exito) {
+            Swal.fire('Folio Ocupado', 'El folio ' + folInput + ' YA EXISTE en el sistema. Usa el botón "Buscar" para editarlo.', 'error');
+          } else {
+            document.getElementById('formRetroactivo').reset();
+            document.getElementById('retFolioBuscar').value = folInput; 
+            window.modoAltaDirecta = true;
+            var btnProcesar = document.getElementById('btnProcesarActualizacion');
+            btnProcesar.innerHTML = '<i class="bi bi-person-plus-fill me-2"></i> Crear Nuevo Expediente Histórico en BD';
+            btnProcesar.className = 'btn btn-warning text-dark btn-lg fw-bold shadow';
+
+            aplicarReglasDeRol(true); 
+            window.evaluarRelacionRC();
+
+            document.getElementById('cardExpedienteCompletoIA').style.display = 'block';
+        document.getElementById('accordionRetroactivo').style.display = 'block';
+            document.getElementById('divBtnGuardarAct').style.display = 'block';
+
+            cargarPrivilegiosActualizacion('DUMMY', '');
+            const Toast = Swal.mixin({ toast: true, position: "top-end", showConfirmButton: false, timer: 4000 });
+            Toast.fire({ icon: "success", title: "Formulario listo para Alta Histórica Directa" });
+          }
+        })
+        .obtenerDetalleAuditoriaBackend(folInput, operador);
+    }
+  });
+};
+
+function cargarPrivilegiosActualizacion(folio, dpmsStr) {
+  var tbody = document.getElementById('tbodyPrivilegiosAct');
+  tbody.innerHTML = '<tr><td colspan="3" class="text-center py-3">Cargando catálogo...</td></tr>';
+
+  google.script.run.withSuccessHandler(function(resCat) {
+    google.script.run.withSuccessHandler(function(resPrivMed) {
+      var privsMed = (resPrivMed && resPrivMed.exito) ? resPrivMed.privilegios.map(p => p.codigo) : [];
+      var html = '';
+      var procsDpm30 = [];
+      var procsOtros = [];
+
+      (resCat.procedimientos || []).forEach(p => {
+        if (/^DPM-?30/i.test(String(p.codigo || '').trim())) procsDpm30.push(p);
+        else procsOtros.push(p);
+      });
+
+      // 1) Radiodiagnóstico (DPM30): orden exacto del formato físico (DPM30-01 a DPM30-22)
+      if (procsDpm30.length > 0) {
+        procsDpm30.sort((a, b) =>
+          String(a.codigo || '').localeCompare(String(b.codigo || ''), undefined, { numeric: true, sensitivity: 'base' })
+        );
+        var bloques30 = [];
+        var bloqueAct = null;
+        procsDpm30.forEach(p => {
+          var cat = p.categoria || 'GENERAL';
+          var codSub = String(p.codigo || '').split('-').slice(0, 2).join('-');
+          var clave = codSub + '::' + cat;
+          if (!bloqueAct || bloqueAct.clave !== clave) {
+            bloqueAct = { clave: clave, codSub: codSub, cat: cat, items: [] };
+            bloques30.push(bloqueAct);
+          }
+          bloqueAct.items.push(p);
+        });
+        bloques30.forEach(b => {
+          html += `<tr class="table-secondary cat-head-act"><td colspan="3" class="fw-bold"><i class="bi bi-diagram-3-fill me-1"></i> <span class="badge bg-dark me-1">${b.codSub}</span> ${b.cat}</td></tr>`;
+          b.items.forEach(p => {
+            var chk = privsMed.includes(p.codigo) ? 'checked' : '';
+            html += `<tr class="fila-priv-act">
+                      <td class="text-center"><input type="checkbox" class="form-check-input chk-act" data-cod="${p.codigo}" data-nom="${p.nombre}" data-cat="${b.cat}" ${chk}></td>
+                      <td class="font-monospace fw-bold text-muted">${p.codigo}</td>
+                      <td class="fw-semibold">${p.nombre}</td>
+                     </tr>`;
+          });
+        });
+      }
+
+      // 2) Resto de departamentos: agrupación alfabética estándar original
+      var catsOtros = {};
+      procsOtros.forEach(p => {
+        var c = p.categoria || 'GENERAL';
+        if (!catsOtros[c]) catsOtros[c] = [];
+        catsOtros[c].push(p);
+      });
+      for (let cat in catsOtros) {
+        html += `<tr class="table-secondary cat-head-act"><td colspan="3" class="fw-bold"><i class="bi bi-diagram-3-fill me-1"></i> ${cat}</td></tr>`;
+        catsOtros[cat].forEach(p => {
+          var chk = privsMed.includes(p.codigo) ? 'checked' : '';
+          html += `<tr class="fila-priv-act">
+                    <td class="text-center"><input type="checkbox" class="form-check-input chk-act" data-cod="${p.codigo}" data-nom="${p.nombre}" data-cat="${cat}" ${chk}></td>
+                    <td class="font-monospace fw-bold text-muted">${p.codigo}</td>
+                    <td class="fw-semibold">${p.nombre}</td>
+                   </tr>`;
+        });
+      }
+
+      tbody.innerHTML = html;
+      document.getElementById('inputBuscarPrivAct').value = dpmsStr ? dpmsStr.replace(/DEP/g, 'DPM') : '';
+      window.filtrarTablaPrivilegiosAct();
+    }).obtenerDetallePrivilegiosMedico(folio);
+  }).obtenerCatalogoPrivilegiosCompletoBackend();
+}
+
+window.filtrarTablaPrivilegiosAct = function() {
+  var searchRaw = document.getElementById('inputBuscarPrivAct').value.toLowerCase().replace(/-/g, '');
+  var text = searchRaw.split(',').map(t => t.trim()).filter(t => t);
+  var trs = document.getElementById('tbodyPrivilegiosAct').querySelectorAll('tr');
+  var curHead = null, vis = 0;
+  
+  trs.forEach(tr => {
+    if(tr.classList.contains('cat-head-act')) {
+      if(curHead) curHead.style.display = vis > 0 ? '' : 'none';
+      curHead = tr; vis = 0;
+    } else if (tr.classList.contains('fila-priv-act')) {
+      var txt = tr.textContent.toLowerCase().replace(/-/g, '');
+      var match = text.length === 0 || text.some(t => 
+        txt.includes(t) || txt.includes(t.replace('dep','dpm')) || txt.includes(t.replace('dpm','dep'))
+      );
+      if(match) { tr.style.display = ''; vis++; } else { tr.style.display = 'none'; }
+    }
+  });
+  if(curHead) curHead.style.display = vis > 0 ? '' : 'none';
+};
+
+function leerArchivoBase64Actualizacion(inputElId) {
+  return new Promise((resolve) => {
+    var inputEl = document.getElementById(inputElId);
+    if (!inputEl || !inputEl.files || inputEl.files.length === 0) return resolve(null);
+    var file = inputEl.files[0];
+    if (file.size > 5242880) return resolve(null); 
+    var reader = new FileReader();
+    reader.onload = e => resolve({ base64: e.target.result.split(',')[1], mimeType: file.type, fileName: file.name });
+    reader.readAsDataURL(file);
+  });
+}
+
+window.procesarActualizacionUI = async function() {
+  if (!document.getElementById('retNombre').value || !document.getElementById('retCurp').value || !document.getElementById('retDpm').value) {
+    Swal.fire('Campos Obligatorios', 'Por favor completa todos los campos marcados con (*) rojo.', 'warning');
+    return;
+  }
+
+  var privilegiosMarcados = [];
+  document.querySelectorAll('.chk-act:checked').forEach(c => {
+    privilegiosMarcados.push({ codigo: c.getAttribute('data-cod'), nombre: c.getAttribute('data-nom'), categoria: c.getAttribute('data-cat') });
+  });
+
+  var datos = {
+    isAltaDirecta: window.modoAltaDirecta, 
+    folio: document.getElementById('retFolioBuscar').value.toUpperCase().trim(),
+    nombre: document.getElementById('retNombre').value,
+    curp: document.getElementById('retCurp').value,
+    dpm: document.getElementById('retDpm').value,
+    relacion: document.getElementById('retRelacion').value,
+    correo: document.getElementById('retCorreo').value,
+    telefono: document.getElementById('retTelefono').value,
+    ubicacion: document.getElementById('retUbicacion').value,
+    cedMcp: document.getElementById('retCedMcp').value,
+    titEsp: document.getElementById('retTitEsp').value,
+    foTitEsp: document.getElementById('retFoTitEsp').value,
+    cedEsp: document.getElementById('retCedEsp').value,
+    titCons: document.getElementById('retTitCons').value,
+    titCert: document.getElementById('retTitCert').value,
+    folioCert: document.getElementById('retFolioCert').value,
+    inicCert: document.getElementById('retInicCert').value,
+    finCert: document.getElementById('retFinCert').value,
+    expRc: document.getElementById('retExpRc').value,
+    numContRc: document.getElementById('retNumContRc').value,
+    inicioRc: document.getElementById('retInicioRc').value,
+    finRc: document.getElementById('retFinRc').value,
+    fechaSolicitud: document.getElementById('retFechaSol').value,
+    fechaSesion: document.getElementById('retFechaSesion').value,
+    inicioVigencia: document.getElementById('retIniVigencia').value, 
+    finVigencia: document.getElementById('retFinVigencia').value, 
+    profesores: document.getElementById('retProfesores').value,
+    folioCarta: document.getElementById('retFolioCarta').value,
+    fechaEntregaPriv: document.getElementById('retFechaEntregaPriv') ? document.getElementById('retFechaEntregaPriv').value : '',
+    entregadoAPriv: document.getElementById('retEntregadoAPriv') ? document.getElementById('retEntregadoAPriv').value : '',
+    privilegiosSol: document.getElementById('retPrivilegiosSolTxt').value,
+    privilegiosAuth: document.getElementById('retPrivilegiosTxt').value,
+    procedimientos: privilegiosMarcados
+  };
+
+  var btn = document.getElementById('btnProcesarActualizacion');
+  var txtProceso = window.modoAltaDirecta ? 'Creando expediente...' : 'Actualizando...';
+  var txtFinal = window.modoAltaDirecta ? '¡Alta Exitosa!' : '¡Actualizado!';
+
+  try {
+    btn.disabled = true; btn.innerHTML = `<span class="spinner-border spinner-border-sm me-2"></span> Subiendo archivos y ${txtProceso}`;
+
+    var archivosB64 = {
+      identificacion: await leerArchivoBase64Actualizacion('fileIneRet'),
+      curpDoc: await leerArchivoBase64Actualizacion('fileCurpRet'),
+      academico: await leerArchivoBase64Actualizacion('fileAcadRet'),
+      certificado: await leerArchivoBase64Actualizacion('fileCertRet'),
+      cartas: await leerArchivoBase64Actualizacion('fileCartasRet'),
+      cartaDir: await leerArchivoBase64Actualizacion('fileCartaDirRet'),
+      cv: await leerArchivoBase64Actualizacion('fileCvRet'),
+      solicitud: await leerArchivoBase64Actualizacion('fileSolRet'),
+      polizaRc: await leerArchivoBase64Actualizacion('fileRcRet'),
+      formatoPriv: await leerArchivoBase64Actualizacion('filePrivRet')
+    };
+
+    Swal.fire({ title: 'Procesando...', html: 'Transfiriendo metadatos, privilegios y archivos a la Nube...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+
+    // 🔴 CORRECCIÓN: Pasar el usuario actual a la función del backend
+    var operador = window.USUARIO_ACTUAL ? window.USUARIO_ACTUAL.correo : 'consulta@psicmeizoso.com';
+
+    
+    // Fusionar archivos separados por IA y subirlos uno por uno para evitar límites de tamaño
+    if (window._archivosSeparadosIA && typeof window._archivosSeparadosIA === 'object') {
+      Object.entries(window._archivosSeparadosIA).forEach(([k, obj]) => {
+        if (!archivosB64[k] && obj && obj.base64) {
+          archivosB64[k] = {
+            base64: obj.base64,
+            fileName: obj.fileName,
+            mimeType: obj.mimeType || 'application/pdf',
+            folder: obj.folder,
+            titulo: obj.titulo
+          };
+        }
+      });
+    }
+    const entradasDocs = Object.entries(archivosB64).filter(([, v]) => v && (v.base64 || v.data));
+    if (entradasDocs.length > 0 && google.script.run.guardarDocumentoAuditoriaBackend) {
+      for (let idxDoc = 0; idxDoc < entradasDocs.length; idxDoc++) {
+        const [docKey, docObj] = entradasDocs[idxDoc];
+        btn.innerHTML = `<span class="spinner-border spinner-border-sm me-2"></span> Subiendo documento ${idxDoc + 1} de ${entradasDocs.length} (${docObj.titulo || docKey})...`;
+        const resDoc = await new Promise((resolve, reject) => {
+          google.script.run
+            .withSuccessHandler(resolve)
+            .withFailureHandler(reject)
+            .guardarDocumentoAuditoriaBackend({
+              folio: datos.folio,
+              nombre: datos.nombre,
+              key: docKey,
+              archivoObj: docObj
+            });
+        });
+        if (!resDoc || !resDoc.exito) {
+          throw new Error((resDoc && resDoc.mensaje) || ('Error subiendo ' + (docObj.titulo || docKey)));
+        }
+      }
+      archivosB64 = {};
+    }
+    window.__subirDocumentosIndividualesAud = true;
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        btn.disabled = false; btn.innerHTML = window.modoAltaDirecta ? '<i class="bi bi-person-plus-fill me-2"></i> Crear Nuevo Expediente Histórico en BD' : '<i class="bi bi-cloud-arrow-up-fill me-2"></i> Guardar Actualización de Expediente y Privilegios';
+        if (res && res.exito) {
+          Swal.fire(txtFinal, res.mensaje, 'success').then(() => {
+            document.getElementById('formRetroactivo').reset();
+            document.getElementById('cardExpedienteCompletoIA').style.display = 'none';
+            document.getElementById('accordionRetroactivo').style.display = 'none';
+            
+  function calcularTresAniosISO(isoStr) {
+    if (!isoStr || !/^\d{4}-\d{2}-\d{2}$/.test(isoStr)) return "";
+    const [y, m, d] = isoStr.split("-").map(Number);
+    const dt = new Date(Date.UTC(y + 3, m - 1, d));
+    if (Number.isNaN(dt.getTime())) return "";
+    return dt.toISOString().slice(0, 10);
+  }
+
+  document.getElementById("retIniVigencia")?.addEventListener("change", function() {
+    const finEl = document.getElementById("retFinVigencia");
+    if (this.value && finEl && !finEl.value) {
+      finEl.value = calcularTresAniosISO(this.value);
+      finEl.classList.add("border-success");
+    }
+  });
+
+  window._archivosSeparadosIA = {};
+  window._ultimoMasterPdfB64 = "";
+  window._ultimaClasificacionPaginas = [];
+            if(document.getElementById('resumenSeparacionIA')) document.getElementById('resumenSeparacionIA').innerHTML = '';
+            document.getElementById('divBtnGuardarAct').style.display = 'none';
+            window.modoAltaDirecta = false;
+            window.cargarListaAuditoria(); 
+          });
+        } else {
+          Swal.fire('Error al procesar', res.mensaje, 'error');
+        }
+      })
+      .withFailureHandler(function(err) {
+        btn.disabled = false; btn.innerHTML = 'Reintentar Guardado';
+        Swal.fire('Error del Servidor', err.message, 'error');
+      })
+      .actualizarExpedienteExistenteBackend(datos, archivosB64, operador); // <--- Identidad inyectada
+
+  } catch (error) {
+    btn.disabled = false; btn.innerHTML = 'Reintentar Guardado';
+  }
+};
+
+setTimeout(window.cargarListaAuditoria, 200);
+
+  // ============================================================
+  // ASISTENTE IA PARA AUDITORÍA DE EXPEDIENTES HISTÓRICOS
+  // ============================================================
+  (function inicializarIAAuditoria() {
+    const mapaInputsIA = {
+      fileCurpRet: "CURP",
+      fileAcadRet: "TITULOS CEDULAS Y VFO",
+      fileCertRet: "CERTIFICADO Y VFO",
+      fileRcRet: "POLIZA RC",
+      filePrivRet: "FORMATO DE PRIVILEGIOS",
+    };
+
+    const isoADdmmyyyy = (iso) => {
+      if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || "";
+      const [y, m, d] = iso.split("-");
+      return `${d}/${m}/${y}`;
+    };
+
+    const resaltarCampo = (id, valor) => {
+      const el = document.getElementById(id);
+      if (!el || !valor) return false;
+      el.value = valor;
+      el.classList.add("border-success", "bg-success-subtle");
+      setTimeout(() => el.classList.remove("bg-success-subtle"), 3500);
+      return true;
+    };
+
+    window.auditarDocumentoConIA = async function (inputId, tipoDocumento) {
+      const input = document.getElementById(inputId);
+      const statusEl = document.getElementById("iaStatusAuditoria");
+      if (!input || !input.files || !input.files[0]) return;
+
+      const file = input.files[0];
+      const folioOficial = (document.getElementById("retFolioBuscar")?.value || "").trim();
+      const curpSesion = (document.getElementById("retCurp")?.value || "").trim();
+
+      if (statusEl) statusEl.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span> Analizando <strong>${tipoDocumento}</strong> (${file.name}) con IA local...`;
+
+      try {
+        const dataBase64 = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+
+        const resp = await fetch("/api/ia/extraer-documento", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            tipoDocumento,
+            fileName: file.name,
+            mimeType: file.type || "application/pdf",
+            dataBase64,
+            folioOficial,
+            curpSesion,
+          }),
+        });
+
+        const json = await resp.json();
+        if (!json.exito) {
+          if (statusEl) statusEl.innerHTML = `<span class="text-danger">⚠️ IA no pudo procesar ${tipoDocumento}: ${json.mensaje || "Error"}</span>`;
+          return;
+        }
+
+        const datos = json.datos || {};
+        const aud = json.auditoria || {};
+
+        if (aud.bloquearAutorelleno) {
+          const msgs = (aud.alertas || []).map((a) => "• " + a.mensaje).join("<br>");
+          if (statusEl) statusEl.innerHTML = `<span class="text-danger">❌ Alerta de congruencia en ${tipoDocumento}. Autorrelleno bloqueado.</span>`;
+          Swal.fire({
+            icon: "error",
+            title: "Alerta de Congruencia IA",
+            html: msgs || "El documento no parece corresponder al médico seleccionado.",
+            confirmButtonText: "Revisar",
+          });
+          return;
+        }
+
+        let resumen = [];
+
+        if (tipoDocumento === "CURP") {
+          const curpVal = (datos.curp || datos.curpDocumento || "").toUpperCase().trim();
+          if (curpVal && curpVal.length === 18) {
+            resaltarCampo("retCurp", curpVal);
+            resumen.push(`CURP: ${curpVal}`);
+          }
+        } else if (tipoDocumento === "TITULOS CEDULAS Y VFO") {
+          if (datos.cedulaMcp) { resaltarCampo("retCedMcp", datos.cedulaMcp); resumen.push(`Cédula MCyP: ${datos.cedulaMcp}`); }
+          if (Array.isArray(datos.especialidades) && datos.especialidades.length > 0) {
+            resaltarCampo("retTitEsp", datos.especialidades.map((e) => e.titulo).filter(Boolean).join(", "));
+            resaltarCampo("retFoTitEsp", datos.especialidades.map((e) => e.institucion).filter(Boolean).join(", "));
+            resaltarCampo("retCedEsp", datos.especialidades.map((e) => e.cedula).filter(Boolean).join(", "));
+            resumen.push(`${datos.especialidades.length} especialidad(es) detectada(s)`);
+          }
+        } else if (tipoDocumento === "CERTIFICADO Y VFO") {
+          if (Array.isArray(datos.certificados) && datos.certificados.length > 0) {
+            resaltarCampo("retTitCert", datos.certificados.map((c) => c.tituloCertificado).filter(Boolean).join(", "));
+            resaltarCampo("retTitCons", datos.certificados.map((c) => c.consejoEmisor).filter(Boolean).join(", "));
+            resaltarCampo("retFolioCert", datos.certificados.map((c) => c.folioCertificado).filter(Boolean).join(", "));
+            resaltarCampo("retInicCert", datos.certificados.map((c) => isoADdmmyyyy(c.inicioVigencia)).filter(Boolean).join(", "));
+            resaltarCampo("retFinCert", datos.certificados.map((c) => isoADdmmyyyy(c.finVigencia)).filter(Boolean).join(", "));
+            resumen.push(`${datos.certificados.length} certificación(es) CONACEM detectada(s)`);
+          }
+        } else if (tipoDocumento === "POLIZA RC") {
+          if (datos.aseguradora) resaltarCampo("retExpRc", datos.aseguradora);
+          if (datos.numeroPoliza) resaltarCampo("retNumContRc", datos.numeroPoliza);
+          if (datos.inicioVigencia) resaltarCampo("retInicioRc", datos.inicioVigencia);
+          if (datos.finVigencia) resaltarCampo("retFinRc", datos.finVigencia);
+          resumen.push("Póliza RC actualizada");
+        } else if (tipoDocumento === "FORMATO DE PRIVILEGIOS") {
+          if (datos.folioCarta) resaltarCampo("retFolioCarta", datos.folioCarta);
+          if (datos.fechaSesion) resaltarCampo("retFechaSesion", datos.fechaSesion);
+          if (datos.inicioVigencia) resaltarCampo("retIniVigencia", datos.inicioVigencia);
+          if (datos.finVigencia) resaltarCampo("retFinVigencia", datos.finVigencia);
+          if (datos.resumenCarta) resaltarCampo("retPrivilegiosTxt", datos.resumenCarta);
+
+          const detectados = Array.isArray(datos.codigosDetectados) ? datos.codigosDetectados : [];
+          let nuevosMarcados = 0;
+          let yaEstaban = 0;
+
+          detectados.forEach((d) => {
+            const chk = document.querySelector(`#tbodyPrivilegiosAct input[type="checkbox"][data-cod="${d.codigo}"]`);
+            if (chk) {
+              if (chk.checked) {
+                yaEstaban++;
+              } else {
+                chk.checked = true;
+                chk.closest("tr")?.classList.add("table-success");
+                nuevosMarcados++;
+              }
+            }
+          });
+          resumen.push(`Privilegios cruzados: ${detectados.length} detectados (${yaEstaban} ya registrados, ${nuevosMarcados} nuevos marcados)`);
+        }
+
+        const msgFinal = resumen.length > 0 ? resumen.join(" · ") : "Identidad verificada sin cambios adicionales";
+        if (statusEl) statusEl.innerHTML = `<span class="text-success">✅ ${tipoDocumento}: ${msgFinal}</span>`;
+      } catch (err) {
+        if (statusEl) statusEl.innerHTML = `<span class="text-danger">⚠️ Error de conexión IA: ${err.message}</span>`;
+      }
+    };
+
+    Object.entries(mapaInputsIA).forEach(([id, tipo]) => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.addEventListener("change", () => window.auditarDocumentoConIA(id, tipo));
+      }
+    });
+  })();
+
+
+  // ============================================================
+  // PROCESADOR DE EXPEDIENTE COMPLETO (PDF ÚNICO) CON IA LOCAL
+  // ============================================================
+  window._archivosSeparadosIA = {};
+
+  window.verPdfSeparadoIA = function(key) {
+    const item = window._archivosSeparadosIA && window._archivosSeparadosIA[key];
+    if (!item || !item.base64) return;
+    const bin = atob(item.base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const blob = new Blob([bytes], { type: "application/pdf" });
+    window.open(URL.createObjectURL(blob), "_blank");
+  };
+
+  window.procesarExpedienteCompletoIA = async function() {
+    const input = document.getElementById("fileExpedienteCompletoIA");
+    const statusEl = document.getElementById("estadoExpedienteCompletoIA");
+    const resumenEl = document.getElementById("resumenSeparacionIA");
+    const btn = document.getElementById("btnProcesarPdfUnicoIA");
+
+    if (!input || !input.files || !input.files[0]) {
+      return Swal.fire("Selecciona un PDF", "Adjunta primero el archivo PDF que contiene el expediente completo.", "warning");
+    }
+
+    const file = input.files[0];
+    if (file.size > 38 * 1024 * 1024) {
+      return Swal.fire("Archivo muy grande", "El PDF supera los 38 MB permitidos.", "error");
+    }
+
+    const folioOficial = (document.getElementById("retFolioBuscar")?.value || "").trim().toUpperCase();
+    const curpSesion = (document.getElementById("retCurp")?.value || "").trim().toUpperCase();
+    const dpmActual = (document.getElementById("retDpm")?.value || "").trim().toUpperCase();
+
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Procesando con IA...';
+    statusEl.innerHTML = '<span class="text-primary fw-bold"><span class="spinner-border spinner-border-sm me-1"></span> Clasificando páginas, extrayendo datos y separando PDFs en segundo plano (puede tardar 20–50 seg)...</span>';
+    resumenEl.innerHTML = "";
+
+    const isoADdmmyyyy = (iso) => {
+      if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || "";
+      const [y, m, d] = iso.split("-");
+      return `${d}/${m}/${y}`;
+    };
+
+    const pintarCampo = (id, valor) => {
+      const el = document.getElementById(id);
+      if (!el || !valor) return false;
+      el.value = valor;
+      el.classList.add("border-success", "bg-success-subtle");
+      setTimeout(() => el.classList.remove("bg-success-subtle"), 4500);
+      return true;
+    };
+
+    try {
+      const dataBase64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+
+      const resp = await fetch("/api/ia/procesar-expediente-completo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dataBase64, fileName: file.name, folioOficial, curpSesion, dpmActual }),
+      });
+
+      const json = await resp.json();
+      if (!json.exito) {
+        statusEl.innerHTML = `<span class="text-danger fw-bold">❌ ${json.mensaje || "Error al procesar el PDF."}</span>`;
+        return;
+      }
+
+      window._ultimoMasterPdfB64 = dataBase64;
+      window._ultimaClasificacionPaginas = json.clasificacion || [];
+      window._archivosSeparadosIA = json.archivosSeparados || {};
+      const ext = json.extracciones || {};
+      const notas = [];
+
+      // 1. Autorrellenar CURP
+      if (ext.curpDoc) {
+        const cVal = (ext.curpDoc.curp || ext.curpDoc.curpDocumento || "").toUpperCase().trim();
+        if (cVal.length === 18) {
+          pintarCampo("retCurp", cVal);
+          notas.push(`CURP: ${cVal}`);
+        }
+      }
+
+      // 2. Autorrellenar Títulos y Cédulas SEP
+      if (ext.academico) {
+        if (ext.academico.cedulaMcp) {
+          pintarCampo("retCedMcp", ext.academico.cedulaMcp);
+          notas.push(`Céd. MCyP: ${ext.academico.cedulaMcp}`);
+        }
+        if (Array.isArray(ext.academico.especialidades) && ext.academico.especialidades.length > 0) {
+          const titulos = ext.academico.especialidades.map((e) => e.titulo).filter(Boolean);
+          const inst = ext.academico.especialidades.map((e) => e.institucion).filter(Boolean);
+          const ceds = ext.academico.especialidades.map((e) => e.cedula).filter(Boolean);
+          if(titulos.length > 0) pintarCampo("retTitEsp", titulos.join(", "));
+          if(inst.length > 0) pintarCampo("retFoTitEsp", inst.join(", "));
+          if(ceds.length > 0) pintarCampo("retCedEsp", ceds.join(", "));
+          notas.push(`${ext.academico.especialidades.length} especialidad(es)`);
+        }
+      }
+
+      // 3. Autorrellenar Certificados CONACEM
+      if (ext.certificado && Array.isArray(ext.certificado.certificados) && ext.certificado.certificados.length > 0) {
+        pintarCampo("retTitCert", ext.certificado.certificados.map((c) => c.tituloCertificado).filter(Boolean).join(", "));
+        pintarCampo("retTitCons", ext.certificado.certificados.map((c) => c.consejoEmisor).filter(Boolean).join(", "));
+        pintarCampo("retFolioCert", ext.certificado.certificados.map((c) => c.folioCertificado).filter(Boolean).join(", "));
+        pintarCampo("retInicCert", ext.certificado.certificados.map((c) => isoADdmmyyyy(c.inicioVigencia)).filter(Boolean).join(", "));
+        pintarCampo("retFinCert", ext.certificado.certificados.map((c) => isoADdmmyyyy(c.finVigencia)).filter(Boolean).join(", "));
+        notas.push(`${ext.certificado.certificados.length} certificación(es) CONACEM`);
+      }
+
+      // 4. Autorrellenar Póliza RC
+      if (ext.polizaRc) {
+        if (ext.polizaRc.aseguradora) pintarCampo("retExpRc", ext.polizaRc.aseguradora);
+        if (ext.polizaRc.numeroPoliza) pintarCampo("retNumContRc", ext.polizaRc.numeroPoliza);
+        if (ext.polizaRc.inicioVigencia) pintarCampo("retInicioRc", ext.polizaRc.inicioVigencia);
+        if (ext.polizaRc.finVigencia) pintarCampo("retFinRc", ext.polizaRc.finVigencia);
+      }
+
+      // 5. Autorrellenar Carta y Cruzar Privilegios Procedimentales
+      if (ext.formatoPriv) {
+        if (ext.formatoPriv.folioCarta) pintarCampo("retFolioCarta", ext.formatoPriv.folioCarta);
+        if (ext.formatoPriv.fechaSesion) pintarCampo("retFechaSesion", ext.formatoPriv.fechaSesion);
+        if (ext.formatoPriv.inicioVigencia) pintarCampo("retIniVigencia", ext.formatoPriv.inicioVigencia);
+        if (ext.formatoPriv.finVigencia) pintarCampo("retFinVigencia", ext.formatoPriv.finVigencia);
+        if (ext.formatoPriv.resumenCarta) pintarCampo("retPrivilegiosTxt", ext.formatoPriv.resumenCarta);
+
+        const detectados = Array.isArray(ext.formatoPriv.codigosDetectados) ? ext.formatoPriv.codigosDetectados : [];
+        let nuevos = 0;
+        let existentes = 0;
+        detectados.forEach((d) => {
+          const chk = document.querySelector(`#tbodyPrivilegiosAct input[type="checkbox"][data-cod="${d.codigo}"]`);
+          if (chk) {
+            if (chk.checked) existentes++;
+            else {
+              chk.checked = true;
+              chk.closest("tr")?.classList.add("table-success");
+              nuevos++;
+            }
+          }
+        });
+        notas.push(`Privilegios: ${detectados.length} detectados (${existentes} ya estaban, ${nuevos} nuevos marcados)`);
+      }
+
+      // 6. Renderizar tabla de PDFs separados con código
+      const listaSep = Object.values(window._archivosSeparadosIA);
+      statusEl.innerHTML = `<span class="text-success fw-bold">✅ Listo (${json.paginasProcesadas} págs. analizadas): ${notas.join(" · ") || "Documentos separados con éxito"}</span>`;
+
+      window.renderizarResumenSeparacionIA = function() {
+        const listaSep = Object.values(window._archivosSeparadosIA || {});
+        if (listaSep.length === 0) return;
+        const catsOpciones = [
+          ["TITULOS_CEDULAS", "Títulos y Cédulas / VFO"],
+          ["CERTIFICADO_CONACEM", "Certificado CONACEM / VFO"],
+          ["CARTA_AUTORIZACION_PRIVILEGIOS", "Carta de Autorización de Privilegios (03_DICTAMEN)"],
+          ["DICTAMEN_COMITE_CREDENCIALES", "Dictamen de Comité de Credenciales (03_DICTAMEN)"],
+          ["CARTA_AUTORIZACION_DOCUMENTOS", "Carta de Autorización de Documentos (01_ENTRADA)"],
+          ["FORMATO_PRIVILEGIOS", "Formato de Privilegios (03_DICTAMEN)"],
+          ["CARTA_DIRECTOR", "Carta al Director"],
+          ["SOLICITUD_PRIVILEGIOS", "Formato de Solicitud"],
+          ["CARTAS_RECOMENDACION", "Cartas de Recomendación"],
+          ["CURP", "CURP"],
+          ["IDENTIFICACION", "Identificación Oficial"],
+          ["POLIZA_RC", "Póliza RC"],
+          ["CV", "Currículum Vitae"],
+          ["OTRO", "Omitir / Separador"]
+        ];
+        let htmlTabla = '<div class="table-responsive border rounded mt-2"><table class="table table-sm table-hover align-middle mb-0 small"><thead class="table-light"><tr><th>Documento Detectado</th><th>Archivo Codificado</th><th>Carpeta Destino</th><th>Páginas</th><th class="text-end">Vista Previa</th></tr></thead><tbody>';
+        listaSep.forEach((doc) => {
+          htmlTabla += `<tr>
+            <td class="fw-bold text-dark">${doc.titulo}</td>
+            <td class="font-monospace text-primary">${doc.fileName}</td>
+            <td><span class="badge bg-secondary">${doc.folder}</span></td>
+            <td>Pág. ${doc.paginas.join(", ")}</td>
+            <td class="text-end"><button type="button" class="btn btn-outline-primary btn-xs py-0 px-2" onclick="window.verPdfSeparadoIA('${doc.key}')"><i class="bi bi-eye"></i> Ver PDF</button></td>
+          </tr>`;
+        });
+        htmlTabla += '</tbody></table></div>';
+
+        if (Array.isArray(window._ultimaClasificacionPaginas) && window._ultimaClasificacionPaginas.length > 0) {
+          htmlTabla += '<details class="mt-2"><summary class="small text-primary fw-semibold" style="cursor:pointer;">Ajustar clasificación hoja por hoja (' + window._ultimaClasificacionPaginas.length + ' págs.)</summary><div class="border rounded p-2 mt-1 bg-light"><div class="row g-1">';
+          window._ultimaClasificacionPaginas.forEach((p, idx) => {
+            const opts = catsOpciones.map(([val, lbl]) => `<option value="${val}" ${p.categoria === val ? "selected" : ""}>${lbl}</option>`).join("");
+            htmlTabla += `<div class="col-md-4 d-flex align-items-center gap-1 small"><span class="badge bg-dark">Pág. ${p.pagina}</span><select class="form-select form-select-sm py-0" onchange="window._ultimaClasificacionPaginas[${idx}].categoria = this.value; window._clasificacionModificadaManualmente = true; if (window.resepararManualmenteIA) window.resepararManualmenteIA();">${opts}</select></div>`;
+          });
+          htmlTabla += '</div><button type="button" class="btn btn-outline-secondary btn-sm mt-2" onclick="window.resepararManualmenteIA()"><i class="bi bi-arrow-repeat me-1"></i>Re-armar PDFs separados</button></div></details>';
+        }
+        htmlTabla += '<small class="text-success d-block mt-1"><i class="bi bi-check-circle-fill me-1"></i>Estos archivos separados se guardarán automáticamente en el expediente al presionar <strong>Guardar Actualización de Expediente y Privilegios</strong>.</small>';
+        resumenEl.innerHTML = htmlTabla;
+      };
+
+      window.resepararManualmenteIA = async function() {
+        if (!window._ultimoMasterPdfB64) return;
+        const fol = (document.getElementById("retFolioBuscar")?.value || "").trim().toUpperCase();
+        const r = await fetch("/api/ia/reseparar-paginas", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dataBase64: window._ultimoMasterPdfB64, folioOficial: fol, clasificacion: window._ultimaClasificacionPaginas }),
+        });
+        const j = await r.json();
+        if (j.exito) {
+          window._archivosSeparadosIA = j.archivosSeparados || {};
+          window.renderizarResumenSeparacionIA();
+        }
+      };
+
+      window.renderizarResumenSeparacionIA();
+
+      if (Array.isArray(json.alertasGlobales) && json.alertasGlobales.length > 0) {
+        Swal.fire({
+          icon: "warning",
+          title: "Observaciones de Congruencia IA",
+          html: json.alertasGlobales.join("<br>"),
+        });
+      }
+    } catch (err) {
+      statusEl.innerHTML = `<span class="text-danger fw-bold">⚠️ Error de conexión: ${err.message}</span>`;
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = '<i class="bi bi-cpu-fill me-1"></i> Analizar, Autorrellenar y Separar PDF';
+    }
+  };
+
+</script>

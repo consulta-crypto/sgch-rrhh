@@ -1,0 +1,385 @@
+<!-- ============================================================================
+     ARCHIVO: View_Ventanilla.html
+     SISTEMA: Control de Credenciales y Privilegios Médicos
+     MÓDULO: Ventanilla de Recepción / Alta Manual y Aprobación de Candidatos
+     ============================================================================ -->
+
+<div class="card card-custom p-4 shadow-sm mb-4 border-0">
+  <!-- ENCABEZADO DE MÓDULO -->
+  <div class="d-flex align-items-center justify-content-between mb-3 border-bottom pb-2">
+    <div class="d-flex align-items-center">
+      <i class="bi bi-person-badge-fill fs-2 text-primary me-2"></i>
+      <div>
+        <h5 class="m-0 fw-bold text-dark">Ventanilla de Pre-Registro y Candidatos</h5>
+        <small class="text-muted">Alta de nuevos médicos y aprobación de pre-solicitudes en el padrón de acreditación.</small>
+      </div>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+      <a href="/preregistro.html?modo=admin" target="_blank" rel="noopener" id="btnAbrirVentanillaAsistida" class="btn btn-primary btn-sm fw-bold shadow-sm">
+        <i class="bi bi-person-plus-fill me-1"></i> Capturar Pre-Registro de Médico
+      </a>
+      <span class="badge bg-danger px-3 py-2"><i class="bi bi-shield-lock me-1"></i> Exclusivo ADMIN / Calidad</span>
+    </div>
+  </div>
+
+  <!-- NAVEGACIÓN INTERNA (ALTA MANUAL VS PRE-SOLICITUDES FORMS) -->
+  <ul class="nav nav-tabs mb-3" id="ventanillaSubTabs" role="tablist">
+    <li class="nav-item" role="presentation">
+      <button class="nav-link active fw-bold" id="subtab-manual-tab" data-bs-toggle="tab" data-bs-target="#subtab-manual" type="button" role="tab">
+        <i class="bi bi-person-plus me-1"></i> Alta Manual de Médico
+      </button>
+    </li>
+    <li class="nav-item" role="presentation">
+      <button class="nav-link fw-bold" id="subtab-forms-tab" data-bs-toggle="tab" data-bs-target="#subtab-forms" type="button" role="tab" onclick="if(window.cargarSolicitudesPendientesForms) window.cargarSolicitudesPendientesForms();">
+        <i class="bi bi-file-earmark-text me-1"></i> Pre-Solicitudes Recibidas
+      </button>
+    </li>
+  </ul>
+
+  <div class="tab-content" id="ventanillaSubTabsContent">
+    
+    <!-- SUB-PESTAÑA 1: FORMULARIO DE ALTA MANUAL -->
+    <div class="tab-pane fade show active" id="subtab-manual" role="tabpanel">
+      <form id="formAgregarMedico" onsubmit="window.procesarGuardadoNuevoMedico(event)">
+        
+        <!-- SECCIÓN 1: IDENTIFICACIÓN Y FOLIO -->
+        <div class="bg-light p-3 rounded mb-3 border">
+          <h6 class="fw-bold text-primary mb-3"><i class="bi bi-card-heading me-1"></i> 1. Identificación y Folio Automático</h6>
+          <div class="row g-3">
+            <div class="col-md-3">
+              <label class="form-label small fw-bold">Folio Asignado (Auto):</label>
+              <div class="input-group">
+                <span class="input-group-text bg-white"><i class="bi bi-hash"></i></span>
+                <input type="text" id="regFolio" class="form-control fw-bold text-primary" readonly placeholder="Cargando Folio...">
+              </div>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small fw-bold">ID Empleado / Nómina:</label>
+              <input type="text" id="regIdEmpleado" class="form-control" placeholder="Ej: 102938">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small fw-bold">CURP:</label>
+              <input type="text" id="regCurp" class="form-control text-uppercase font-monospace" placeholder="ABCD123456H..." maxlength="18">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small fw-bold">Fecha de Solicitud:</label>
+              <input type="date" id="regFechaSolicitud" class="form-control" required>
+            </div>
+          </div>
+        </div>
+
+        <!-- SECCIÓN 2: DATOS PERSONALES -->
+        <div class="bg-light p-3 rounded mb-3 border">
+          <h6 class="fw-bold text-primary mb-3"><i class="bi bi-person-vcard me-1"></i> 2. Datos Personales y Contacto</h6>
+          <div class="row g-3">
+            <div class="col-md-4">
+              <label class="form-label small fw-bold">Apellido Paterno: *</label>
+              <input type="text" id="regApPaterno" class="form-control text-uppercase" placeholder="Ej: ACOSTA" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-bold">Apellido Materno:</label>
+              <input type="text" id="regApMaterno" class="form-control text-uppercase" placeholder="Ej: OLIVO">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-bold">Nombre(s): *</label>
+              <input type="text" id="regNombre" class="form-control text-uppercase" placeholder="Ej: CARLOS ALBERTO" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-bold">Correo Electrónico: *</label>
+              <input type="email" id="regCorreo" class="form-control" placeholder="medico@hu.edu.mx" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-bold">Teléfono Celular:</label>
+              <input type="tel" id="regTelefono" class="form-control" placeholder="8110000000" maxlength="10">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-bold">Nacionalidad:</label>
+              <input type="text" id="regNacionalidad" class="form-control text-uppercase" value="MEXICANA">
+            </div>
+          </div>
+        </div>
+
+        <!-- SECCIÓN 3: ACADÉMICA Y PRIVILEGIOS -->
+        <div class="bg-light p-3 rounded mb-3 border">
+          <h6 class="fw-bold text-primary mb-3"><i class="bi bi-journal-medical me-1"></i> 3. Información Académica y Adscripción</h6>
+          <div class="row g-3">
+            <div class="col-md-4">
+              <label class="form-label small fw-bold">Cédula MCYP (Médico Cirujano): *</label>
+              <input type="text" id="regCedulaMCYP" class="form-control" placeholder="Ej: 1234567" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-bold">Especialidad (DPM): *</label>
+              <input type="text" id="regEspecialidad" class="form-control text-uppercase" placeholder="Ej: TRAUMATOLOGIA" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-bold">Cédula Especialidad:</label>
+              <input type="text" id="regCedulaEsp" class="form-control" placeholder="Ej: 7654321">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small fw-bold">Área en la que Solicita Ejercer Privilegios: *</label>
+              <input type="text" id="regAreaPrivilegios" class="form-control text-uppercase" placeholder="Ej: TRAUMATOLOGIA" required>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small fw-bold">Relación con el Hospital: *</label>
+              <select id="regRelacion" class="form-select" required>
+                <option value="HU">INTERNO (FAC, HU)</option>
+                <option value="EXTERNO">EXTERNO (EXT, SMUANL)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div id="alertGuardarMedico" class="alert d-none small mb-3" role="alert"></div>
+
+        <!-- BOTONERA DE ACCIÓN -->
+        <div class="d-flex justify-content-end gap-2">
+          <button type="button" class="btn btn-outline-secondary px-4" onclick="window.obtenerSiguienteFolioAuto()">
+            <i class="bi bi-arrow-clockwise me-1"></i> Recargar Folio
+          </button>
+          <button type="submit" class="btn btn-success px-4 fw-semibold" id="btnGuardarMedico">
+            <i class="bi bi-plus-circle me-1"></i> Registrar Médico
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- SUB-PESTAÑA 2: BANDEJA DE PRE-SOLICITUDES EN LÍNEA -->
+    <div class="tab-pane fade" id="subtab-forms" role="tabpanel">
+      <div class="d-flex align-items-center justify-content-between mb-3">
+        <h6 class="fw-bold text-dark m-0"><i class="bi bi-inbox me-1"></i> Solicitudes Recibidas en Línea</h6>
+        <button class="btn btn-sm btn-outline-primary" onclick="window.cargarSolicitudesPendientesForms()">
+          <i class="bi bi-arrow-clockwise me-1"></i> Actualizar Bandeja
+        </button>
+      </div>
+
+      <div class="table-responsive bg-white rounded border">
+        <table class="table table-hover align-middle mb-0" style="font-size: 0.85rem;">
+          <thead class="table-dark">
+            <tr>
+              <th>Fecha Registro</th>
+              <th>Médico Especialista</th>
+              <th>Cédulas (MCYP / Esp)</th>
+              <th>Especialidad / Área</th>
+              <th>Contacto</th>
+              <th class="text-center">Acción</th>
+            </tr>
+          </thead>
+          <tbody id="tbodyFormsPendientes">
+            <tr>
+              <td colspan="6" class="text-center py-3 text-muted">
+                Haga clic en <strong>Actualizar Bandeja</strong> para consultar registros pendientes de aprobación.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- INYECTOR DE SCRIPT CLIENTE VENTANILLA -->
+<img src="x" onerror="
+  if (!window.scriptVentanillaCargado) {
+    window.scriptVentanillaCargado = true;
+    var s = document.createElement('script');
+    s.text = document.getElementById('scriptVentanillaLogic').text;
+    document.body.appendChild(s);
+  }
+  this.remove();
+" style="display:none;">
+
+<script id="scriptVentanillaLogic" type="text/plain">
+  function escapeHTML(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  // 1. OBTENER FOLIO AUTOMÁTICO
+  window.obtenerSiguienteFolioAuto = function() {
+    var inputFolio = document.getElementById('regFolio');
+    if (inputFolio) inputFolio.value = "Generando...";
+
+    if (typeof google !== 'undefined' && google.script && google.script.run) {
+      google.script.run
+        .withSuccessHandler(function(res) {
+          if (inputFolio) {
+            var folVal = (typeof res === 'object') ? (res.folio || res.folioAsignado || res) : res;
+            inputFolio.value = folVal || "1";
+          }
+        })
+        .withFailureHandler(function(err) {
+          if (inputFolio) inputFolio.value = "1";
+        })
+        .obtenerSiguienteFolioServidor();
+    }
+  };
+
+  // 2. PROCESAR ALTA MANUAL DE MÉDICO
+  window.procesarGuardadoNuevoMedico = function(e) {
+    e.preventDefault();
+
+    var btn = document.getElementById('btnGuardarMedico');
+    var alertBox = document.getElementById('alertGuardarMedico');
+
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Registrando...';
+    }
+    if (alertBox) alertBox.classList.add('d-none');
+
+    var usuarioOp = (window.USUARIO_ACTUAL && window.USUARIO_ACTUAL.correo) ? window.USUARIO_ACTUAL.correo : '';
+
+    var payload = {
+      folio: document.getElementById('regFolio').value,
+      idEmpleado: document.getElementById('regIdEmpleado').value.trim(),
+      curp: document.getElementById('regCurp').value.trim().toUpperCase(),
+      fechaSolicitud: document.getElementById('regFechaSolicitud').value,
+      apPaterno: document.getElementById('regApPaterno').value.trim().toUpperCase(),
+      apMaterno: document.getElementById('regApMaterno').value.trim().toUpperCase(),
+      nombre: document.getElementById('regNombre').value.trim().toUpperCase(),
+      correo: document.getElementById('regCorreo').value.trim(),
+      telefono: document.getElementById('regTelefono').value.trim(),
+      nacionalidad: document.getElementById('regNacionalidad').value.trim().toUpperCase(),
+      cedulaMCYP: document.getElementById('regCedulaMCYP').value.trim(),
+      especialidad: document.getElementById('regEspecialidad').value.trim().toUpperCase(),
+      cedulaEsp: document.getElementById('regCedulaEsp').value.trim(),
+      areaPrivilegios: document.getElementById('regAreaPrivilegios').value.trim().toUpperCase(),
+      relacionHospital: document.getElementById('regRelacion').value,
+      usuarioOperador: usuarioOp
+    };
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="bi bi-plus-circle me-1"></i> Registrar Médico';
+        }
+
+        if (res && res.exito) {
+          if (alertBox) {
+            alertBox.className = 'alert alert-success small mb-3';
+            alertBox.innerHTML = '<strong>¡Éxito!</strong> Médico registrado correctamente con el Folio <strong>' + escapeHTML(res.folioAsignado || payload.folio) + '</strong>.';
+            alertBox.classList.remove('d-none');
+          }
+          document.getElementById('formAgregarMedico').reset();
+          window.obtenerSiguienteFolioAuto();
+          
+          if (typeof cargarDirectorioEspecialistas === 'function') {
+            cargarDirectorioEspecialistas();
+          }
+        } else {
+          if (alertBox) {
+            alertBox.className = 'alert alert-danger small mb-3';
+            alertBox.textContent = 'Error: ' + (res ? res.mensaje : 'Error desconocido');
+            alertBox.classList.remove('d-none');
+          }
+        }
+      })
+      .withFailureHandler(function(err) {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="bi bi-plus-circle me-1"></i> Registrar Médico';
+        }
+        if (alertBox) {
+          alertBox.className = 'alert alert-danger small mb-3';
+          alertBox.textContent = 'Error del servidor: ' + err.message;
+          alertBox.classList.remove('d-none');
+        }
+      })
+      .registrarNuevoMedicoBD(payload);
+  };
+
+  // 3. CARGAR SOLICITUDES PENDIENTES DESDE PRE-REGISTRO / FORMS
+  window.cargarSolicitudesPendientesForms = function() {
+    var tbody = document.getElementById('tbodyFormsPendientes');
+    if (!tbody) return;
+
+    tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted"><div class="spinner-border spinner-border-sm text-primary me-2"></div> Cargando solicitudes pendientes...</td></tr>';
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        var lista = (res && res.candidatos) ? res.candidatos : ((res && res.solicitudes) ? res.solicitudes : []);
+        
+        if (!res || !res.exito || lista.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">No hay solicitudes pendientes de aprobación en esta bandeja.</td></tr>';
+          return;
+        }
+
+        var html = '';
+        lista.forEach(function(s) {
+          var idClean = escapeHTML(s.idCandidato || s.id || s.folio || '');
+          var fechaClean = escapeHTML(s.fechaRegistro || s.fecha || '-');
+          var nombreClean = escapeHTML(s.nombreCompleto || s.nombre || 'Sin Nombre');
+          var cedulasClean = escapeHTML(s.cedulaMCYP || s.cedulas || 'N/A');
+          var areaClean = escapeHTML(s.dpmInstitucional || s.depSolicitado || s.areaSolicitada || 'Sin Asignar');
+          var contactoClean = escapeHTML(s.correo || s.telefono || '-');
+
+          html += '<tr>' +
+            '<td class="text-secondary small">' + fechaClean + '</td>' +
+            '<td class="fw-bold text-dark">' + nombreClean + '</td>' +
+            '<td class="font-monospace small">' + cedulasClean + '</td>' +
+            '<td><span class="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25">' + areaClean + '</span></td>' +
+            '<td class="small text-muted">' + contactoClean + '</td>' +
+            '<td class="text-center">' +
+              '<button type="button" class="btn btn-sm btn-success fw-bold px-2 py-1" onclick="window.aprobarCandidatoForm(\'' + idClean + '\')">' +
+                '<i class="bi bi-check-circle me-1"></i> Aprobar y Asignar Folio' +
+              '</button>' +
+            '</td>' +
+          '</tr>';
+        });
+
+        tbody.innerHTML = html;
+      })
+      .withFailureHandler(function(err) {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center text-danger py-3"><i class="bi bi-exclamation-triangle me-1"></i> Error al consultar solicitudes: ' + escapeHTML(err.message) + '</td></tr>';
+      })
+      .obtenerListaCandidatosPendientes();
+  };
+
+  // 4. APROBAR CANDIDATO E INGRESAR AL PADRÓN
+  window.aprobarCandidatoForm = function(idSolicitud) {
+    if (!confirm("¿Desea promover esta pre-solicitud y aperturar automáticamente el expediente en el padrón oficial?")) return;
+
+    var usuarioOp = (window.USUARIO_ACTUAL && window.USUARIO_ACTUAL.correo) ? window.USUARIO_ACTUAL.correo : '';
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (res && res.exito) {
+          alert("¡" + (res.mensaje || "Candidato promovido exitosamente") + "!");
+          window.cargarSolicitudesPendientesForms();
+          if (typeof cargarDirectorioEspecialistas === 'function') {
+            cargarDirectorioEspecialistas();
+          }
+        } else {
+          alert("Error: " + (res ? res.mensaje : "No se pudo aprobar la solicitud."));
+        }
+      })
+      .withFailureHandler(function(err) {
+        alert("Error del servidor: " + err.message);
+      })
+      .promoverCandidatoARegistroOficial(idSolicitud, "", usuarioOp);
+  };
+
+  // Inicialización de la vista
+  if (document.readyState === 'complete' || document.readyState === 'interactive') {
+    var regFecha = document.getElementById('regFechaSolicitud');
+    if (regFecha && !regFecha.value) {
+      regFecha.value = new Date().toISOString().split('T')[0];
+    }
+    window.obtenerSiguienteFolioAuto();
+  } else {
+    document.addEventListener('DOMContentLoaded', function() {
+      var regFecha = document.getElementById('regFechaSolicitud');
+      if (regFecha && !regFecha.value) {
+        regFecha.value = new Date().toISOString().split('T')[0];
+      }
+      window.obtenerSiguienteFolioAuto();
+    });
+  }
+</script>

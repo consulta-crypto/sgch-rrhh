@@ -1,0 +1,367 @@
+const express = require("express");
+const router = express.Router();
+const {
+  pool,
+  obtenerFechaHoraLocal,
+  obtenerFechaDDMMYYYYLocal,
+  registrarCambioExpediente,
+  registrarHistorialVigencia,
+} = require("../db");
+const { enviarCorreoInstitucional } = require("../mailer");
+
+const CORREO_REMITENTE_CALIDAD = "calidad.rh.hu@gmail.com";
+
+// ============================================================================
+// 1. AUTENTICAR MÉDICO POR FOLIO Y TOKEN DE REFRENDO
+// ============================================================================
+router.post("/autenticar", async (req, res) => {
+  try {
+    const folClean = String(req.body.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
+    const tokenClean = String(req.body.token || "").trim().toUpperCase().replace(/\s+/g, "");
+
+    if (!folClean || !tokenClean) {
+      return res.json({
+        exito: false,
+        mensaje: "Debe ingresar su Folio Único y la Clave Token de acceso proporcionada por su Servicio.",
+      });
+    }
+
+    const tokRes = await pool.query(
+      "SELECT * FROM tokens_refrendo WHERE UPPER(TRIM(folio)) = $1 AND UPPER(TRIM(token_acceso)) = $2 LIMIT 1",
+      [folClean, tokenClean]
+    );
+
+    if (tokRes.rows.length === 0) {
+      return res.json({
+        exito: false,
+        mensaje: "La Clave Token ingresada no es válida para este Folio o no existe.",
+      });
+    }
+
+    const estTok = String(tokRes.rows[0].estatus_token || "").trim().toUpperCase();
+    if (estTok === "CONSUMIDO" || estTok.startsWith("USADO")) {
+      return res.json({
+        exito: false,
+        mensaje: "⚠️ Este TOKEN ya fue consumido y se encuentra inhabilitado. Si requiere actualizar sus datos nuevamente, solicite un nuevo Token a la Jefatura de su Servicio o al equipo de Calidad.",
+      });
+    }
+    if (estTok !== "ACTIVO") {
+      return res.json({ exito: false, mensaje: "La Clave Token ingresada ha sido inhabilitada o cancelada." });
+    }
+
+    const medRes = await pool.query("SELECT * FROM medicos WHERE UPPER(TRIM(folio)) = $1 LIMIT 1", [folClean]);
+    if (medRes.rows.length === 0) {
+      return res.json({ exito: false, mensaje: "El Folio fue validado pero no se encontraron sus datos en el padrón." });
+    }
+
+    const rowM = medRes.rows[0];
+    const nombreComp = `${rowM.a_paterno || ""} ${rowM.a_materno || ""} ${rowM.nombre || ""}`
+      .replace(/\s+/g, " ")
+      .trim() || "SIN NOMBRE";
+
+    res.json({
+      exito: true,
+      medico: {
+        folio: rowM.folio,
+        nombreCompleto: nombreComp,
+        relacionHospital: String(rowM.rel_hosp || "HU").trim(),
+        dpm: String(rowM.dpm_esp || rowM.area_priv || "").trim(),
+        correo: String(rowM.correo || "").trim(),
+        telefono: String(rowM.t_celular || "").trim(),
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ exito: false, mensaje: "Error de servidor: " + err.message });
+  }
+});
+
+// ============================================================================
+// 2. PROCESAR REFRENDO Y CONSUMIR TOKEN
+// ============================================================================
+router.post("/refrendo", async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const folClean = String(req.body.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
+    const correoClean = String(req.body.correo || "").trim().toLowerCase();
+    const telClean = String(req.body.telefono || "").trim();
+    const esSoloConfirmacion = req.body.esSoloConfirmacion === true;
+
+    if (!correoClean || !correoClean.includes("@")) {
+      return res.json({ exito: false, mensaje: "Proporcione una dirección de correo válida." });
+    }
+
+    const fechaHora = obtenerFechaHoraLocal();
+    const [d, m, y] = obtenerFechaDDMMYYYYLocal().split("/");
+    const fechaDosAnios = `${d}/${m}/${Number(y) + 2}`;
+
+    await client.query("BEGIN");
+
+    await client.query(
+      `UPDATE tokens_refrendo
+       SET estatus_token = 'CONSUMIDO', fecha_consum = $1
+       WHERE UPPER(TRIM(folio)) = $2 AND UPPER(TRIM(estatus_token)) = 'ACTIVO'`,
+      [fechaHora, folClean]
+    );
+
+    await client.query(
+      "UPDATE medicos SET correo = $1, t_celular = $2 WHERE UPPER(TRIM(folio)) = $3",
+      [correoClean, telClean, folClean]
+    );
+
+    await client.query("COMMIT");
+
+    const descAuditoria = esSoloConfirmacion
+      ? "RATIFICACIÓN DE DATOS (TOKEN CONSUMIDO)"
+      : "ACTUALIZACIÓN DE DATOS (TOKEN CONSUMIDO)";
+
+    await registrarCambioExpediente(
+      folClean,
+      "REFRENDO BIANUAL PORTAL",
+      `${descAuditoria} -> CORREO: ${correoClean} | TEL: ${telClean}`,
+      "MÉDICO_PORTAL"
+    );
+    await registrarHistorialVigencia(folClean, "REFRENDO DATOS", fechaDosAnios, "PORTAL_MEDICO");
+
+    res.json({
+      exito: true,
+      mensaje: esSoloConfirmacion
+        ? "¡Gracias por ratificar sus datos! Su información ha sido refrendada por 2 años. Su clave TOKEN ha sido inhabilitada."
+        : "¡Datos guardados exitosamente! Su información fue actualizada y refrendada por 2 años. Su clave TOKEN ha sido inhabilitada.",
+    });
+  } catch (err) {
+    await client.query("ROLLBACK");
+    res.status(500).json({ exito: false, mensaje: "Error de servidor al refrendar en BD: " + err.message });
+  } finally {
+    client.release();
+  }
+});
+
+// ============================================================================
+// 3. GENERAR TOKEN INDIVIDUAL PARA MÉDICO
+// ============================================================================
+router.post("/generar-token", async (req, res) => {
+  try {
+    const folClean = String(req.body.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
+    const creador = req.body.usuarioCreador || CORREO_REMITENTE_CALIDAD;
+    const fechaHora = obtenerFechaHoraLocal();
+
+    await pool.query(
+      `UPDATE tokens_refrendo
+       SET estatus_token = 'CANCELADO_REEMPLAZADO'
+       WHERE UPPER(TRIM(folio)) = $1 AND UPPER(TRIM(estatus_token)) = 'ACTIVO'`,
+      [folClean]
+    );
+
+    const nuevoToken = "TK-" + Math.random().toString(36).substring(2, 7).toUpperCase();
+
+    await pool.query(
+      `INSERT INTO tokens_refrendo (folio, token_acceso, estatus_token, fecha_genera, fecha_consum, creado_por)
+       VALUES ($1, $2, 'ACTIVO', $3, NULL, $4)`,
+      [folClean, nuevoToken, fechaHora, creador]
+    );
+
+    res.json({
+      exito: true,
+      folio: folClean,
+      tokenGenerado: nuevoToken,
+      mensaje: `Nuevo Token ${nuevoToken} generado exitosamente para el Folio ${folClean}`,
+    });
+  } catch (err) {
+    res.status(500).json({ exito: false, mensaje: "Error al generar token en DB: " + err.message });
+  }
+});
+
+// ============================================================================
+// 4. REPORTES MASIVOS A JEFATURAS DE SERVICIO (Por COD_DEP)
+// ============================================================================
+async function obtenerMedicosDeServicio(codigoTarget) {
+  const codTargetUpper = String(codigoTarget || "").trim().toUpperCase();
+
+  const tokRes = await pool.query("SELECT folio, token_acceso FROM tokens_refrendo WHERE UPPER(TRIM(estatus_token)) = 'ACTIVO'");
+  const mapTokens = {};
+  tokRes.rows.forEach((t) => {
+    if (t.folio) mapTokens[String(t.folio).trim().toUpperCase()] = t.token_acceso;
+  });
+
+  const dpmsDelDepto = [];
+  if (codTargetUpper !== "TODOS" && codTargetUpper.startsWith("DEP-")) {
+    const catRes = await pool.query("SELECT DISTINCT codigo_dpm FROM catalogo_privilegios WHERE UPPER(TRIM(cod_dep)) = $1", [codTargetUpper]);
+    catRes.rows.forEach((p) => {
+      const dpm = String(p.codigo_dpm || "").trim().toUpperCase();
+      if (dpm) dpmsDelDepto.push(dpm);
+    });
+  } else {
+    dpmsDelDepto.push(codTargetUpper);
+  }
+
+  const medRes = await pool.query("SELECT * FROM medicos WHERE UPPER(TRIM(estatus_medico)) = 'ACTIVO'");
+  const medicosFiltrados = [];
+
+  medRes.rows.forEach((row) => {
+    const folio = String(row.folio || "").trim().toUpperCase();
+    if (!folio || folio.startsWith("ERR-") || folio.startsWith("ESP-")) return;
+
+    const dpmMedico = String(row.dpm_esp || row.area_priv || "").toUpperCase();
+    let match = codTargetUpper === "TODOS";
+    if (!match) {
+      dpmsDelDepto.forEach((dpm) => {
+        if (dpm && (dpmMedico.includes(dpm) || dpmMedico.includes(codTargetUpper))) match = true;
+      });
+    }
+
+    if (match) {
+      const nombreComp = `${row.a_paterno || ""} ${row.a_materno || ""} ${row.nombre || ""}`.replace(/\s+/g, " ").trim();
+      medicosFiltrados.push({
+        folio,
+        nombreCompleto: nombreComp,
+        relacion: String(row.rel_hosp || "HU").trim(),
+        dpmAsignado: dpmMedico,
+        correo: String(row.correo || "").trim(),
+        estatusOperativo: String(row.estatus_proceso || "VIGENTE").toUpperCase().trim(),
+        tokenAcceso: mapTokens[folio] || "SIN_TOKEN",
+      });
+    }
+  });
+
+  medicosFiltrados.sort((a, b) => a.nombreCompleto.localeCompare(b.nombreCompleto));
+  return medicosFiltrados;
+}
+
+router.get("/servicios-jefaturas", async (req, res) => {
+  try {
+    const dirRes = await pool.query("SELECT * FROM directorio_jefaturas ORDER BY servicio_departamento ASC");
+    const listaServicios = [];
+    const vistos = new Set();
+
+    dirRes.rows.forEach((row) => {
+      const codDep = String(row.cod_dep || "").trim().toUpperCase();
+      const nomServ = String(row.servicio_departamento || "").trim();
+      const nomJefe = String(row.nombre_titulo || "").trim() || "Jefe de Servicio";
+      const correoJefe = String(row.correo_jefatura || "").trim().toLowerCase() || CORREO_REMITENTE_CALIDAD;
+
+      if (codDep && nomServ && !vistos.has(codDep)) {
+        vistos.add(codDep);
+        listaServicios.push({
+          codigoDpm: codDep,
+          nombreServicio: nomServ,
+          jefe: nomJefe,
+          correo: correoJefe,
+        });
+      }
+    });
+
+    res.json({ exito: true, servicios: listaServicios });
+  } catch (err) {
+    res.status(500).json({ exito: false, mensaje: err.message });
+  }
+});
+
+router.get("/medicos-servicio/:codigo", async (req, res) => {
+  try {
+    const medicos = await obtenerMedicosDeServicio(req.params.codigo);
+    res.json({ exito: true, total: medicos.length, medicos });
+  } catch (err) {
+    res.status(500).json({ exito: false, mensaje: err.message });
+  }
+});
+
+router.post("/tokens-masivos", async (req, res) => {
+  try {
+    const { codigoTarget, usuarioCreador } = req.body;
+    const medicos = await obtenerMedicosDeServicio(codigoTarget);
+    const fechaHora = obtenerFechaHoraLocal();
+    const creador = usuarioCreador || CORREO_REMITENTE_CALIDAD;
+    let generados = 0;
+
+    for (const m of medicos) {
+      if (m.tokenAcceso === "SIN_TOKEN") {
+        const nuevoToken = "TK-" + Math.random().toString(36).substring(2, 7).toUpperCase();
+        await pool.query(
+          `INSERT INTO tokens_refrendo (folio, token_acceso, estatus_token, fecha_genera, fecha_consum, creado_por)
+           VALUES ($1, $2, 'ACTIVO', $3, NULL, $4)`,
+          [m.folio, nuevoToken, fechaHora, creador]
+        );
+        generados++;
+      }
+    }
+
+    res.json({ exito: true, mensaje: `Se generaron ${generados} nuevos Tokens de acceso.` });
+  } catch (err) {
+    res.status(500).json({ exito: false, mensaje: err.message });
+  }
+});
+
+router.post("/enviar-reporte-jefatura", async (req, res) => {
+  try {
+    const { codigoDep, nombreServicio, correoJefeTarget, mensajePersonalizado } = req.body;
+    const medicos = await obtenerMedicosDeServicio(codigoDep);
+
+    if (medicos.length === 0) {
+      return res.json({ exito: false, mensaje: `No hay médicos registrados en el padrón para ${nombreServicio}.` });
+    }
+
+    const correoDestino = String(correoJefeTarget || "").trim();
+    if (!correoDestino || !correoDestino.includes("@")) {
+      return res.json({ exito: false, mensaje: "El correo electrónico destino no es válido." });
+    }
+
+    const fechaFormat = obtenerFechaDDMMYYYYLocal();
+    const asunto = `📋 Padrón Oficial y Claves de Refrendo Bianual | ${nombreServicio} (${fechaFormat})`;
+
+    let html = `<div style="font-family: Arial, sans-serif; color: #333; max-width: 850px; margin: auto;">
+      <h2 style="color:#0d6efd; border-bottom: 2px solid #0d6efd; padding-bottom: 5px;">Subdirección de Asistencia Hospitalaria</h2>
+      <h4>Reporte Oficial de Privilegios Médicos y Claves Token de Refrendo</h4>
+      <p><strong>Servicio / Departamento:</strong> ${nombreServicio}<br>
+      <strong>Fecha de Emisión:</strong> ${fechaFormat}</p>`;
+
+    if (mensajePersonalizado && mensajePersonalizado.trim() !== "") {
+      html += `<div style="background-color:#e7f1ff; border-left:4px solid #0d6efd; padding:12px; margin-bottom:20px; font-size:13px;">
+        <strong>Aviso del Departamento de Calidad:</strong><br>${mensajePersonalizado.replace(/\n/g, "<br>")}</div>`;
+    }
+
+    html += `<p style="font-size:13px;">Estimado(a) Jefe(a) de Servicio:</p>
+      <p style="font-size:13px;">Se adjunta el listado oficial de médicos especialistas de su área, indicando su estatus operativo y la <strong>Clave Token</strong> requerida para el refrendo bianual de su expediente en la plataforma:</p>
+      <table style="border-collapse:collapse; width:100%; border:1px solid #ccc; font-size: 12px; margin-top:15px;">
+      <tr style="background-color:#0d6efd; color:#ffffff;">
+        <th style="padding:8px; border:1px solid #ccc;">Folio</th>
+        <th style="padding:8px; border:1px solid #ccc;">Especialista</th>
+        <th style="padding:8px; border:1px solid #ccc;">Contratación</th>
+        <th style="padding:8px; border:1px solid #ccc;">Estatus Operativo</th>
+        <th style="padding:8px; border:1px solid #ccc; text-align:center;">Token de Refrendo</th>
+      </tr>`;
+
+    medicos.forEach((m) => {
+      let colorBadge = "#198754";
+      if (m.estatusOperativo.includes("RIESGO") || m.estatusOperativo.includes("POR_VENCER")) colorBadge = "#ffc107";
+      if (m.estatusOperativo.includes("SUSPENDIDO") || m.estatusOperativo.includes("NO_VIGENTE")) colorBadge = "#dc3545";
+
+      const txtToken =
+        m.tokenAcceso !== "SIN_TOKEN"
+          ? `<span style="font-family:monospace; font-weight:bold; color:#0d6efd; font-size:14px;">${m.tokenAcceso}</span>`
+          : `<span style="color:#999; font-style:italic;">Sin Token Activo</span>`;
+
+      html += `<tr>
+        <td style="padding:8px; border:1px solid #ccc; text-align:center;"><strong>${m.folio}</strong></td>
+        <td style="padding:8px; border:1px solid #ccc;">${m.nombreCompleto}</td>
+        <td style="padding:8px; border:1px solid #ccc; text-align:center;">${m.relacion}</td>
+        <td style="padding:8px; border:1px solid #ccc; text-align:center; font-weight:bold; color:${colorBadge};">${m.estatusOperativo}</td>
+        <td style="padding:8px; border:1px solid #ccc; text-align:center;">${txtToken}</td>
+      </tr>`;
+    });
+
+    html += `</table><br><div style="font-size:12px; color:#555; background-color:#f8f9fa; padding:10px; border-radius:5px;">
+      <strong>Instrucciones para la Jefatura:</strong><br>
+      1. Entregue a cada médico su Folio y Clave Token (Uso Personal).<br>
+      2. El médico debe ingresar al Portal Institucional para ratificar o actualizar sus datos de contacto.<br>
+      3. La clave es de uso único y vencerá automáticamente al guardar la información.</div>
+      <hr style="border:0; border-top:1px solid #eee; margin-top:25px;">
+      <p style="font-size:11px; color:#999; text-align:center;">Sistema de Control de Privilegios Médicos | Hospital Universitario</p></div>`;
+
+    await enviarCorreoInstitucional(correoDestino, asunto, html, { envolverPlantilla: false });
+    res.json({ exito: true, mensaje: "Informe oficial enviado correctamente." });
+  } catch (err) {
+    res.status(500).json({ exito: false, mensaje: err.message });
+  }
+});
+
+module.exports = router;

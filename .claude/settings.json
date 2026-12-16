@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(/DATA/AppData/**)",
+      "Edit(/DATA/AppData/**)",
+      "Write(/DATA/AppData/**)",
+      "Read(**/*AppData*)",
+      "Edit(**/*AppData*)",
+      "Write(**/*AppData*)",
+      "Bash(*/DATA/AppData*)",
+      "Bash(*AppData*)",
+      "Bash(*5432*)",
+      "Bash(*3100*)"
+    ]
+  }
+}

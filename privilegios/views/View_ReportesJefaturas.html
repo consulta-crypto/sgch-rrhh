@@ -1,0 +1,256 @@
+<!-- ============================================================================
+     ARCHIVO: View_ReportesJefaturas.html
+     SISTEMA: Control de Credenciales y Privilegios Médicos v5.0
+     MÓDULO: Panel de Reportes Masivos a Jefaturas de Servicio
+     ============================================================================ -->
+
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+<div class="container-fluid py-4">
+  
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+      <h4 class="m-0 fw-bold text-primary"><i class="bi bi-file-earmark-slides me-2"></i>Reportes Masivos a Jefaturas de Servicio</h4>
+      <small class="text-muted">Emisión de padrones oficiales y claves Token por Departamento</small>
+    </div>
+    <button type="button" class="btn btn-outline-primary btn-sm fw-bold shadow-sm" onclick="window.cargarServiciosJefaturasUI()">
+      <i class="bi bi-arrow-clockwise me-1"></i> Recargar DIRECTORIO
+    </button>
+  </div>
+
+  <div class="row g-4">
+    <div class="col-md-5 col-lg-4">
+      <div class="card border-0 shadow-sm rounded-3">
+        <div class="card-header bg-dark text-white fw-bold py-3">
+          <i class="bi bi-sliders me-2 text-warning"></i>Parámetros de Envío
+        </div>
+        <div class="card-body p-4 bg-white">
+          
+          <div class="mb-3">
+            <label class="form-label small fw-bold text-secondary">1. Seleccione Servicio / Departamento</label>
+            <select class="form-select form-select-sm fw-bold text-primary" id="selectServicioJefatura" onchange="window.cargarMedicosVistaPreviaUI()">
+              <option value="">-- Cargando Catálogo de Servicios... --</option>
+            </select>
+          </div>
+
+          <div class="p-3 bg-light rounded border mb-3">
+            <small class="text-muted fw-bold d-block text-uppercase" style="font-size:0.75rem;">Titular / Jefe de Servicio:</small>
+            <div id="lblJefeNombre" class="fw-bold text-dark fs-6">-</div>
+            <small class="text-muted fw-bold d-block text-uppercase mt-2" style="font-size:0.75rem;">Correo Oficial:</small>
+            <div id="lblJefeCorreo" class="font-monospace text-primary fw-bold">-</div>
+          </div>
+
+          <div class="mb-4">
+            <label class="form-label small fw-bold text-secondary">2. Mensaje Institucional Adicional (Opcional)</label>
+            <textarea class="form-control form-control-sm" id="inputMensajeJefatura" rows="3" placeholder="Ej: Se solicita a la Jefatura difundir las claves Token para la Campaña Bianual de Refrendo..."></textarea>
+          </div>
+
+          <div class="d-grid gap-2">
+            <button type="button" class="btn btn-outline-primary fw-bold btn-sm shadow-sm" id="btnGenerarTokensServicio" onclick="window.generarTokensMasivosServicioUI()">
+              <i class="bi bi-key-fill me-1"></i> Generar Tokens Pendientes
+            </button>
+            <button type="button" class="btn btn-success fw-bold py-2 shadow" id="btnEnviarReporteJefatura" onclick="window.enviarReporteJefaturaUI()">
+              <i class="bi bi-send-check-fill me-1"></i> Enviar Reporte Masivo a Jefatura
+            </button>
+          </div>
+
+        </div>
+      </div>
+    </div>
+
+    <div class="col-md-7 col-lg-8">
+      <div class="card border-0 shadow-sm rounded-3">
+        <div class="card-header bg-white fw-bold py-3 d-flex justify-content-between align-items-center">
+          <span><i class="bi bi-people-fill me-2 text-primary"></i>Previsualización del Padrón del Servicio</span>
+          <span class="badge bg-primary fs-6" id="badgeTotalMedicosServicio">0 Especialistas</span>
+        </div>
+        <div class="card-body p-0">
+          <div class="table-responsive" style="max-height: 500px; overflow-y: auto;">
+            <table class="table table-hover align-middle mb-0">
+              <thead class="table-light text-secondary small sticky-top">
+                <tr>
+                  <th class="ps-3" style="width: 12%;">FOLIO</th>
+                  <th style="width: 35%;">MÉDICO ESPECIALISTA</th>
+                  <th style="width: 15%;">CONTRATACIÓN</th>
+                  <th class="text-center" style="width: 18%;">ESTATUS</th>
+                  <th class="text-center pe-3" style="width: 20%;">TOKEN ACTIVO</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyPrevisualizacionJefatura">
+                <tr>
+                  <td colspan="5" class="text-center py-5 text-muted">
+                    Seleccione un servicio de la lista para visualizar a los especialistas adscritos.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  var cacheServiciosDirectorio = [];
+
+  window.cargarServiciosJefaturasUI = function() {
+    var select = document.getElementById('selectServicioJefatura');
+    select.innerHTML = '<option value="">-- Cargando Servicios (DIRECTORIO)... --</option>';
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (res && res.exito && res.servicios && res.servicios.length > 0) {
+          cacheServiciosDirectorio = res.servicios;
+          var html = '<option value="">-- Seleccione un Servicio / Departamento --</option>';
+          res.servicios.forEach(function(s) {
+            html += '<option value="' + escapeHTML(s.codigoDpm) + '">' + escapeHTML(s.nombreServicio) + ' (' + escapeHTML(s.codigoDpm) + ')</option>';
+          });
+          select.innerHTML = html;
+        } else {
+          var msj = (res && res.mensaje) ? res.mensaje : "El padrón de servicios está vacío o no se leyó.";
+          select.innerHTML = '<option value="">-- No se encontraron servicios --</option>';
+          Swal.fire('Atención', msj, 'warning');
+        }
+      })
+      .withFailureHandler(function(err) {
+        select.innerHTML = '<option value="">-- Error al cargar servicios --</option>';
+        Swal.fire('Error del Servidor', err.message, 'error');
+      })
+      .obtenerServiciosDirectorioJefaturas();
+  };
+
+  window.cargarMedicosVistaPreviaUI = function() {
+    var select = document.getElementById('selectServicioJefatura');
+    var codDpm = select.value;
+
+    var elJefe = document.getElementById('lblJefeNombre');
+    var elCorreo = document.getElementById('lblJefeCorreo');
+    var tbody = document.getElementById('tbodyPrevisualizacionJefatura');
+    var badgeTotal = document.getElementById('badgeTotalMedicosServicio');
+
+    if (!codDpm) {
+      elJefe.textContent = '-';
+      elCorreo.textContent = '-';
+      tbody.innerHTML = '<tr><td colspan="5" class="text-center py-5 text-muted">Seleccione un servicio de la lista para visualizar especialistas.</td></tr>';
+      badgeTotal.textContent = '0 Especialistas';
+      return;
+    }
+
+    var objServ = cacheServiciosDirectorio.find(function(s) { return s.codigoDpm === codDpm; });
+    if (objServ) {
+      elJefe.textContent = objServ.jefe || 'Sin titular registrado';
+      elCorreo.textContent = objServ.correo || 'calidad.rh.hu@gmail.com';
+    }
+
+    tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4"><div class="spinner-border spinner-border-sm text-primary me-2"></div>Cargando especialistas (Filtrando DPM)...</td></tr>';
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (res && res.exito && res.medicos.length > 0) {
+          badgeTotal.textContent = res.total + ' Especialistas';
+          var html = '';
+
+          res.medicos.forEach(function(m) {
+            var badgeEst = '<span class="badge bg-success">VIGENTE</span>';
+            if (m.estatusOperativo.includes('RIESGO') || m.estatusOperativo.includes('POR_VENCER')) badgeEst = '<span class="badge bg-warning text-dark">EN RIESGO</span>';
+            if (m.estatusOperativo.includes('SUSPENDIDO') || m.estatusOperativo.includes('NO_VIGENTE')) badgeEst = '<span class="badge bg-danger">SUSPENDIDO</span>';
+
+            var txtTok = (m.tokenAcceso !== 'SIN_TOKEN')
+              ? '<span class="font-monospace fw-bold text-primary fs-6">' + escapeHTML(m.tokenAcceso) + '</span>'
+              : '<span class="badge bg-light text-muted">Sin Token Activo</span>';
+
+            html += '<tr>' +
+              '<td class="ps-3 font-monospace fw-bold">' + escapeHTML(m.folio) + '</td>' +
+              '<td class="fw-bold text-dark">' + escapeHTML(m.nombreCompleto) + '</td>' +
+              '<td class="small">' + escapeHTML(m.relacion) + '</td>' +
+              '<td class="text-center">' + badgeEst + '</td>' +
+              '<td class="text-center pe-3">' + txtTok + '</td>' +
+            '</tr>';
+          });
+
+          tbody.innerHTML = html;
+        } else {
+          badgeTotal.textContent = '0 Especialistas';
+          tbody.innerHTML = '<tr><td colspan="5" class="text-center py-5 text-muted">No se encontraron médicos vinculados al código ' + codDpm + ' en el Padrón.</td></tr>';
+        }
+      })
+      .withFailureHandler(function(err) {
+        tbody.innerHTML = '<tr><td colspan="5" class="text-center py-5 text-danger">Error de lectura: ' + err.message + '</td></tr>';
+      })
+      .obtenerMedicosPorServicioConTokens(codDpm);
+  };
+
+  window.generarTokensMasivosServicioUI = function() {
+    var codDpm = document.getElementById('selectServicioJefatura').value;
+    if (!codDpm) return Swal.fire('Atención', 'Debe seleccionar un servicio en el menú desplegable.', 'warning');
+
+    Swal.fire({
+      title: '¿Generar Tokens Masivos?',
+      text: "Se creará un Token activo automático para todos los especialistas del código " + codDpm + " que aún no tengan uno asignado.",
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonText: '<i class="bi bi-key-fill me-1"></i> Sí, generar Tokens',
+      cancelButtonText: 'Cancelar'
+    }).then((result) => {
+      if (result.isConfirmed) {
+        Swal.fire({ title: 'Procesando Tokens...', willOpen: () => Swal.showLoading() });
+
+        google.script.run
+          .withSuccessHandler(function(res) {
+            if (res && res.exito) {
+              Swal.fire('¡Generación Exitosa!', res.mensaje, 'success');
+              window.cargarMedicosVistaPreviaUI(); 
+            } else {
+              Swal.fire('Error', res.mensaje, 'error');
+            }
+          })
+          .generarTokensMasivosPorServicioBackend(codDpm);
+      }
+    });
+  };
+
+  window.enviarReporteJefaturaUI = function() {
+    var codDpm = document.getElementById('selectServicioJefatura').value;
+    var objServ = cacheServiciosDirectorio.find(function(s) { return s.codigoDpm === codDpm; });
+    
+    var nomServicio = objServ ? objServ.nombreServicio : codDpm;
+    var correoJefe = document.getElementById('lblJefeCorreo').textContent;
+    var msj = document.getElementById('inputMensajeJefatura').value;
+
+    if (!codDpm) return Swal.fire('Atención', 'Seleccione el servicio al cual enviará el reporte.', 'warning');
+    if (!correoJefe || !correoJefe.includes('@')) return Swal.fire('Atención', 'No hay un correo electrónico oficial válido asociado.', 'warning');
+
+    Swal.fire({
+      title: '¿Enviar Padrón y Claves Oficiales?',
+      html: 'Se enviará el informe masivo del <strong>' + nomServicio + '</strong> al Titular mediante el correo:<br><strong class="text-primary fs-5 mt-2 d-block">' + correoJefe + '</strong>',
+      icon: 'mail',
+      showCancelButton: true,
+      confirmButtonColor: '#198754',
+      confirmButtonText: '<i class="bi bi-send-fill me-1"></i> Enviar Notificación Masiva',
+      cancelButtonText: 'Revisar antes de enviar'
+    }).then((result) => {
+      if (result.isConfirmed) {
+        Swal.fire({ title: 'Enviando correo institucional...', willOpen: () => Swal.showLoading() });
+
+        google.script.run
+          .withSuccessHandler(function(res) {
+            if (res && res.exito) {
+              Swal.fire('¡Notificación Enviada!', res.mensaje, 'success');
+              document.getElementById('inputMensajeJefatura').value = ''; 
+            } else {
+              Swal.fire('Falla de Envío', res.mensaje, 'error');
+            }
+          })
+          .withFailureHandler(function(err) {
+            Swal.fire('Error del Servidor', err.message, 'error');
+          })
+          .enviarReporteMasivoAJefaturaBackend(codDpm, nomServicio, correoJefe, msj);
+      }
+    });
+  };
+
+  function escapeHTML(str) { return str == null ? '' : String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;'); }
+
+  setTimeout(window.cargarServiciosJefaturasUI, 200);
+</script>

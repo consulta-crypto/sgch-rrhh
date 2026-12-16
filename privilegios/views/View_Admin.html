@@ -1,0 +1,1472 @@
+<!-- ============================================================================
+ARCHIVO: View_Admin.html
+MÓDULO: Panel de Súper Administrador
+============================================================================ -->
+
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+<div class="container-fluid py-4">
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+      <h3 class="fw-bold text-dark m-0"><i class="bi bi-shield-lock-fill text-danger me-2"></i>Panel de Súper Administrador</h3>
+      <small class="text-muted">Gestión de Usuarios, Directorio, Catálogo de Privilegios y Préstamos/Bajas de Expedientes</small>
+    </div>
+  </div>
+
+  <ul class="nav nav-pills mb-3 shadow-sm p-2 bg-white rounded" id="adminTabs" role="tablist">
+    <li class="nav-item" role="presentation"><button class="nav-link active fw-bold" data-bs-toggle="pill" data-bs-target="#tab-usuarios" type="button" onclick="window.cargarAdminUsuarios()"><i class="bi bi-people-fill me-1"></i> Accesos</button></li>
+    <li class="nav-item" role="presentation"><button class="nav-link fw-bold" data-bs-toggle="pill" data-bs-target="#tab-directorio" type="button" onclick="window.cargarAdminDirectorio()"><i class="bi bi-building me-1"></i> Directorio</button></li>
+    <li class="nav-item" role="presentation"><button class="nav-link fw-bold" data-bs-toggle="pill" data-bs-target="#tab-privilegios" type="button" onclick="window.cargarAdminPrivilegios()"><i class="bi bi-journal-medical me-1"></i> Privilegios</button></li>
+    <li class="nav-item" role="presentation"><button class="nav-link fw-bold" data-bs-toggle="pill" data-bs-target="#tab-estado-dominio" type="button" onclick="window.cargarConfigEstadoDominio()"><i class="bi bi-broadcast-pin me-1"></i> Estado y Avisos</button></li>
+    <li class="nav-item ms-auto" role="presentation"><button class="nav-link fw-bold text-danger border border-danger bg-light" data-bs-toggle="pill" data-bs-target="#tab-gestion" type="button" onclick="window.cargarAdminGestion()"><i class="bi bi-folder-symlink-fill me-1"></i> Gestión de Expedientes</button><button type="button" id="btnMigrarCandidatosAdmin" onclick="abrirModalMigrarCandidatos()" style="padding:8px 16px;border-radius:8px;border:none;background:#0f4c81;color:#fff;font-weight:700;cursor:pointer;margin-left:8px;">MIGRAR CANDIDATOS</button></button></li>
+  </ul>
+
+  <div class="tab-content bg-white p-4 border rounded shadow-sm">
+    <!-- TAB 1: USUARIOS -->
+    <div class="tab-pane fade show active" id="tab-usuarios">
+      <div class="d-flex justify-content-between mb-3">
+        <h5 class="fw-bold text-primary">Gestión de Accesos al Sistema</h5>
+        <div class="d-flex gap-2">
+        <button class="btn btn-sm btn-outline-primary fw-bold" onclick="window.modalGestionarRoles()"><i class="bi bi-tags-fill me-1"></i>Gestionar Roles</button>
+        <button class="btn btn-sm btn-success fw-bold" onclick="window.modalUsuario()"><i class="bi bi-plus-circle me-1"></i>Nuevo Usuario</button>
+      </div>
+      </div>
+      <div class="row g-2 mb-3 bg-light p-2 rounded border align-items-center">
+      <div class="col-md-5">
+        <input type="text" id="buscadorAdminUsuarios" class="form-control form-control-sm" placeholder="Buscar por correo o nombre..." oninput="window.filtrarTablaAdminUsuarios()">
+      </div>
+      <div class="col-md-4">
+        <select id="filtroRolAdminUsuarios" class="form-select form-select-sm" onchange="window.filtrarTablaAdminUsuarios()">
+          <option value="TODOS">Todos los roles</option>
+        </select>
+      </div>
+      <div class="col-md-3 text-end">
+        <span id="contadorAdminUsuarios" class="badge bg-secondary">0 usuarios</span>
+      </div>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-hover align-middle small">
+          <thead class="table-light"><tr><th>CORREO</th><th>NOMBRE</th><th>NIP / CONTRASEÑA</th><th>ROL / ÁREA</th><th>ESTATUS</th><th>ACCIONES</th></tr></thead>
+          <tbody id="tbAdminUsuarios"><tr><td colspan="6" class="text-center">Cargando...</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- TAB 2: DIRECTORIO -->
+    <div class="tab-pane fade" id="tab-directorio">
+      <div class="d-flex justify-content-between mb-3">
+        <h5 class="fw-bold text-primary">Departamentos y Jefaturas</h5>
+        <button class="btn btn-sm btn-success fw-bold" onclick="window.modalDirectorio()"><i class="bi bi-plus-circle me-1"></i>Nuevo Departamento</button>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle small">
+          <thead class="table-light"><tr><th>CÓDIGO (DEP)</th><th>NOMBRE DEL SERVICIO / DEPARTAMENTO</th><th>NOMBRAMIENTO</th><th>JEFE DE SERVICIO</th><th>CORREO(S) DE CONTACTO</th><th>ACCIONES</th></tr></thead>
+          <tbody id="tbAdminDirectorio"><tr><td colspan="6" class="text-center">Cargando...</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- TAB 3: CATÁLOGO DE PRIVILEGIOS -->
+    <div class="tab-pane fade" id="tab-privilegios">
+      <div class="d-flex justify-content-between mb-3 align-items-center">
+        <h5 class="fw-bold text-primary m-0">Catálogo Maestro de Privilegios</h5>
+        <button class="btn btn-sm btn-primary fw-bold shadow-sm" onclick="window.abrirAsistenteDPM()"><i class="bi bi-magic me-1"></i>Crear Nuevo Bloque (DPM) Desde Cero</button>
+      </div>
+      <input type="hidden" id="hiddenDpmActivo">
+      <input type="hidden" id="hiddenTituloDpmActivo">
+      <input type="hidden" id="hiddenCodDepActivo">
+
+      <div class="row g-2 mb-3 bg-light p-3 rounded border align-items-center">
+        <div class="col-md-12">
+          <label class="small fw-bold text-secondary mb-1"><i class="bi bi-funnel-fill"></i> Seleccione un DPM para visualizar y editar sus ramas (Autonumeración):</label>
+          <select id="filtroDPM" class="form-select border-primary fw-bold text-primary shadow-sm" onchange="window.aplicarFiltrosPrivilegios()">
+            <option value="TODOS">-- SELECCIONE UN DPM --</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="table-responsive border rounded" style="max-height: 600px; overflow-y: auto;">
+        <table class="table table-hover align-middle small mb-0">
+          <thead class="table-dark" style="position: sticky; top: 0; z-index: 2;">
+            <tr><th style="width: 15%;">CÓDIGO</th><th colspan="3">PROCEDIMIENTO / PRIVILEGIO</th><th class="text-center" style="width: 10%;">ACCIÓN</th></tr>
+          </thead>
+          <tbody id="tbAdminPrivilegios">
+            <tr><td colspan="5" class="text-center py-5 text-muted"><i class="bi bi-arrow-up-circle fs-3 d-block mb-2 text-primary"></i>Seleccione un DPM en el filtro superior.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- TAB 4: GESTIÓN DE EXPEDIENTES -->
+    
+    <!-- PESTAÑA: ESTADO DEL DOMINIO EXTERNO, AVISOS Y NOVEDADES -->
+    <div class="tab-pane fade" id="tab-estado-dominio" role="tabpanel">
+      <div class="row g-3">
+        <!-- 1. INTERRUPTOR DE ACCESO EXTERNO -->
+        <div class="col-lg-6">
+          <div class="card border-0 shadow-sm h-100">
+            <div class="card-header bg-white fw-bold d-flex justify-content-between align-items-center">
+              <span><i class="bi bi-globe2 text-primary me-2"></i>Acceso Externo (privilegios.psicmeizoso.com)</span>
+              <span id="badgeEstadoExtAdmin" class="badge bg-success">ACTIVO</span>
+            </div>
+            <div class="card-body small">
+              <div class="form-check form-switch p-3 rounded border bg-light mb-3 d-flex align-items-center justify-content-between">
+                <div>
+                  <label class="form-check-label fw-bold text-dark d-block" for="chkAccesoExternoActivo">Habilitar inicio de sesión desde dominio externo</label>
+                  <span class="text-muted">Al desactivarlo, los usuarios externos verán el aviso de suspensión en el Login mientras tú conservas acceso interno por Tailscale (100.108.185.116:4000).</span>
+                </div>
+                <input class="form-check-input ms-3" type="checkbox" role="switch" id="chkAccesoExternoActivo" style="width:3rem; height:1.5rem;" checked onchange="window.actualizarUIEstadoDominioAdmin()">
+              </div>
+
+              <div class="mb-2">
+                <label class="fw-bold mb-1">Mensaje de suspensión activa y tiempo estimado de regreso</label>
+                <textarea id="txtMotivoSuspensionActual" class="form-control form-control-sm" rows="2" placeholder="Ej. Estamos actualizando el catálogo de privilegios y respaldo de base de datos. El servicio volverá a las 15:30 hrs."></textarea>
+              </div>
+
+              <div class="form-check mt-2">
+                <input class="form-check-input" type="checkbox" id="chkCerrarSesionesExternas" checked>
+                <label class="form-check-label fw-semibold text-danger" for="chkCerrarSesionesExternas">Cerrar inmediatamente las sesiones externas activas al suspender</label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. AVISO PREVENTIVO DE PRÓXIMA SUSPENSIÓN -->
+        <div class="col-lg-6">
+          <div class="card border-0 shadow-sm h-100">
+            <div class="card-header bg-white fw-bold d-flex justify-content-between align-items-center">
+              <span><i class="bi bi-megaphone-fill text-warning me-2"></i>Aviso Preventivo de Suspensión (Dashboard Login)</span>
+              <div class="form-check form-switch m-0">
+                <input class="form-check-input" type="checkbox" role="switch" id="chkAvisoSuspensionActivo">
+                <label class="form-check-label small fw-semibold" for="chkAvisoSuspensionActivo">Mostrar</label>
+              </div>
+            </div>
+            <div class="card-body small">
+              <div class="row g-2 mb-2">
+                <div class="col-md-7">
+                  <label class="fw-bold mb-1">Título del Aviso</label>
+                  <input type="text" id="txtAvisoSuspensionTitulo" class="form-control form-control-sm" placeholder="Ej. Mantenimiento Programado del Sistema">
+                </div>
+                <div class="col-md-5">
+                  <label class="fw-bold mb-1">Fecha / Horario</label>
+                  <input type="text" id="txtAvisoSuspensionHorario" class="form-control form-control-sm" placeholder="Ej. Hoy 18:00 - 19:00 hrs">
+                </div>
+              </div>
+              <div class="mb-0">
+                <label class="fw-bold mb-1">Detalle para los usuarios</label>
+                <textarea id="txtAvisoSuspensionDetalle" class="form-control form-control-sm" rows="3" placeholder="Ej. Se suspenderá temporalmente el acceso externo para aplicar mejoras. Guarda tus trámites antes de la hora indicada."></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. MODIFICACIONES REALIZADAS (CHANGELOG EN LOGIN) -->
+        <div class="col-12">
+          <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white fw-bold d-flex justify-content-between align-items-center">
+              <span><i class="bi bi-stars text-primary me-2"></i>Modificaciones y Actualizaciones Realizadas (Dashboard Login)</span>
+              <div class="form-check form-switch m-0">
+                <input class="form-check-input" type="checkbox" role="switch" id="chkNovedadesActivas">
+                <label class="form-check-label small fw-semibold" for="chkNovedadesActivas">Mostrar en Login</label>
+              </div>
+            </div>
+            <div class="card-body small">
+              <div class="row g-3">
+                <div class="col-md-4">
+                  <label class="fw-bold mb-1">Versión o Fecha de Actualización</label>
+                  <input type="text" id="txtNovedadesVersion" class="form-control form-control-sm mb-2" placeholder="Ej. Actualización · 25 Nov 2026">
+                  <p class="text-muted mb-0">Escribe una modificación por cada renglón. Aparecerán como lista verificada en la pantalla de inicio de sesión.</p>
+                </div>
+                <div class="col-md-8">
+                  <label class="fw-bold mb-1">Lista de modificaciones realizadas (una por línea)</label>
+                  <textarea id="txtNovedadesLista" class="form-control form-control-sm" rows="4" placeholder="Se habilitó el acceso externo seguro para el perfil ANALISTA.&#10;Se actualizó el catálogo de privilegios DPM en el módulo de Invitaciones.&#10;Se incorporó el tablero de estado y avisos en el inicio de sesión."></textarea>
+                </div>
+              </div>
+              <div class="d-flex justify-content-end gap-2 mt-3 pt-3 border-top">
+                <button type="button" class="btn btn-primary fw-bold px-4" onclick="window.guardarConfigEstadoDominio()">
+                  <i class="bi bi-cloud-upload-fill me-1"></i>Guardar y Publicar en el Login
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="tab-pane fade" id="tab-gestion">
+      <h5 class="fw-bold text-danger mb-3"><i class="bi bi-folder-symlink me-1"></i>Gestión de Estatus, Ubicación y Bajas Médicas</h5>
+      <div class="row g-2 mb-3 bg-light p-3 rounded border align-items-end">
+        <div class="col-md-3">
+          <label class="small fw-bold text-secondary mb-1">Estatus del Médico:</label>
+          <select id="filtroEstatusGestion" class="form-select border-primary" onchange="window.filtrarAdminGestion()">
+            <option value="TODOS">TODOS LOS ESTATUS</option>
+            <option value="ACTIVO" selected>SOLO ACTIVOS</option>
+            <option value="BAJA">SOLO BAJAS</option>
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="small fw-bold text-secondary mb-1">Departamento / Área:</label>
+          <select id="filtroDeptoGestion" class="form-select border-primary" onchange="window.filtrarAdminGestion()">
+            <option value="TODOS">TODOS LOS DEPARTAMENTOS</option>
+          </select>
+        </div>
+        <div class="col-md-5">
+          <label class="small fw-bold text-secondary mb-1">Buscar Expediente:</label>
+          <div class="input-group">
+            <span class="input-group-text bg-white border-primary"><i class="bi bi-search text-primary"></i></span>
+            <input type="text" class="form-control border-primary" id="inputBuscarGestion" placeholder="Buscar por Folio o Nombre..." onkeyup="window.filtrarAdminGestion()">
+          </div>
+        </div>
+      </div>
+      <div class="table-responsive border rounded" style="max-height: 600px; overflow-y: auto;">
+        <table class="table table-hover align-middle small mb-0">
+          <thead class="table-dark" style="position: sticky; top: 0; z-index: 2;">
+            <tr><th>FOLIO</th><th>MÉDICO ESPECIALISTA</th><th>RELACIÓN</th><th>UBICACIÓN FÍSICA</th><th class="text-center">ESTATUS</th><th class="text-center">ACCIÓN</th></tr>
+          </thead>
+          <tbody id="tbAdminGestion"><tr><td colspan="6" class="text-center py-4">Cargando catálogo de médicos...</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==========================================
+MODAL GESTIÓN DE EXPEDIENTES
+========================================== -->
+<div class="modal fade" id="modalGestionExp" tabindex="-1" data-bs-backdrop="static">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <div class="modal-header bg-dark text-white">
+        <h5 class="modal-title fw-bold" id="lblModalGestionTitulo">Gestión de Expediente</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body bg-light p-0">
+        <ul class="nav nav-tabs bg-white pt-2 px-3 border-bottom-0" role="tablist">
+          <li class="nav-item"><button class="nav-link active fw-bold text-primary" data-bs-toggle="tab" data-bs-target="#mod-ges-datos" type="button"><i class="bi bi-pencil-square me-1"></i> Actualización de Datos</button></li>
+          <li class="nav-item"><button class="nav-link fw-bold text-secondary" data-bs-toggle="tab" data-bs-target="#mod-ges-historial" type="button" onclick="window.cargarHistorialGestion()"><i class="bi bi-clock-history me-1"></i> Historial de Cambios</button></li>
+        </ul>
+        
+        <div class="tab-content p-4">
+          <!-- SUBTAB DATOS -->
+          <div class="tab-pane fade show active" id="mod-ges-datos">
+            <input type="hidden" id="gesFolioOculto">
+            <div class="alert alert-secondary small py-2 mb-3"><i class="bi bi-person-badge-fill me-1"></i> <b id="gesLblNombre"></b> <span id="gesLblDpm"></span></div>
+            <div class="row g-3">
+              <div class="col-md-4">
+                <label class="form-label small fw-bold">Estatus del Expediente</label>
+                <select id="gesEstatus" class="form-select border-danger fw-bold" onchange="window.verificarBajaGestion()">
+                  <option value="ACTIVO">ACTIVO</option><option value="BAJA">BAJA DEFINITIVA</option>
+                </select>
+              </div>
+              <div class="col-md-8">
+                <label class="form-label small fw-bold text-danger">Motivo del Movimiento <span class="text-danger">*</span></label>
+                <input type="text" id="gesMotivo" class="form-control border-danger" placeholder="Ej: Renuncia, actualización de correo, préstamo a Calidad..." required>
+              </div>
+
+              <div class="col-md-6 mt-4">
+                <label class="form-label small fw-bold text-primary">Ubicación (Préstamo Físico)</label>
+                <select id="gesUbicacion" class="form-select">
+                  <option value="ARCHIVO RRHH">ARCHIVO RRHH</option>
+                  <option value="JEFATURA RRHH">JEFATURA RRHH</option>
+                  <option value="CALIDAD">CALIDAD</option>
+                  <option value="SPDYC">SPDyC</option>
+                </select>
+              </div>
+              <div class="col-md-6 mt-4">
+                <label class="form-label small fw-bold text-primary">Relación Institucional</label>
+                <select id="gesRelacion" class="form-select">
+                  <option value="HU">Base (HU)</option><option value="FAC">Facultad (FAC)</option>
+                  <option value="SMUANL">SMUANL</option><option value="EXTERNO">Externo</option>
+                </select>
+              </div>
+
+              <div class="col-md-6 mt-3">
+                <label class="form-label small fw-bold">Correo Electrónico Médico</label>
+                <input type="email" id="gesCorreo" class="form-control">
+              </div>
+              <div class="col-md-6 mt-3">
+                <label class="form-label small fw-bold">Teléfono de Contacto</label>
+                <input type="text" id="gesTelefono" class="form-control font-monospace">
+              </div>
+            </div>
+          </div>
+
+          <!-- SUBTAB HISTORIAL -->
+          <div class="tab-pane fade" id="mod-ges-historial">
+            <div class="table-responsive" style="max-height: 350px;">
+              <table class="table table-sm table-striped small align-middle">
+                <thead class="table-dark" style="position: sticky; top: 0;"><tr><th>FECHA Y HORA</th><th>ACCIÓN</th><th>DETALLE Y MOTIVO</th><th>USUARIO</th></tr></thead>
+                <tbody id="tbGestionHistorial"><tr><td colspan="4" class="text-center py-3">Cargando historial...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer bg-white">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+        <button type="button" class="btn btn-primary fw-bold" onclick="window.guardarGestionExpediente()"><i class="bi bi-save me-1"></i> Guardar Cambios</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Wizard (Privilegios Bloque) -->
+<div class="modal fade" id="modalWizardDPM" tabindex="-1">
+  <div class="modal-dialog modal-xl">
+    <div class="modal-content">
+      <div class="modal-header bg-primary text-white">
+        <h5 class="modal-title fw-bold">Asistente de Bloques (DPM)</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body bg-light">
+        <div class="row g-3 mb-4 p-3 bg-white border rounded">
+          <div class="col-md-2">
+            <label class="form-label fw-bold small">Código</label>
+            <input type="text" class="form-control fw-bold text-primary" id="wizCodDPM" readonly>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label fw-bold small">Título del DPM</label>
+            <input type="text" class="form-control text-uppercase fw-bold" id="wizTitDPM">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label fw-bold small text-primary">Depto Vinculado</label>
+            <select class="form-select border-primary fw-bold" id="wizCodDep">
+            </select>
+          </div>
+        </div>
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <h6 class="fw-bold m-0">Subcategorías</h6>
+          <button class="btn btn-sm btn-success fw-bold" onclick="window.agregarSubcategoriaWiz()"><i class="bi bi-plus-circle"></i> Agregar</button>
+        </div>
+        <div id="contenedorSubcategoriasWiz" class="p-3 border bg-white rounded" style="max-height: 400px; overflow-y: auto;"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary fw-bold" onclick="window.guardarBloqueDPM()">Generar</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SCRIPTS COMPLETOS -->
+<script>
+let privilegiosGlobales = [];
+let medicosGestion = [];
+function esc(s) { return s == null ? '' : String(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+
+// 🔴 CORRECCIÓN GLOBAL: Pasar identidad a TODAS las llamadas
+window.getOperadorAdmin = function() { return window.USUARIO_ACTUAL ? window.USUARIO_ACTUAL.correo : 'consulta@psicmeizoso.com'; };
+
+window.cargarAdminUsuarios = function() {
+  document.getElementById('tbAdminUsuarios').innerHTML = '<tr><td colspan="6" class="text-center py-4"><span class="spinner-border spinner-border-sm"></span> Cargando...</td></tr>';
+  google.script.run.withSuccessHandler(res => {
+    if(!res.exito) { document.getElementById('tbAdminUsuarios').innerHTML = `<tr><td colspan="6" class="text-center py-4 text-danger fw-bold"><i class="bi bi-x-circle-fill"></i> ${res.mensaje}</td></tr>`; return; }
+    let html = '';
+    res.datos.forEach(u => {
+      html += `<tr><td class="fw-bold">${esc(u.correo_usuario)}</td><td>${esc(u.nombre_completo || u.nombre)}</td><td><code>${esc(u.pin)}</code></td>
+        <td><span class="badge bg-secondary">${esc(u.area || u.rol)}</span></td><td><span class="badge ${u.estatus==='ACTIVO'?'bg-success':'bg-danger'}">${esc(u.estatus)}</span></td>
+        <td><button class="btn btn-sm btn-primary py-0" onclick='window.modalUsuario(${JSON.stringify(u).replace(/'/g, "&apos;")})'><i class="bi bi-pencil"></i></button>
+        <button class="btn btn-sm btn-outline-danger py-0" onclick="window.eliminarUsuario('${esc(u.correo_usuario)}')"><i class="bi bi-trash"></i></button></td></tr>`;
+    });
+    document.getElementById('tbAdminUsuarios').innerHTML = html || '<tr><td colspan="6" class="text-center py-4 text-muted">No hay usuarios.</td></tr>';
+  }).adminObtenerUsuarios(window.getOperadorAdmin());
+};
+
+window.modalUsuario = function(u=null) {
+  let esNuevo = !u;
+  Swal.fire({
+    title: esNuevo ? 'Nuevo Usuario' : 'Editar Usuario',
+    html: `
+      <input id="swalU-correo" class="swal2-input" placeholder="Correo Electrónico" value="${u ? esc(u.correo_usuario) : ''}" ${!esNuevo ? 'readonly disabled' : ''}>
+      <input id="swalU-nombre" class="swal2-input" placeholder="Nombre Completo" value="${u ? esc(u.nombre_completo || u.nombre) : ''}">
+      <input id="swalU-pin" class="swal2-input" placeholder="NIP / Contraseña (Ej: HU1234)" value="${u ? esc(u.pin) : ''}">
+      <select id="swalU-rol" class="swal2-select">
+        <option value="COMITE" ${u && (u.area==='COMITE' || u.rol==='COMITE')?'selected':''}>COMITE</option>
+        <option value="ADMIN" ${u && (u.area==='ADMIN' || u.rol==='ADMIN')?'selected':''}>ADMINISTRADOR</option>
+        <option value="SUPER_ADMIN" ${u && (u.area==='SUPER_ADMIN' || u.rol==='SUPER_ADMIN')?'selected':''}>SUPER_ADMIN</option>
+        <option value="CONSULTA" ${u && (u.area==='CONSULTA' || u.rol==='CONSULTA')?'selected':''}>SÓLO CONSULTA</option>
+      </select>
+      <select id="swalU-estatus" class="swal2-select">
+        <option value="ACTIVO" ${u && u.estatus==='ACTIVO'?'selected':''}>ACTIVO</option>
+        <option value="INACTIVO" ${u && u.estatus==='INACTIVO'?'selected':''}>INACTIVO / SUSPENDIDO</option>
+      </select>`,
+    confirmButtonText: 'Guardar', showCancelButton: true,
+    preConfirm: () => ({ correo: document.getElementById('swalU-correo').value, nombre: document.getElementById('swalU-nombre').value, pin: document.getElementById('swalU-pin').value, rol: document.getElementById('swalU-rol').value, estatus: document.getElementById('swalU-estatus').value })
+  }).then(r => {
+    if(r.isConfirmed) { Swal.showLoading(); google.script.run.withSuccessHandler(res => { if(res.exito) window.cargarAdminUsuarios(); Swal.close(); }).adminGuardarUsuario(r.value, esNuevo, window.getOperadorAdmin()); }
+  });
+};
+
+window.eliminarUsuario = function(correo) { Swal.fire({ title: '¿Eliminar?', icon: 'warning', showCancelButton: true }).then(r => { if(r.isConfirmed) { Swal.showLoading(); google.script.run.withSuccessHandler(res => { window.cargarAdminUsuarios(); Swal.close(); }).adminEliminarUsuario(correo, window.getOperadorAdmin()); } }); };
+
+window.cargarAdminDirectorio = function() {
+  document.getElementById('tbAdminDirectorio').innerHTML = '<tr><td colspan="6" class="text-center py-4"><span class="spinner-border spinner-border-sm"></span> Cargando...</td></tr>';
+  google.script.run.withSuccessHandler(res => {
+    if(!res.exito) { document.getElementById('tbAdminDirectorio').innerHTML = `<tr><td colspan="6" class="text-center py-4 text-danger fw-bold">${res.mensaje}</td></tr>`; return; }
+    let html = '';
+    res.datos.forEach(d => {
+      html += `<tr>
+        <td class="fw-bold">${esc(d.cod_dep)}</td>
+        <td>${esc(d.servicio_departamento)}</td>
+        <td>${esc(d.nombramiento || '')}</td>
+        <td>${esc(d.nombre_titulo)}</td>
+        <td>${esc(d.correo_jefatura || 'N/A')}</td>
+        <td><button class="btn btn-sm btn-primary py-0" onclick='window.modalDirectorio(${JSON.stringify(d).replace(/'/g, "&apos;")})'><i class="bi bi-pencil"></i></button></td>
+      </tr>`;
+    });
+    document.getElementById('tbAdminDirectorio').innerHTML = html;
+  }).adminObtenerDirectorio(window.getOperadorAdmin());
+};
+
+window.modalDirectorio = function(d=null) {
+  let esNuevo = !d;
+  Swal.fire({
+    title: esNuevo ? 'Nuevo Departamento' : 'Editar Departamento',
+    html: `
+      <input id="swalD-cod" class="swal2-input mt-0" placeholder="Ej: DEP-01" value="${d ? esc(d.cod_dep) : ''}" ${!esNuevo ? 'readonly disabled' : ''}>
+      <input id="swalD-serv" class="swal2-input mt-0" placeholder="Nombre del Servicio" value="${d ? esc(d.servicio_departamento) : ''}">
+      <input id="swalD-nombramiento" class="swal2-input mt-0" placeholder="Nombramiento (Ej: Jefe del Servicio)" value="${d ? esc(d.nombramiento || '') : ''}">
+      <input id="swalD-jefe" class="swal2-input mt-0" placeholder="Nombre del Jefe(a)" value="${d ? esc(d.nombre_titulo) : ''}">
+      <input id="swalD-correo" class="swal2-input mt-0" placeholder="Correos de Contacto" value="${d ? esc(d.correo_jefatura || '') : ''}">
+    `,
+    confirmButtonText: 'Guardar', showCancelButton: true,
+    preConfirm: () => ({ codDep: document.getElementById('swalD-cod').value, servicio: document.getElementById('swalD-serv').value, nombramiento: document.getElementById('swalD-nombramiento').value, jefe: document.getElementById('swalD-jefe').value, correo: document.getElementById('swalD-correo').value })
+  }).then(r => {
+    if(r.isConfirmed) { 
+      Swal.fire({ title:'Guardando...', allowOutsideClick: false, didOpen:()=>Swal.showLoading()});
+      google.script.run
+        .withSuccessHandler(res => { 
+          if(res && res.exito) Swal.fire('Éxito', res.mensaje, 'success').then(() => window.cargarAdminDirectorio());
+          else Swal.fire('Error', res.mensaje || 'Error desconocido al actualizar', 'error');
+        })
+        .withFailureHandler(err => Swal.fire('Error de Red', err.message, 'error'))
+        .adminGuardarDirectorio(r.value, esNuevo, window.getOperadorAdmin()); 
+    }
+  });
+};
+
+window.cargarAdminPrivilegios = function() {
+  document.getElementById('tbAdminPrivilegios').innerHTML = '<tr><td colspan="5" class="text-center py-4"><span class="spinner-border spinner-border-sm"></span> Cargando base de datos...</td></tr>';
+  google.script.run.withSuccessHandler(res => {
+    if(!res.exito) { document.getElementById('tbAdminPrivilegios').innerHTML = `<tr><td colspan="5" class="text-center text-danger">${res.mensaje}</td></tr>`; return; }
+    privilegiosGlobales = res.datos;
+    poblarFiltrosPrivilegios();
+    aplicarFiltrosPrivilegios();
+  }).adminObtenerPrivilegios(window.getOperadorAdmin());
+};
+
+function poblarFiltrosPrivilegios() {
+  let selectDPM = document.getElementById('filtroDPM');
+  let valDpmAnterior = selectDPM.value;
+  let dpms = new Set();
+  privilegiosGlobales.forEach(p => { 
+    let cod = p.CODIGO_DPM || p.codigo_dpm || p.dpm;
+    if(cod) { let titulo = p.titulo_dpm_real; dpms.add(cod + "|||" + titulo); }
+  });
+  let htmlOpts = '<option value="TODOS">-- SELECCIONE UN DPM --</option>';
+  Array.from(dpms).sort().forEach(item => {
+    let parts = item.split('|||');
+    htmlOpts += `<option value="${parts[0]}">${parts[0]} - ${parts[1]}</option>`;
+  });
+  selectDPM.innerHTML = htmlOpts;
+  if(valDpmAnterior) selectDPM.value = valDpmAnterior;
+}
+
+window.aplicarFiltrosPrivilegios = function() {
+  let vDPM = document.getElementById('filtroDPM').value;
+  let tbody = document.getElementById('tbAdminPrivilegios');
+  let html = '';
+  if (vDPM === 'TODOS') {
+    tbody.innerHTML = '<tr><td colspan="5" class="text-center py-5 text-muted"><i class="bi bi-arrow-up-circle fs-3 d-block mb-2 text-primary"></i>Seleccione un DPM en el filtro superior para gestionar sus subcategorías y privilegios.</td></tr>';
+    return;
+  }
+  let filtrados = privilegiosGlobales.filter(p => (p.CODIGO_DPM || p.codigo_dpm || p.dpm) === vDPM);
+  if (filtrados.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-muted">No se encontraron privilegios para este DPM.</td></tr>';
+    return;
+  }
+  let subcategoriasMap = {};
+  let metaDPM = { titulo: '', codDep: '' };
+
+  filtrados.forEach(p => {
+    let cat = p.SUBCATEGORIA || p.subcategoria || p.categoria || 'GENERAL';
+    if (!subcategoriasMap[cat]) {
+      let parts = (p.CODIGO_P || p.codigo_p || p.codigo_priv || '').split('-');
+      let prefijo = parts.length >= 2 ? (parts[0] + '-' + parts[1]) : (vDPM + '-00');
+      subcategoriasMap[cat] = { prefijo: prefijo, privilegios: [] };
+    }
+    subcategoriasMap[cat].privilegios.push(p);
+    if (!metaDPM.titulo) metaDPM.titulo = p.titulo_dpm_real;
+    if (!metaDPM.codDep) metaDPM.codDep = p.COD_DEP || p.cod_dep;
+  });
+
+  document.getElementById('hiddenDpmActivo').value = vDPM;
+  document.getElementById('hiddenTituloDpmActivo').value = metaDPM.titulo || 'SIN TITULO';
+  document.getElementById('hiddenCodDepActivo').value = metaDPM.codDep || 'POR ASIGNAR';
+
+  for (let cat in subcategoriasMap) {
+    let sub = subcategoriasMap[cat];
+    html += `<tr class="table-secondary border-bottom border-dark">
+      <td colspan="4" class="fw-bold text-dark pt-3 pb-2"><i class="bi bi-diagram-3-fill me-2 text-primary"></i>SUBCATEGORÍA: ${esc(cat)}</td>
+      <td class="text-center pt-3 pb-2"><button class="btn btn-sm btn-success fw-bold py-0 shadow-sm" onclick="window.modalAgregarItemPrivilegio(false, '${esc(sub.prefijo)}', '${esc(cat)}')"><i class="bi bi-plus-lg"></i> Privilegio</button></td>
+    </tr>`;
+
+    sub.privilegios.sort((a,b) => (a.CODIGO_P || a.codigo_p || a.codigo_priv || '').localeCompare(b.CODIGO_P || b.codigo_p || b.codigo_priv || '')).forEach(p => {
+      var cod = p.CODIGO_P || p.codigo_p || p.codigo_priv;
+      var nomP = p.PRIVILEGIO || p.privilegio || p.nombre_priv || p.procedimiento;
+      html += `<tr class="bg-white">
+        <td class="font-monospace fw-bold ps-4 text-primary"><i class="bi bi-arrow-return-right text-muted me-2"></i>${esc(cod)}</td>
+        <td colspan="3">${esc(nomP)}</td>
+        <td class="text-center"><button class="btn btn-sm btn-outline-danger py-0" title="Eliminar Permanentemente" onclick="window.desactivarPrivilegio('${esc(cod)}')"><i class="bi bi-trash"></i></button></td>
+      </tr>`;
+    });
+  }
+
+  html += `<tr><td colspan="5" class="text-center py-4 bg-light border-top">
+    <button class="btn btn-outline-primary fw-bold px-4 shadow-sm" onclick="window.modalAgregarItemPrivilegio(true, '', '')"><i class="bi bi-node-plus-fill me-2"></i>Agregar Nueva Subcategoría al Bloque ${vDPM}</button>
+  </td></tr>`;
+  tbody.innerHTML = html;
+};
+
+window.modalAgregarItemPrivilegio = function(esNuevaSubcat, prefijoSubcat, nombreSubcatActual) {
+  let dpm = document.getElementById('hiddenDpmActivo').value;
+  let titDpm = document.getElementById('hiddenTituloDpmActivo').value;
+  let codDep = document.getElementById('hiddenCodDepActivo').value;
+
+  if (!dpm || dpm === 'TODOS') return Swal.fire('Error', 'Seleccione un DPM en el filtro primero.', 'error');
+
+  let htmlInputs = '';
+  if (esNuevaSubcat) {
+    htmlInputs = `
+      <div class="text-start mb-2">
+        <label class="form-label small fw-bold text-primary">Nombre de la Nueva Subcategoría:</label>
+        <input type="text" id="swalNuevoSubcat" class="swal2-input m-0 w-100 fs-6 text-uppercase border-primary" placeholder="Ej: ANESTESIA REGIONAL">
+      </div>
+      <div class="text-start mt-4">
+        <label class="form-label small fw-bold text-secondary">Nombre del 1° Procedimiento/Privilegio de esta rama:</label>
+        <input type="text" id="swalNuevoPriv" class="swal2-input m-0 w-100 fs-6 text-uppercase" placeholder="Ej: BLOQUEO EPIDURAL">
+      </div>
+    `;
+  } else {
+    htmlInputs = `
+      <div class="alert alert-primary small text-start border-0 shadow-sm"><i class="bi bi-diagram-3-fill me-1"></i> Agregando a subcategoría:<br><b>${nombreSubcatActual}</b></div>
+      <div class="text-start mt-3">
+        <label class="form-label small fw-bold text-secondary">Nombre del Nuevo Procedimiento/Privilegio:</label>
+        <input type="text" id="swalNuevoPriv" class="swal2-input m-0 w-100 fs-6 text-uppercase border-success" placeholder="Ej: BLOQUEO EPIDURAL">
+      </div>
+    `;
+  }
+
+  Swal.fire({
+    title: esNuevaSubcat ? 'Nueva Subcategoría' : 'Nuevo Privilegio',
+    html: htmlInputs,
+    showCancelButton: true,
+    confirmButtonText: '<i class="bi bi-magic me-1"></i> Crear y Autonumerar',
+    confirmButtonColor: '#198754',
+    preConfirm: () => {
+      let priv = document.getElementById('swalNuevoPriv').value.trim();
+      let sub = esNuevaSubcat ? document.getElementById('swalNuevoSubcat').value.trim() : nombreSubcatActual;
+      if(!priv) { Swal.showValidationMessage('El nombre del privilegio es obligatorio'); return false; }
+      if(esNuevaSubcat && !sub) { Swal.showValidationMessage('El nombre de la subcategoría es obligatorio'); return false; }
+      return { subcategoria: sub, privilegio: priv };
+    }
+  }).then(r => {
+    if(r.isConfirmed) {
+      let datos = {
+        codigo_dpm: dpm, titulo_dpm: titDpm, cod_dep: codDep,
+        esNuevaSubcat: esNuevaSubcat, subcategoria: r.value.subcategoria,
+        privilegio: r.value.privilegio, prefijo_subcat: prefijoSubcat
+      };
+      Swal.fire({title:'Generando Código...', text:'Calculando siguiente consecutivo en PostgreSQL', allowOutsideClick: false, didOpen:()=>Swal.showLoading()});
+      google.script.run.withSuccessHandler(res => {
+        if(res.exito) Swal.fire('Éxito', res.mensaje, 'success').then(()=> window.cargarAdminPrivilegios());
+        else Swal.fire('Error', res.mensaje, 'error');
+      }).adminAgregarItemPrivilegio(datos, window.getOperadorAdmin());
+    }
+  });
+};
+
+window.desactivarPrivilegio = function(codigo) {
+  Swal.fire({ title: '¿Eliminar Procedimiento?', text: "Se borrará permanentemente del catálogo.", icon: 'warning', showCancelButton: true, confirmButtonColor: '#dc3545' })
+  .then(r => { if(r.isConfirmed) { Swal.showLoading(); google.script.run.withSuccessHandler(res => { window.cargarAdminPrivilegios(); Swal.close(); }).adminDesactivarPrivilegio(codigo, window.getOperadorAdmin()); }});
+}
+
+window.abrirAsistenteDPM = function() {
+  document.getElementById('wizTitDPM').value = '';
+  document.getElementById('wizCodDep').innerHTML = '<option value="">Cargando...</option>';
+  document.getElementById('contenedorSubcategoriasWiz').innerHTML = '';
+  window.agregarSubcategoriaWiz(); 
+  Swal.fire({title:'Preparando Asistente...', text:'Obteniendo consecutivos y directorios...', allowOutsideClick: false, didOpen:()=>Swal.showLoading()});
+  google.script.run.withSuccessHandler(resDpm => {
+    document.getElementById('wizCodDPM').value = resDpm.exito ? resDpm.siguienteDPM : 'ERROR';
+    google.script.run.withSuccessHandler(resDir => {
+      Swal.close();
+      let selectDir = document.getElementById('wizCodDep');
+      if(resDir.exito) {
+        let opciones = '<option value="" selected disabled>-- SELECCIONE DEPTO --</option>';
+        resDir.datos.forEach(d => {
+          opciones += `<option value="${esc(d.cod_dep)}">${esc(d.cod_dep)} - ${esc(d.servicio_departamento)}</option>`;
+        });
+        selectDir.innerHTML = opciones;
+      } else { selectDir.innerHTML = '<option value="">ERROR AL CARGAR</option>'; }
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('modalWizardDPM')).show();
+    }).adminObtenerDirectorio(window.getOperadorAdmin());
+  }).adminObtenerSiguienteDPM(window.getOperadorAdmin());
+};
+
+window.agregarSubcategoriaWiz = function() {
+  let html = `
+  <div class="card mb-3 border-secondary wiz-subcat-card shadow-sm">
+    <div class="card-header bg-secondary text-white py-2 d-flex justify-content-between align-items-center">
+      <input type="text" class="form-control form-control-sm w-75 fw-bold wiz-subcat-nombre text-uppercase" placeholder="Nombre de Subcategoría (Ej. GENERAL)">
+      <button class="btn btn-sm btn-light py-0 text-danger fw-bold" onclick="this.closest('.wiz-subcat-card').remove()"><i class="bi bi-trash"></i> Eliminar</button>
+    </div>
+    <div class="card-body p-2 bg-light">
+      <div class="wiz-procedimientos-lista"></div>
+      <button class="btn btn-sm btn-outline-primary mt-2 fw-bold" onclick="window.agregarProcedimientoWiz(this)"><i class="bi bi-plus-lg"></i> Añadir Procedimiento</button>
+    </div>
+  </div>`;
+  document.getElementById('contenedorSubcategoriasWiz').insertAdjacentHTML('beforeend', html);
+};
+
+window.agregarProcedimientoWiz = function(btn) {
+  let list = btn.previousElementSibling;
+  let html = `
+  <div class="input-group input-group-sm mb-1">
+    <span class="input-group-text"><i class="bi bi-caret-right-fill text-muted"></i></span>
+    <input type="text" class="form-control wiz-proc-nombre text-uppercase" placeholder="Nombre del Procedimiento">
+    <button class="btn btn-outline-danger" onclick="this.parentElement.remove()"><i class="bi bi-x-lg"></i></button>
+  </div>`;
+  list.insertAdjacentHTML('beforeend', html);
+};
+
+window.guardarBloqueDPM = function() {
+  let payload = {
+    codigo_dpm: document.getElementById('wizCodDPM').value,
+    titulo_dpm: document.getElementById('wizTitDPM').value,
+    cod_dep: document.getElementById('wizCodDep').value,
+    subcategorias: []
+  };
+  if(!payload.titulo_dpm) return Swal.fire('Falta Título', 'Debe ingresar el Título del Bloque', 'warning');
+  if(!payload.cod_dep) return Swal.fire('Falta Depto', 'Debe seleccionar el Departamento vinculado', 'warning');
+  document.querySelectorAll('.wiz-subcat-card').forEach(subCard => {
+    let subNombre = subCard.querySelector('.wiz-subcat-nombre').value || 'GENERAL';
+    let procs = [];
+    subCard.querySelectorAll('.wiz-proc-nombre').forEach(input => { if(input.value.trim()) procs.push(input.value.trim()); });
+    if(procs.length > 0) payload.subcategorias.push({ nombre: subNombre, procedimientos: procs });
+  });
+  if(payload.subcategorias.length === 0) return Swal.fire('Faltan Procedimientos', 'Agregue al menos un procedimiento', 'warning');
+
+  Swal.fire({ title:'Creando Estructura', allowOutsideClick: false, didOpen:()=>Swal.showLoading()});
+  google.script.run.withSuccessHandler(res => {
+    if(res.exito) {
+      bootstrap.Modal.getInstance(document.getElementById('modalWizardDPM')).hide();
+      Swal.fire('Éxito', res.mensaje, 'success').then(()=>window.cargarAdminPrivilegios());
+    } else Swal.fire('Error', res.mensaje, 'error');
+  }).adminGuardarPrivilegioBloque(payload, window.getOperadorAdmin());
+};
+
+function poblarFiltrosGestion() {
+  let selectDepto = document.getElementById('filtroDeptoGestion');
+  let valAnterior = selectDepto.value;
+  let deptos = new Set();
+  medicosGestion.forEach(m => {
+    let dep = m.dpm_esp || m.area_priv || 'ÁREA GENERAL';
+    deptos.add(dep.toUpperCase());
+  });
+  let htmlOpts = '<option value="TODOS">TODOS LOS DEPARTAMENTOS</option>';
+  Array.from(deptos).sort().forEach(d => {
+    htmlOpts += `<option value="${esc(d)}">${esc(d)}</option>`;
+  });
+  selectDepto.innerHTML = htmlOpts;
+  if(valAnterior) selectDepto.value = valAnterior;
+}
+
+window.cargarAdminGestion = function() {
+  document.getElementById('tbAdminGestion').innerHTML = '<tr><td colspan="6" class="text-center py-4"><span class="spinner-border spinner-border-sm text-primary"></span> Consultando BD...</td></tr>';
+  google.script.run.withSuccessHandler(res => {
+    if(!res.exito) { document.getElementById('tbAdminGestion').innerHTML = `<tr><td colspan="6" class="text-center py-4 text-danger fw-bold">${res.mensaje}</td></tr>`; return; }
+    medicosGestion = res.datos || [];
+    medicosGestion.sort((a, b) => {
+      let numA = parseInt(String(a.folio).replace(/\D/g, '')) || 0;
+      let numB = parseInt(String(b.folio).replace(/\D/g, '')) || 0;
+      return numB - numA; 
+    });
+    poblarFiltrosGestion();
+    window.filtrarAdminGestion();
+  }).adminObtenerMedicosGestion(window.getOperadorAdmin());
+};
+
+window.filtrarAdminGestion = function() {
+  var txt = document.getElementById('inputBuscarGestion').value.toLowerCase().trim();
+  var fEst = document.getElementById('filtroEstatusGestion').value;
+  var fDep = document.getElementById('filtroDeptoGestion').value;
+  var tbody = document.getElementById('tbAdminGestion');
+  var html = '';
+  var filtrados = medicosGestion.filter(m => {
+    var st = String(m.estatus_medico || m.estatus || 'ACTIVO').toUpperCase();
+    if (fEst === 'ACTIVO' && st === 'BAJA') return false;
+    if (fEst === 'BAJA' && st !== 'BAJA') return false;
+    var dep = String(m.dpm_esp || m.area_priv || 'ÁREA GENERAL').toUpperCase();
+    if (fDep !== 'TODOS' && dep !== fDep) return false;
+    if(!txt) return true;
+    var folioStr = String(m.folio || '').toLowerCase();
+    var nomStr = ((m.a_paterno||'')+' '+(m.a_materno||'')+' '+(m.nombre||'')).toLowerCase();
+    return folioStr.includes(txt) || nomStr.includes(txt);
+  });
+
+  if(filtrados.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">No se encontraron expedientes con los filtros actuales.</td></tr>';
+    return;
+  }
+
+  filtrados.forEach(m => {
+    var nom = ((m.a_paterno||'') + ' ' + (m.a_materno||'') + ' ' + (m.nombre||'')).trim();
+    var st = String(m.estatus_medico || m.estatus || 'ACTIVO').toUpperCase();
+    var isActivo = (st !== 'BAJA');
+    var objStr = JSON.stringify(m).replace(/'/g, "&apos;");
+    var ubiFisica = m.ub || m.ubicacion_fisica || m.ubic || m.ubicacion || 'ARCHIVO RRHH';
+    var dptoEspecialidad = m.dpm_esp || m.area_priv || 'ÁREA GENERAL';
+    html += `<tr class="${isActivo ? '' : 'table-secondary opacity-75'}">
+      <td class="fw-bold ${isActivo ? 'text-primary' : 'text-muted'}">${esc(m.folio)}</td>
+      <td class="fw-bold ${isActivo ? 'text-dark' : 'text-muted'} text-uppercase">
+        ${esc(nom)}
+        <div class="small fw-normal text-secondary mt-1"><i class="bi bi-diagram-3-fill me-1"></i>${esc(dptoEspecialidad)}</div>
+      </td>
+      <td><span class="badge ${m.rel_hosp==='HU'?'bg-primary':(m.rel_hosp==='FAC'?'bg-success':'bg-warning text-dark')}">${esc(m.rel_hosp || m.relacion)}</span></td>
+      <td class="font-monospace small text-primary fw-bold">${esc(ubiFisica)}</td>
+      <td class="text-center"><span class="badge ${isActivo ? 'bg-success' : 'bg-danger'}">${esc(st)}</span></td>
+      <td class="text-center"><button class="btn btn-sm btn-outline-primary fw-bold py-0 shadow-sm" onclick='window.abrirModalGestion(${objStr})'><i class="bi bi-gear-fill me-1"></i> Gestionar</button></td>
+    </tr>`;
+  });
+  tbody.innerHTML = html;
+};
+
+window.abrirModalGestion = function(m) {
+  document.getElementById('gesFolioOculto').value = m.folio;
+  document.getElementById('lblModalGestionTitulo').innerText = 'Gestión de Expediente: ' + m.folio;
+  var nom = ((m.a_paterno||'') + ' ' + (m.a_materno||'') + ' ' + (m.nombre||'')).trim();
+  document.getElementById('gesLblNombre').innerText = nom.toUpperCase();
+  document.getElementById('gesLblDpm').innerText = (m.dpm_esp || m.area_priv || 'ÁREA GENERAL').toUpperCase();
+
+  document.getElementById('gesEstatus').value = (m.estatus_medico || m.estatus || 'ACTIVO').toUpperCase();
+  var ubiFisica = (m.ub || m.ubicacion_fisica || m.ubic || m.ubicacion || 'ARCHIVO RRHH').toUpperCase();
+  document.getElementById('gesUbicacion').value = ubiFisica;
+  if(!Array.from(document.getElementById('gesUbicacion').options).some(o => o.value === ubiFisica)) {
+    var opt = document.createElement('option'); opt.value = ubiFisica; opt.text = ubiFisica;
+    document.getElementById('gesUbicacion').add(opt); document.getElementById('gesUbicacion').value = ubiFisica;
+  }
+
+  document.getElementById('gesRelacion').value = (m.rel_hosp || m.relacion || 'HU').toUpperCase();
+  document.getElementById('gesCorreo').value = m.correo || '';
+  document.getElementById('gesTelefono').value = m.t_celular || m.telefono || '';
+  document.getElementById('gesMotivo').value = '';
+  document.getElementById('tbGestionHistorial').innerHTML = '<tr><td colspan="4" class="text-center py-3">Haz clic en la pestaña Historial para cargar...</td></tr>';
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('modalGestionExp')).show();
+};
+
+window.cargarHistorialGestion = function() {
+  var folio = document.getElementById('gesFolioOculto').value;
+  var tb = document.getElementById('tbGestionHistorial');
+  tb.innerHTML = '<tr><td colspan="4" class="text-center py-3"><span class="spinner-border spinner-border-sm"></span> Cargando...</td></tr>';
+  google.script.run.withSuccessHandler(res => {
+    if(!res.exito || res.datos.length === 0) { tb.innerHTML = '<tr><td colspan="4" class="text-center py-3 text-muted">No hay historial registrado.</td></tr>'; return; }
+    let html = '';
+    res.datos.forEach(h => {
+      html += `<tr><td class="small fw-bold">${esc(h.fecha_hora)}</td><td><span class="badge bg-secondary">${esc(h.tipo_cambio)}</span></td><td class="small">${esc(h.detalle)}</td><td class="small text-muted font-monospace">${esc(h.usuario)}</td></tr>`;
+    });
+    tb.innerHTML = html;
+  }).adminObtenerHistorialFolio(folio, window.getOperadorAdmin());
+};
+
+window.verificarBajaGestion = function() {
+  if(document.getElementById('gesEstatus').value === 'BAJA') {
+    document.getElementById('gesMotivo').placeholder = "EJ: RENUNCIA, JUBILACIÓN...";
+  } else {
+    document.getElementById('gesMotivo').placeholder = "Ej: Actualización de correo, préstamo a Calidad...";
+  }
+};
+
+window.guardarGestionExpediente = function() {
+  var folio = document.getElementById('gesFolioOculto').value;
+  var motivo = document.getElementById('gesMotivo').value.trim();
+  if(!motivo) { return Swal.fire('Motivo Requerido', 'Por favor ingresa un motivo para el historial.', 'warning'); }
+
+  var datos = { estatus: document.getElementById('gesEstatus').value, ubicacion: document.getElementById('gesUbicacion').value, relacion: document.getElementById('gesRelacion').value, correo: document.getElementById('gesCorreo').value, telefono: document.getElementById('gesTelefono').value, motivo: motivo };
+  Swal.fire({ title: 'Guardando...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+  
+  google.script.run.withSuccessHandler(res => {
+    if(res.exito) {
+      bootstrap.Modal.getInstance(document.getElementById('modalGestionExp')).hide();
+      Swal.fire('Éxito', res.mensaje, 'success').then(() => window.cargarAdminGestion());
+    } else { Swal.fire('Error', res.mensaje, 'error'); }
+  }).adminGuardarGestionExpediente(folio, datos, window.getOperadorAdmin());
+};
+
+document.addEventListener('DOMContentLoaded', window.cargarAdminUsuarios);
+</script>
+
+<!-- MODULO_USUARIOS_RBAC_V3 -->
+<script>
+(function() {
+  window._listaAdminUsuarios = [];
+  window._listaCatalogoRoles = [];
+
+  const MODULOS_SISTEMA_DEF = [
+    { key: "consulta",     label: "Consulta Especialistas" },
+    { key: "comite",       label: "Comité de Credenciales" },
+    { key: "invitaciones", label: "Enviar Invitaciones" },
+    { key: "ventanilla",   label: "Ventanilla / Pre-Registro" },
+    { key: "portal",       label: "Portal del Médico" },
+    { key: "jefaturas",    label: "Reportes a Jefaturas" },
+    { key: "asignacion",   label: "Asignación de Privilegios" },
+    { key: "creacion",     label: "Creación de Expedientes" },
+    { key: "auditoria",    label: "Auditoría e Inventario" },
+    { key: "bitacora",     label: "Bitácora de Accesos" },
+    { key: "admin",        label: "Panel Admin" }
+  ];
+
+  function escHtmlAdmin(s) {
+    return String(s || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function badgeRolUsuario(rol) {
+    const r = String(rol || "").toUpperCase();
+    if (r === "SUPER_ADMIN") return '<span class="badge bg-danger"><i class="bi bi-shield-lock-fill me-1"></i>SUPER_ADMIN</span>';
+    if (r === "ANALISTA") return '<span class="badge bg-primary"><i class="bi bi-person-workspace me-1"></i>ANALISTA</span>';
+    if (r === "COMITE") return '<span class="badge text-white" style="background:#4f46e5;">COMITE</span>';
+    if (r === "CONSULTA_PRO") return '<span class="badge bg-info text-dark">CONSULTA_PRO</span>';
+    if (r.startsWith("DEP")) return '<span class="badge bg-warning text-dark">' + escHtmlAdmin(r) + '</span>';
+    return '<span class="badge bg-secondary">' + escHtmlAdmin(r || "CONSULTA") + '</span>';
+  }
+
+  window.cargarCatalogoRolesAdmin = async function() {
+    try {
+      const resp = await fetch("/api/admin/roles", {
+        credentials: "include",
+        headers: { "x-usuario-operador": window.USUARIO_ACTUAL || "" }
+      });
+      const json = await resp.json();
+      if (json.exito) {
+        window._listaCatalogoRoles = json.datos || [];
+        const selFiltro = document.getElementById("filtroRolAdminUsuarios");
+        if (selFiltro) {
+          const valPrev = selFiltro.value || "TODOS";
+          let opts = '<option value="TODOS">Todos los roles</option>';
+          window._listaCatalogoRoles.forEach(r => {
+            opts += '<option value="' + escHtmlAdmin(r.codigo) + '">' + escHtmlAdmin(r.codigo) + ' — ' + escHtmlAdmin(r.nombre_mostrar) + '</option>';
+          });
+          opts += '<option value="BLOQUEADOS">Bloqueados / Suspendidos</option>';
+          selFiltro.innerHTML = opts;
+          selFiltro.value = valPrev;
+        }
+      }
+    } catch (e) {}
+    return window._listaCatalogoRoles;
+  };
+
+  window.cargarAdminUsuarios = async function() {
+    const tb = document.getElementById("tbAdminUsuarios");
+    if (!tb) return;
+    tb.innerHTML = '<tr><td colspan="6" class="text-center py-3"><div class="spinner-border spinner-border-sm text-primary me-2"></div>Cargando usuarios y roles...</td></tr>';
+    try {
+      await window.cargarCatalogoRolesAdmin();
+      const resp = await fetch("/api/admin/usuarios", {
+        credentials: "include",
+        headers: { "x-usuario-operador": window.USUARIO_ACTUAL || "" }
+      });
+      const json = await resp.json();
+      if (!json.exito) {
+        tb.innerHTML = '<tr><td colspan="6" class="text-center text-danger fw-bold">' + escHtmlAdmin(json.mensaje || "Error cargando usuarios") + '</td></tr>';
+        return;
+      }
+      window._listaAdminUsuarios = json.datos || [];
+      window.filtrarTablaAdminUsuarios();
+    } catch (e) {
+      tb.innerHTML = '<tr><td colspan="6" class="text-center text-danger">Error de conexión: ' + escHtmlAdmin(e.message) + '</td></tr>';
+    }
+  };
+
+  window.filtrarTablaAdminUsuarios = function() {
+    const tb = document.getElementById("tbAdminUsuarios");
+    if (!tb) return;
+    const q = String((document.getElementById("buscadorAdminUsuarios") || {}).value || "").toLowerCase().trim();
+    const filtro = String((document.getElementById("filtroRolAdminUsuarios") || {}).value || "TODOS").toUpperCase();
+
+    const filtrados = (window._listaAdminUsuarios || []).filter(u => {
+      const correo = String(u.correo_usuario || "").toLowerCase();
+      const nombre = String(u.nombre_usuario || "").toLowerCase();
+      const rol = String(u.rol_efectivo || "").toUpperCase();
+      const est = String(u.estatus || "ACTIVO").toUpperCase();
+      const blq = Boolean(u.bloqueado_activo);
+
+      if (q && !correo.includes(q) && !nombre.includes(q) && !rol.toLowerCase().includes(q)) return false;
+      if (filtro === "BLOQUEADOS") return blq || est !== "ACTIVO";
+      if (filtro !== "TODOS" && rol !== filtro) return false;
+      return true;
+    });
+
+    const cnt = document.getElementById("contadorAdminUsuarios");
+    if (cnt) cnt.textContent = filtrados.length + " usuario(s)";
+
+    if (filtrados.length === 0) {
+      tb.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">No se encontraron usuarios con ese filtro.</td></tr>';
+      return;
+    }
+
+    tb.innerHTML = filtrados.map(u => {
+      const correo = String(u.correo_usuario || "");
+      const correoEnc = encodeURIComponent(correo);
+      const nombre = String(u.nombre_usuario || "SIN NOMBRE");
+      const rol = String(u.rol_efectivo || "CONSULTA");
+      const est = String(u.estatus || "ACTIVO").toUpperCase();
+      const blq = Boolean(u.bloqueado_activo);
+      const online = u.sesion_activa ? '<span class="badge bg-success-subtle text-success border border-success ms-1" title="Sesión activa ahora">En línea</span>' : '';
+
+      let estatusHtml = '';
+      if (blq) {
+        const hastaFmt = new Date(u.bloqueado_hasta).toLocaleString("es-MX", { timeZone: "America/Monterrey", dateStyle: "short", timeStyle: "short" });
+        estatusHtml = '<span class="badge bg-warning text-dark"><i class="bi bi-hourglass-split me-1"></i>BLOQUEO TEMP.</span>' +
+          '<div class="text-danger fw-semibold mt-1" style="font-size:0.75rem;">Hasta: ' + escHtmlAdmin(hastaFmt) + '</div>' +
+          (u.motivo_bloqueo ? '<div class="text-muted" style="font-size:0.72rem;">' + escHtmlAdmin(u.motivo_bloqueo) + '</div>' : '');
+      } else if (est === "ACTIVO") {
+        estatusHtml = '<span class="badge bg-success"><i class="bi bi-check-circle-fill me-1"></i>ACTIVO</span>' + online;
+      } else {
+        estatusHtml = '<span class="badge bg-dark"><i class="bi bi-slash-circle me-1"></i>' + escHtmlAdmin(est) + '</span>';
+      }
+
+      const btnBloqueo = blq
+        ? '<button class="btn btn-sm btn-warning fw-bold" data-correo="' + correoEnc + '" title="Retirar bloqueo temporal" onclick="window.abrirModalBloqueoUsuario(this.dataset.correo, true)"><i class="bi bi-unlock-fill"></i></button>'
+        : '<button class="btn btn-sm btn-outline-warning" data-correo="' + correoEnc + '" title="Bloquear acceso temporalmente" onclick="window.abrirModalBloqueoUsuario(this.dataset.correo, false)"><i class="bi bi-clock-history"></i></button>';
+
+      return '<tr>' +
+        '<td class="fw-semibold">' + (correo ? escHtmlAdmin(correo) : '<span class="text-muted fst-italic">Sin correo (Jefatura)</span>') + '</td>' +
+        '<td>' + escHtmlAdmin(nombre) + '</td>' +
+        '<td><span class="text-muted font-monospace">••••••</span></td>' +
+        '<td>' + badgeRolUsuario(rol) + '</td>' +
+        '<td>' + estatusHtml + '</td>' +
+        '<td class="text-nowrap">' +
+          '<div class="btn-group btn-group-sm">' +
+            '<button class="btn btn-outline-primary" data-correo="' + correoEnc + '" title="Editar usuario, rol o contraseña" onclick="window.modalUsuario(this.dataset.correo)"><i class="bi bi-pencil-square"></i></button>' +
+            btnBloqueo +
+            '<button class="btn btn-outline-danger" data-correo="' + correoEnc + '" title="Eliminar usuario" onclick="window.eliminarUsuarioAdmin(this.dataset.correo)"><i class="bi bi-trash"></i></button>' +
+          '</div>' +
+        '</td>' +
+      '</tr>';
+    }).join("");
+  };
+
+  window.modalUsuario = async function(correoEnc) {
+    const roles = await window.cargarCatalogoRolesAdmin();
+    const correoEdit = correoEnc ? decodeURIComponent(correoEnc) : "";
+    const existente = correoEdit ? (window._listaAdminUsuarios || []).find(x => String(x.correo_usuario || "").toLowerCase() === correoEdit.toLowerCase()) : null;
+    const esNuevo = !existente;
+    const rolActual = existente ? String(existente.rol_efectivo || "ANALISTA").toUpperCase() : "ANALISTA";
+    const estatusActual = existente ? String(existente.estatus || "ACTIVO").toUpperCase() : "ACTIVO";
+
+    let opcionesRolesHtml = "";
+    const codigosIncluidos = new Set();
+    (roles || []).forEach(r => {
+      const c = String(r.codigo || "").toUpperCase();
+      codigosIncluidos.add(c);
+      opcionesRolesHtml += '<option value="' + escHtmlAdmin(c) + '"' + (rolActual === c ? " selected" : "") + '>' + escHtmlAdmin(c) + ' — ' + escHtmlAdmin(r.nombre_mostrar) + '</option>';
+    });
+    if (rolActual && !codigosIncluidos.has(rolActual)) {
+      opcionesRolesHtml += '<option value="' + escHtmlAdmin(rolActual) + '" selected>' + escHtmlAdmin(rolActual) + ' (Actual)</option>';
+    }
+
+    const { value: formValues } = await Swal.fire({
+      title: esNuevo ? "Crear Nuevo Usuario" : "Editar Usuario",
+      width: 580,
+      html:
+        '<div class="text-start small">' +
+          '<div class="mb-2">' +
+            '<label class="fw-bold mb-1">Correo Electrónico (Usuario de acceso) *</label>' +
+            '<input id="swalUsrCorreo" type="email" class="form-control form-control-sm" value="' + escHtmlAdmin(correoEdit) + '" ' + (esNuevo ? '' : 'readonly style="background:#f1f3f5;"') + ' placeholder="analista@hospital.mx">' +
+          '</div>' +
+          '<div class="mb-2">' +
+            '<label class="fw-bold mb-1">Nombre Completo *</label>' +
+            '<input id="swalUsrNombre" type="text" class="form-control form-control-sm text-uppercase" value="' + escHtmlAdmin(existente ? existente.nombre_usuario : "") + '" placeholder="LIC. NOMBRE APELLIDO">' +
+          '</div>' +
+          '<div class="mb-2">' +
+            '<div class="d-flex justify-content-between align-items-center mb-1">' +
+              '<label class="fw-bold m-0">Rol y Nivel de Privilegios *</label>' +
+              '<a href="#" id="linkGestionarRolesModal" class="text-primary text-decoration-none fw-semibold">+ Agregar o editar roles</a>' +
+            '</div>' +
+            '<select id="swalUsrRol" class="form-select form-select-sm">' + opcionesRolesHtml + '</select>' +
+          '</div>' +
+          '<div class="row g-2 mb-2">' +
+            '<div class="col-md-7">' +
+              '<label class="fw-bold mb-1">' + (esNuevo ? 'Contraseña / NIP (mín. 6 caracteres) *' : 'Nueva Contraseña / NIP (dejar vacío para conservar)') + '</label>' +
+              '<input id="swalUsrPin" type="password" class="form-control form-control-sm" placeholder="' + (esNuevo ? 'Mínimo 6 caracteres' : '••••••') + '">' +
+            '</div>' +
+            '<div class="col-md-5">' +
+              '<label class="fw-bold mb-1">Estatus</label>' +
+              '<select id="swalUsrEstatus" class="form-select form-select-sm">' +
+                '<option value="ACTIVO"' + (estatusActual === "ACTIVO" ? " selected" : "") + '>ACTIVO</option>' +
+                '<option value="SUSPENDIDO"' + (estatusActual !== "ACTIVO" ? " selected" : "") + '>SUSPENDIDO</option>' +
+              '</select>' +
+            '</div>' +
+          '</div>' +
+        '</div>',
+      didOpen: () => {
+        const lnk = document.getElementById("linkGestionarRolesModal");
+        if (lnk) {
+          lnk.addEventListener("click", (ev) => {
+            ev.preventDefault();
+            Swal.close();
+            setTimeout(() => window.modalGestionarRoles(), 150);
+          });
+        }
+      },
+      focusConfirm: false,
+      showCancelButton: true,
+      confirmButtonText: esNuevo ? "Crear Usuario" : "Guardar Cambios",
+      cancelButtonText: "Cancelar",
+      preConfirm: () => {
+        const correo = document.getElementById("swalUsrCorreo").value.trim().toLowerCase();
+        const nombre = document.getElementById("swalUsrNombre").value.trim().toUpperCase();
+        const rol = document.getElementById("swalUsrRol").value;
+        const pin = document.getElementById("swalUsrPin").value.trim();
+        const estatus = document.getElementById("swalUsrEstatus").value;
+
+        if (!correo || !correo.includes("@")) {
+          Swal.showValidationMessage("Ingrese un correo electrónico válido.");
+          return false;
+        }
+        if (!nombre) {
+          Swal.showValidationMessage("Ingrese el nombre completo.");
+          return false;
+        }
+        if (esNuevo && pin.length < 6) {
+          Swal.showValidationMessage("La contraseña debe tener al menos 6 caracteres.");
+          return false;
+        }
+        if (!esNuevo && pin && pin.length < 6) {
+          Swal.showValidationMessage("La nueva contraseña debe tener al menos 6 caracteres.");
+          return false;
+        }
+        return { correo, nombre, rol, area: rol, pin, estatus };
+      }
+    });
+
+    if (!formValues) return;
+
+    const resp = await fetch("/api/admin/usuarios", {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        "x-usuario-operador": window.USUARIO_ACTUAL || ""
+      },
+      body: JSON.stringify({ esNuevo, datos: formValues, usuarioOperador: window.USUARIO_ACTUAL || "" })
+    });
+    const json = await resp.json();
+    if (json.exito) {
+      Swal.fire({ icon: "success", title: "Listo", text: json.mensaje, timer: 1800, showConfirmButton: false });
+      window.cargarAdminUsuarios();
+    } else {
+      Swal.fire({ icon: "error", title: "No se pudo guardar", text: json.mensaje || "Error desconocido" });
+    }
+  };
+
+  window.modalGestionarRoles = async function() {
+    const roles = await window.cargarCatalogoRolesAdmin();
+
+    const filasRoles = (roles || []).map(r => {
+      const codEnc = encodeURIComponent(r.codigo);
+      const mods = Array.isArray(r.modulos_permitidos) ? r.modulos_permitidos : [];
+      const etiquetasMods = mods.map(k => {
+        const found = MODULOS_SISTEMA_DEF.find(m => m.key === k);
+        return '<span class="badge bg-light text-dark border me-1 mb-1">' + escHtmlAdmin(found ? found.label : k) + '</span>';
+      }).join("");
+      const btnDel = r.codigo === "SUPER_ADMIN"
+        ? ''
+        : '<button class="btn btn-outline-danger btn-sm" data-codigo="' + codEnc + '" title="Eliminar rol" onclick="window.eliminarRolCatalogo(this.dataset.codigo)"><i class="bi bi-trash"></i></button>';
+
+      return '<tr>' +
+        '<td class="fw-bold text-primary">' + escHtmlAdmin(r.codigo) + '</td>' +
+        '<td>' + escHtmlAdmin(r.nombre_mostrar) + (r.requiere_2fa !== false ? ' <span class="badge bg-info text-dark ms-1"><i class="bi bi-shield-check me-1"></i>2FA</span>' : '') + (r.solo_lectura ? ' <span class="badge bg-warning text-dark ms-1">Solo Lectura</span>' : '') + '</td>' +
+        '<td>' + etiquetasMods + '</td>' +
+        '<td class="text-nowrap">' +
+          '<div class="btn-group btn-group-sm">' +
+            '<button class="btn btn-outline-primary" data-codigo="' + codEnc + '" title="Editar permisos del rol" onclick="window.editarCrearRolCatalogo(this.dataset.codigo)"><i class="bi bi-pencil-square"></i></button>' +
+            btnDel +
+          '</div>' +
+        '</td>' +
+      '</tr>';
+    }).join("");
+
+    await Swal.fire({
+      title: "Catálogo de Roles y Permisos",
+      width: 780,
+      html:
+        '<div class="text-start small">' +
+          '<div class="d-flex justify-content-between align-items-center mb-2">' +
+            '<span class="text-muted">Define los roles disponibles en la base de datos y las pestañas autorizadas para cada perfil.</span>' +
+            '<button class="btn btn-sm btn-success fw-bold" onclick="window.editarCrearRolCatalogo(null)"><i class="bi bi-plus-circle me-1"></i>Nuevo Rol</button>' +
+          '</div>' +
+          '<div class="table-responsive border rounded" style="max-height:360px; overflow-y:auto;">' +
+            '<table class="table table-sm table-hover align-middle mb-0">' +
+              '<thead class="table-light"><tr><th>CÓDIGO</th><th>DESCRIPCIÓN</th><th>MÓDULOS PERMITIDOS</th><th>ACCIONES</th></tr></thead>' +
+              '<tbody>' + (filasRoles || '<tr><td colspan="4" class="text-center py-3">Sin roles registrados</td></tr>') + '</tbody>' +
+            '</table>' +
+          '</div>' +
+        '</div>',
+      showConfirmButton: true,
+      confirmButtonText: "Cerrar"
+    });
+  };
+
+  window.editarCrearRolCatalogo = async function(codigoEnc) {
+    const codEdit = codigoEnc ? decodeURIComponent(codigoEnc) : "";
+    const existente = codEdit ? (window._listaCatalogoRoles || []).find(r => r.codigo === codEdit) : null;
+    const esNuevo = !existente;
+    const modsActivos = new Set(existente && Array.isArray(existente.modulos_permitidos) ? existente.modulos_permitidos : ["consulta"]);
+
+    const checkboxesHtml = MODULOS_SISTEMA_DEF.map(m =>
+      '<div class="col-md-6">' +
+        '<div class="form-check">' +
+          '<input class="form-check-input chk-mod-rol" type="checkbox" value="' + m.key + '" id="chkMod_' + m.key + '"' + (modsActivos.has(m.key) ? " checked" : "") + '>' +
+          '<label class="form-check-label" for="chkMod_' + m.key + '">' + escHtmlAdmin(m.label) + '</label>' +
+        '</div>' +
+      '</div>'
+    ).join("");
+
+    const { value: rolData } = await Swal.fire({
+      title: esNuevo ? "Crear Nuevo Rol" : "Editar Rol: " + codEdit,
+      width: 600,
+      html:
+        '<div class="text-start small">' +
+          '<div class="row g-2 mb-2">' +
+            '<div class="col-md-5">' +
+              '<label class="fw-bold mb-1">Código del Rol *</label>' +
+              '<input id="swalRolCodigo" type="text" class="form-control form-control-sm text-uppercase" value="' + escHtmlAdmin(codEdit) + '" ' + (esNuevo ? '' : 'readonly style="background:#f1f3f5;"') + ' placeholder="EJ. COORDINADOR">' +
+            '</div>' +
+            '<div class="col-md-7">' +
+              '<label class="fw-bold mb-1">Nombre Descriptivo *</label>' +
+              '<input id="swalRolNombre" type="text" class="form-control form-control-sm" value="' + escHtmlAdmin(existente ? existente.nombre_mostrar : "") + '" placeholder="Ej. Coordinador de Expedientes">' +
+            '</div>' +
+          '</div>' +
+          '<div class="mb-2">' +
+            '<label class="fw-bold mb-1">Módulos / Pestañas Permitidas *</label>' +
+            '<div class="row g-1 border rounded p-2 bg-light">' + checkboxesHtml + '</div>' +
+          '</div>' +
+          '<div class="form-check mt-2">' +
+            '<input class="form-check-input" type="checkbox" id="swalRolSoloLectura"' + (existente && existente.solo_lectura ? " checked" : "") + '>' +
+            '<label class="form-check-label fw-semibold" for="swalRolSoloLectura">Restringir a Modo Solo Lectura (sin editar expedientes)</label>' +
+          '</div>' +
+          '<div class="form-check mt-2">' +
+            '<input class="form-check-input" type="checkbox" id="swalRolRequiere2FA"' + (!existente || existente.requiere_2fa !== false ? " checked" : "") + '>' +
+            '<label class="form-check-label fw-semibold text-primary" for="swalRolRequiere2FA">Exigir verificación en 2 pasos (código 2FA por correo en dispositivos nuevos)</label>' +
+          '</div>' +
+        '</div>',
+      showCancelButton: true,
+      confirmButtonText: "Guardar Rol",
+      cancelButtonText: "Volver",
+      preConfirm: () => {
+        const codigo = document.getElementById("swalRolCodigo").value.trim().toUpperCase();
+        const nombre_mostrar = document.getElementById("swalRolNombre").value.trim();
+        const modulos_permitidos = Array.from(document.querySelectorAll(".chk-mod-rol:checked")).map(el => el.value);
+        const solo_lectura = document.getElementById("swalRolSoloLectura").checked;
+        const requiere_2fa = document.getElementById("swalRolRequiere2FA").checked;
+        if (!codigo || codigo.length < 2) {
+          Swal.showValidationMessage("Ingrese un código válido de al menos 2 caracteres.");
+          return false;
+        }
+        if (!nombre_mostrar) {
+          Swal.showValidationMessage("Ingrese una descripción para el rol.");
+          return false;
+        }
+        if (modulos_permitidos.length === 0) {
+          Swal.showValidationMessage("Seleccione al menos un módulo permitido.");
+          return false;
+        }
+        return { codigo, nombre_mostrar, modulos_permitidos, solo_lectura, requiere_2fa };
+      }
+    });
+
+    if (!rolData) return window.modalGestionarRoles();
+
+    const resp = await fetch("/api/admin/roles", {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        "x-usuario-operador": window.USUARIO_ACTUAL || ""
+      },
+      body: JSON.stringify({ ...rolData, usuarioOperador: window.USUARIO_ACTUAL || "" })
+    });
+    const json = await resp.json();
+    if (json.exito) {
+      await Swal.fire({ icon: "success", title: "Rol Guardado", text: json.mensaje, timer: 1400, showConfirmButton: false });
+      window.cargarAdminUsuarios();
+      window.modalGestionarRoles();
+    } else {
+      Swal.fire({ icon: "error", title: "Error", text: json.mensaje });
+    }
+  };
+
+  window.eliminarRolCatalogo = async function(codigoEnc) {
+    const codigo = decodeURIComponent(codigoEnc || "");
+    const conf = await Swal.fire({
+      icon: "warning",
+      title: "Eliminar Rol",
+      html: "¿Eliminar el rol <b>" + escHtmlAdmin(codigo) + "</b> del catálogo?",
+      showCancelButton: true,
+      confirmButtonColor: "#dc3545",
+      confirmButtonText: "Sí, eliminar",
+      cancelButtonText: "Cancelar"
+    });
+    if (!conf.isConfirmed) return window.modalGestionarRoles();
+
+    const resp = await fetch("/api/admin/roles/" + encodeURIComponent(codigo), {
+      method: "DELETE",
+      credentials: "include",
+      headers: { "x-usuario-operador": window.USUARIO_ACTUAL || "" }
+    });
+    const json = await resp.json();
+    if (json.exito) {
+      await Swal.fire({ icon: "success", title: "Eliminado", text: json.mensaje, timer: 1400, showConfirmButton: false });
+      window.cargarAdminUsuarios();
+      window.modalGestionarRoles();
+    } else {
+      await Swal.fire({ icon: "error", title: "No se pudo eliminar", text: json.mensaje });
+      window.modalGestionarRoles();
+    }
+  };
+
+  window.abrirModalBloqueoUsuario = async function(correoEnc, yaBloqueado) {
+    const correo = decodeURIComponent(correoEnc || "");
+    if (!correo) return;
+
+    if (yaBloqueado) {
+      const conf = await Swal.fire({
+        icon: "question",
+        title: "Retirar Bloqueo Temporal",
+        html: "¿Rehabilitar de inmediato el acceso para <b>" + escHtmlAdmin(correo) + "</b>?",
+        showCancelButton: true,
+        confirmButtonText: "Sí, desbloquear ahora",
+        cancelButtonText: "Cancelar"
+      });
+      if (!conf.isConfirmed) return;
+
+      const resp = await fetch("/api/admin/usuarios/" + encodeURIComponent(correo) + "/bloqueo", {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "x-usuario-operador": window.USUARIO_ACTUAL || ""
+        },
+        body: JSON.stringify({ desbloquear: true, usuarioOperador: window.USUARIO_ACTUAL || "" })
+      });
+      const json = await resp.json();
+      if (json.exito) {
+        Swal.fire({ icon: "success", title: "Acceso Rehabilitado", text: json.mensaje, timer: 1800, showConfirmButton: false });
+        window.cargarAdminUsuarios();
+      } else {
+        Swal.fire({ icon: "error", title: "Error", text: json.mensaje });
+      }
+      return;
+    }
+
+    const { value: blqValues } = await Swal.fire({
+      title: "Bloqueo Temporal de Acceso",
+      width: 500,
+      html:
+        '<div class="text-start small">' +
+          '<p class="text-muted mb-2">Usuario: <b>' + escHtmlAdmin(correo) + '</b>. Su sesión activa se cerrará al instante y se reactivará automáticamente al vencer el plazo.</p>' +
+          '<div class="mb-2">' +
+            '<label class="fw-bold mb-1">Duración del bloqueo *</label>' +
+            '<select id="swalBlqDuracion" class="form-select form-select-sm">' +
+              '<option value="60">1 hora</option>' +
+              '<option value="240">4 horas</option>' +
+              '<option value="720">12 horas</option>' +
+              '<option value="1440" selected>24 horas (1 día)</option>' +
+              '<option value="4320">3 días</option>' +
+              '<option value="10080">7 días</option>' +
+              '<option value="CUSTOM">Fecha y hora personalizada...</option>' +
+            '</select>' +
+          '</div>' +
+          '<div id="wrapFechaCustomBlq" class="mb-2 d-none">' +
+            '<label class="fw-bold mb-1">Bloquear hasta *</label>' +
+            '<input id="swalBlqFecha" type="datetime-local" class="form-control form-control-sm">' +
+          '</div>' +
+          '<div class="mb-2">' +
+            '<label class="fw-bold mb-1">Motivo (opcional)</label>' +
+            '<input id="swalBlqMotivo" type="text" class="form-control form-control-sm" placeholder="Ej. Vacaciones, fin de guardia, revisión administrativa">' +
+          '</div>' +
+        '</div>',
+      didOpen: () => {
+        const sel = document.getElementById("swalBlqDuracion");
+        const wrap = document.getElementById("wrapFechaCustomBlq");
+        if (sel && wrap) {
+          sel.addEventListener("change", () => {
+            wrap.classList.toggle("d-none", sel.value !== "CUSTOM");
+          });
+        }
+      },
+      showCancelButton: true,
+      confirmButtonText: "Aplicar Bloqueo Temporal",
+      confirmButtonColor: "#d97706",
+      cancelButtonText: "Cancelar",
+      preConfirm: () => {
+        const dur = document.getElementById("swalBlqDuracion").value;
+        const motivo = document.getElementById("swalBlqMotivo").value.trim();
+        if (dur === "CUSTOM") {
+          const fVal = document.getElementById("swalBlqFecha").value;
+          if (!fVal || new Date(fVal) <= new Date()) {
+            Swal.showValidationMessage("Seleccione una fecha y hora futura.");
+            return false;
+          }
+          return { hastaIso: new Date(fVal).toISOString(), motivo };
+        }
+        return { minutos: Number(dur), motivo };
+      }
+    });
+
+    if (!blqValues) return;
+
+    const resp = await fetch("/api/admin/usuarios/" + encodeURIComponent(correo) + "/bloqueo", {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        "x-usuario-operador": window.USUARIO_ACTUAL || ""
+      },
+      body: JSON.stringify({ ...blqValues, usuarioOperador: window.USUARIO_ACTUAL || "" })
+    });
+    const json = await resp.json();
+    if (json.exito) {
+      Swal.fire({ icon: "success", title: "Bloqueo Aplicado", text: json.mensaje, timer: 2200, showConfirmButton: false });
+      window.cargarAdminUsuarios();
+    } else {
+      Swal.fire({ icon: "error", title: "Error", text: json.mensaje });
+    }
+  };
+
+  window.eliminarUsuarioAdmin = async function(correoEnc) {
+    const correo = decodeURIComponent(correoEnc || "");
+    if (!correo) return;
+    const conf = await Swal.fire({
+      icon: "warning",
+      title: "Eliminar Usuario",
+      html: "¿Estás seguro de eliminar permanentemente a <b>" + escHtmlAdmin(correo) + "</b>?",
+      showCancelButton: true,
+      confirmButtonColor: "#dc3545",
+      confirmButtonText: "Sí, eliminar",
+      cancelButtonText: "Cancelar"
+    });
+    if (!conf.isConfirmed) return;
+
+    const resp = await fetch("/api/admin/usuarios/" + encodeURIComponent(correo), {
+      method: "DELETE",
+      credentials: "include",
+      headers: { "x-usuario-operador": window.USUARIO_ACTUAL || "" }
+    });
+    const json = await resp.json();
+    if (json.exito) {
+      Swal.fire({ icon: "success", title: "Eliminado", text: json.mensaje, timer: 1600, showConfirmButton: false });
+      window.cargarAdminUsuarios();
+    } else {
+      Swal.fire({ icon: "error", title: "Error", text: json.mensaje });
+    }
+  };
+})();
+</script>
+
+<!-- MODULO_ESTADO_DOMINIO_ADMIN_V1 -->
+<script>
+(function() {
+  window.actualizarUIEstadoDominioAdmin = function() {
+    const chk = document.getElementById("chkAccesoExternoActivo");
+    const badge = document.getElementById("badgeEstadoExtAdmin");
+    if (!chk || !badge) return;
+    if (chk.checked) {
+      badge.className = "badge bg-success";
+      badge.textContent = "ACTIVO";
+    } else {
+      badge.className = "badge bg-danger";
+      badge.textContent = "SUSPENDIDO (EN ACTUALIZACIÓN)";
+    }
+  };
+
+  window.cargarConfigEstadoDominio = async function() {
+    try {
+      const resp = await fetch("/api/admin/estado-dominio", {
+        credentials: "include",
+        headers: { "x-usuario-operador": window.USUARIO_ACTUAL || "" }
+      });
+      const json = await resp.json();
+      if (!json.exito || !json.datos) return;
+      const d = json.datos;
+
+      document.getElementById("chkAccesoExternoActivo").checked = d.acceso_externo_activo !== false;
+      document.getElementById("txtMotivoSuspensionActual").value = d.motivo_suspension_actual || "";
+      document.getElementById("chkAvisoSuspensionActivo").checked = d.aviso_suspension_activo === true;
+      document.getElementById("txtAvisoSuspensionTitulo").value = d.aviso_suspension_titulo || "";
+      document.getElementById("txtAvisoSuspensionHorario").value = d.aviso_suspension_horario || "";
+      document.getElementById("txtAvisoSuspensionDetalle").value = d.aviso_suspension_detalle || "";
+      document.getElementById("chkNovedadesActivas").checked = d.novedades_activas === true;
+      document.getElementById("txtNovedadesVersion").value = d.novedades_version || "";
+      const lista = Array.isArray(d.novedades_lista) ? d.novedades_lista : [];
+      document.getElementById("txtNovedadesLista").value = lista.join("\n");
+      window.actualizarUIEstadoDominioAdmin();
+    } catch (e) {}
+  };
+
+  window.guardarConfigEstadoDominio = async function() {
+    const novedades_lista = String(document.getElementById("txtNovedadesLista").value || "")
+      .split("\n")
+      .map(s => s.trim())
+      .filter(Boolean);
+
+    const payload = {
+      acceso_externo_activo: document.getElementById("chkAccesoExternoActivo").checked,
+      motivo_suspension_actual: document.getElementById("txtMotivoSuspensionActual").value.trim(),
+      cerrar_sesiones_externas: document.getElementById("chkCerrarSesionesExternas").checked,
+      aviso_suspension_activo: document.getElementById("chkAvisoSuspensionActivo").checked,
+      aviso_suspension_titulo: document.getElementById("txtAvisoSuspensionTitulo").value.trim(),
+      aviso_suspension_horario: document.getElementById("txtAvisoSuspensionHorario").value.trim(),
+      aviso_suspension_detalle: document.getElementById("txtAvisoSuspensionDetalle").value.trim(),
+      novedades_activas: document.getElementById("chkNovedadesActivas").checked,
+      novedades_version: document.getElementById("txtNovedadesVersion").value.trim(),
+      novedades_lista,
+      usuarioOperador: window.USUARIO_ACTUAL || ""
+    };
+
+    const resp = await fetch("/api/admin/estado-dominio", {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        "x-usuario-operador": window.USUARIO_ACTUAL || ""
+      },
+      body: JSON.stringify(payload)
+    });
+    const json = await resp.json();
+    if (json.exito) {
+      Swal.fire({ icon: "success", title: "Publicado", text: json.mensaje, timer: 2000, showConfirmButton: false });
+      window.actualizarUIEstadoDominioAdmin();
+    } else {
+      Swal.fire({ icon: "error", title: "Error", text: json.mensaje || "No se pudo guardar" });
+    }
+  };
+})();
+</script>
+
+
+<div id="modalMigrarCandidatosSgc" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:9999;align-items:center;justify-content:center;padding:16px;">
+  <div style="background:#fff;max-width:780px;width:100%;border-radius:12px;padding:20px;box-shadow:0 20px 40px rgba(0,0,0,.25);max-height:90vh;overflow:auto;">
+    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #e2e8f0;padding-bottom:10px;">
+      <h3 style="margin:0;color:#0f4c81;">Revisión de Candidatos SGC-RRHH (uno por uno)</h3>
+      <button type="button" onclick="cerrarModalMigrarCandidatos()" style="border:none;background:#e2e8f0;border-radius:6px;padding:4px 10px;cursor:pointer;font-weight:700;">✕</button>
+    </div>
+    <div id="sgcBandejaContenido" style="margin-top:14px;font-size:13px;">Cargando candidatos...</div>
+  </div>
+</div>
+<script src="/candidatos-sgc-ui.js"></script>

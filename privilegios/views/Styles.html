@@ -1,0 +1,133 @@
+<style>
+  :root {
+    --hu-blue-dark: #002b49;
+    --hu-blue-light: #005691;
+    --hu-gold: #cba052;
+    --hu-gray-bg: #f4f6f9;
+  }
+
+  body {
+    background-color: var(--hu-gray-bg);
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    color: #333333;
+  }
+
+  /* Encabezado Institucional */
+  .header-hu {
+    background-color: var(--hu-blue-dark) !important;
+    color: #ffffff;
+    border-bottom: 3px solid var(--hu-gold);
+  }
+
+  /* Navegación por Módulos (Pills) */
+  .nav-pills .nav-link {
+    color: var(--hu-blue-dark);
+    font-weight: 600;
+    border-radius: 6px;
+    margin-right: 5px;
+    transition: all 0.2s ease-in-out;
+  }
+
+  .nav-pills .nav-link:hover {
+    background-color: rgba(0, 86, 145, 0.1);
+    color: var(--hu-blue-light);
+  }
+
+  .nav-pills .nav-link.active {
+    background-color: var(--hu-blue-light);
+    color: #ffffff;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.15);
+  }
+
+  /* Tarjetas Personalizadas y KPIs */
+  .card-custom {
+    border: none;
+    border-radius: 10px;
+    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.05);
+    background-color: #ffffff;
+  }
+
+  .kpi-card {
+    border-radius: 10px;
+    transition: transform 0.2s ease;
+  }
+
+  .kpi-card:hover {
+    transform: translateY(-2px);
+  }
+
+  /* Insignias de Estatus */
+  .badge-autorizado {
+    background-color: #198754;
+    color: white;
+  }
+
+  .badge-pendiente {
+    background-color: #ffc107;
+    color: #000000;
+  }
+
+  .badge-por-vencer {
+    background-color: #fd7e14;
+    color: white;
+  }
+
+  .badge-vencido {
+    background-color: #dc3545;
+    color: white;
+  }
+
+  .badge-sin-privilegios {
+    background-color: #6c757d;
+    color: white;
+  }
+
+  /* Estilos de Tablas y Auditoría */
+  .table-hover tbody tr:hover {
+    background-color: rgba(0, 86, 145, 0.04);
+  }
+
+  .table thead th {
+    font-weight: 600;
+    letter-spacing: 0.3px;
+    background-color: #f8f9fa;
+  }
+
+  /* Estilos para Casillas de Verificación de Privilegios */
+  .item-casilla-privilegio {
+    padding: 6px 10px;
+    border-radius: 6px;
+    transition: background-color 0.15s ease;
+  }
+
+  .item-casilla-privilegio:hover {
+    background-color: #f8f9fa;
+  }
+
+  /* Encabezados de Modales */
+  .modal-header-hu {
+    background-color: var(--hu-blue-dark);
+    color: #ffffff;
+    border-bottom: 2px solid var(--hu-gold);
+  }
+
+  /* Scrollbar Fino para Contenedores Grandes */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #f1f1f1;
+    border-radius: 4px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #ccc;
+    border-radius: 4px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--hu-blue-light);
+  }
+</style>

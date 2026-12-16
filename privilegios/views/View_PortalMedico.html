@@ -1,0 +1,266 @@
+<!-- ============================================================================
+     ARCHIVO: View_PortalMedico.html
+     SISTEMA: Control de Credenciales y Privilegios Médicos v5.0
+     MÓDULO: Portal de Autoservicio del Médico (Con Candado de Seguridad por Token)
+     ============================================================================ -->
+
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+<div class="container py-4" style="max-width: 650px;">
+  
+  <!-- ENCABEZADO INSTITUCIONAL -->
+  <div class="text-center mb-4">
+    <div class="bg-primary text-white d-inline-block rounded-circle p-3 mb-2 shadow-sm">
+      <i class="bi bi-hospital fs-2"></i>
+    </div>
+    <h4 class="fw-bold text-primary m-0">Portal de Refrendo de Datos Médicos</h4>
+    <small class="text-muted">Campaña Bianual de Actualización de Expediente | Hospital Universitario</small>
+  </div>
+
+  <!-- PANTALLA 1: INGRESO CON FOLIO Y TOKEN -->
+  <div class="card border-0 shadow-lg rounded-3 mb-3" id="cardLoginMedico">
+    <div class="card-body p-4 p-md-5">
+      
+      <div class="d-flex align-items-center mb-3 pb-2 border-bottom">
+        <i class="bi bi-shield-lock-fill text-primary fs-3 me-3"></i>
+        <div>
+          <h5 class="fw-bold text-dark m-0">Acceso Seguro por Token</h5>
+          <small class="text-muted">Ingrese su Folio y la Clave enviada por su Servicio</small>
+        </div>
+      </div>
+
+      <form id="formLoginMedico" onsubmit="event.preventDefault(); window.autenticarMedicoPorTokenUI();">
+        
+        <div class="mb-3">
+          <label class="form-label small fw-bold text-secondary"><i class="bi bi-hash me-1"></i>Folio Único de Médico</label>
+          <div class="input-group">
+            <span class="input-group-text bg-light text-muted"><i class="bi bi-person-vcard"></i></span>
+            <input type="text" class="form-control font-monospace fw-bold" id="inputFolioLogin" placeholder="Ej: HU-1025 o 1025" required autocomplete="off">
+          </div>
+        </div>
+
+        <div class="mb-4">
+          <label class="form-label small fw-bold text-secondary"><i class="bi bi-key-fill me-1"></i>Clave Token de Acceso</label>
+          <div class="input-group">
+            <span class="input-group-text bg-light text-muted"><i class="bi bi-shield-check"></i></span>
+            <input type="text" class="form-control font-monospace text-uppercase" id="inputTokenLogin" placeholder="Ingrese su Clave Token" required autocomplete="off">
+          </div>
+        </div>
+
+        <button type="submit" class="btn btn-primary w-100 fw-bold shadow py-2.5 fs-6" id="btnIngresarPortal">
+          <i class="bi bi-box-arrow-in-right me-2"></i>Ingresar al Portal
+        </button>
+
+      </form>
+    </div>
+  </div>
+
+  <!-- NOTA DE ORIENTACIÓN BIANUAL Y ATENCIÓN A DUDAS -->
+  <div class="card border-0 bg-light-subtle border-start border-primary border-4 shadow-sm p-3 mb-4">
+    <div class="d-flex align-items-start">
+      <i class="bi bi-info-circle-fill text-primary fs-4 me-3 mt-1"></i>
+      <div class="small text-secondary">
+        <strong class="text-dark d-block mb-1">Información Importante para el Especialista:</strong>
+        Su <strong>Folio</strong> y su <strong>Clave Token</strong> de acceso son proporcionados directamente por la <strong>Jefatura de su Servicio o Departamento</strong>.<br><br>
+        Si requiere un nuevo Token por vencimiento, este se tendría que solicitar por medio del departamento o servicio. Para dudas o aclaraciones puede comunicarse a <strong>Calidad de RRHH</strong> (Atención de Lunes a Viernes de <strong>8:00 AM a 3:30 PM</strong>) a: 
+        <a href="mailto:calidad.rh.hu@gmail.com" class="fw-bold text-primary">calidad.rh.hu@gmail.com</a>.
+      </div>
+    </div>
+  </div>
+
+  <!-- PANTALLA 2: RATIFICACIÓN O EDICIÓN -->
+  <div class="card border-0 shadow-lg rounded-3 d-none" id="cardEdicionMedico">
+    
+    <div class="card-header bg-primary text-white p-4 border-0 rounded-top-3">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <span class="badge bg-white text-primary fw-bold mb-2 shadow-sm" id="lblFolioPortal">FOLIO: HU-0000</span>
+          <h4 class="fw-bold m-0" id="lblNombreMedicoPortal">Dr. Nombre Completo</h4>
+          <small class="opacity-75 d-block mt-1" id="lblRelacionPortal">Cuerpo Médico de Base (HU)</small>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline-light rounded-circle p-2" onclick="window.salirPortalMedicoUI()" title="Cerrar Sesión">
+          <i class="bi bi-power fs-5"></i>
+        </button>
+      </div>
+    </div>
+
+    <div class="card-body p-4 bg-white">
+      
+      <!-- SERVICIO -->
+      <div class="p-3 bg-light rounded-3 border mb-4">
+        <span class="text-muted fw-bold d-block text-uppercase" style="font-size: 0.75rem;">Servicio / DPM Asignado:</span>
+        <span id="lblDpmPortal" class="fw-bold text-dark fs-6">-</span>
+      </div>
+
+      <!-- OPCIÓN A: CONFIRMAR MISMOS DATOS -->
+      <div class="card border-success border-2 mb-4 bg-light-subtle">
+        <div class="card-body p-3 text-center">
+          <h6 class="fw-bold text-success mb-1"><i class="bi bi-patch-check-fill me-1"></i>¿Sus datos actuales son correctos?</h6>
+          <p class="small text-muted mb-3">Si su correo y teléfono registrados son correctos, ratifique su información con un solo clic.</p>
+          <button type="button" class="btn btn-success fw-bold px-4 shadow-sm" id="btnConfirmarMismosDatos" onclick="window.solicitarConfirmacionRefrendoUI(true)">
+            <i class="bi bi-check-lg me-1"></i> Confirmar que mis datos son correctos
+          </button>
+        </div>
+      </div>
+
+      <div class="text-center text-muted small fw-bold mb-3">--- O MODIFIQUE SU INFORMACIÓN Y GUARDE ---</div>
+
+      <!-- OPCIÓN B: CORREGIR DATOS -->
+      <form id="formDatosMedico" onsubmit="event.preventDefault(); window.solicitarConfirmacionRefrendoUI(false);">
+        
+        <div class="mb-3">
+          <label class="form-label small fw-bold text-secondary">Correo Electrónico Institucional / Personal <span class="text-danger">*</span></label>
+          <div class="input-group">
+            <span class="input-group-text bg-light text-muted"><i class="bi bi-envelope-at"></i></span>
+            <input type="email" class="form-control font-monospace" id="inputCorreoPortal" placeholder="ejemplo@uanl.edu.mx" required>
+          </div>
+        </div>
+
+        <div class="mb-4">
+          <label class="form-label small fw-bold text-secondary">Teléfono Móvil (WhatsApp Oficial) <span class="text-danger">*</span></label>
+          <div class="input-group">
+            <span class="input-group-text bg-light text-muted"><i class="bi bi-whatsapp"></i></span>
+            <input type="tel" class="form-control font-monospace" id="inputTelPortal" placeholder="10 dígitos (Ej: 8112345678)" required>
+          </div>
+        </div>
+
+        <div class="d-grid gap-2 d-md-flex justify-content-md-end pt-2 border-top">
+          <button type="button" class="btn btn-outline-secondary fw-bold px-4 py-2" onclick="window.salirPortalMedicoUI()">
+            <i class="bi bi-x-circle me-1"></i>Salir
+          </button>
+          <button type="submit" class="btn btn-primary fw-bold shadow px-4 py-2" id="btnGuardarCambiosPortal">
+            <i class="bi bi-save-fill me-1"></i>Guardar y Refrendar
+          </button>
+        </div>
+
+      </form>
+
+    </div>
+  </div>
+
+  <div class="text-center mt-4">
+    <small class="text-muted" style="font-size: 0.75rem;">
+      Subdirección de Asistencia Hospitalaria | Comité de Credenciales y Privilegios Médicos<br>
+      © Hospital Universitario "Dr. José Eleuterio González"
+    </small>
+  </div>
+
+</div>
+
+<script>
+  var medicoAutenticadoActual = null;
+
+  window.autenticarMedicoPorTokenUI = function() {
+    var folio = document.getElementById('inputFolioLogin').value.trim();
+    var token = document.getElementById('inputTokenLogin').value.trim();
+
+    if (!folio || !token) {
+      Swal.fire('Atención', 'Por favor ingrese su Folio Único y su Clave Token.', 'warning');
+      return;
+    }
+
+    var btn = document.getElementById('btnIngresarPortal');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Validando Token...';
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-box-arrow-in-right me-2"></i>Ingresar al Portal';
+
+        if (res && res.exito) {
+          medicoAutenticadoActual = res.medico;
+          
+          document.getElementById('lblNombreMedicoPortal').textContent = 'Dr(a). ' + res.medico.nombreCompleto;
+          document.getElementById('lblFolioPortal').textContent = 'FOLIO: ' + res.medico.folio;
+          document.getElementById('lblRelacionPortal').textContent = 'Contratación: ' + res.medico.relacionHospital;
+          document.getElementById('lblDpmPortal').textContent = res.medico.dpm || 'Sin Servicio Asignado';
+          
+          document.getElementById('inputCorreoPortal').value = res.medico.correo || '';
+          document.getElementById('inputTelPortal').value = res.medico.telefono || '';
+
+          document.getElementById('cardLoginMedico').classList.add('d-none');
+          document.getElementById('cardEdicionMedico').classList.remove('d-none');
+        } else {
+          Swal.fire('Acceso No Autorizado', res.mensaje, 'error');
+        }
+      })
+      .withFailureHandler(function(err) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-box-arrow-in-right me-2"></i>Ingresar al Portal';
+        Swal.fire('Error de Servidor', err.message, 'error');
+      })
+      .autenticarMedicoPorToken(folio, token);
+  };
+
+  // 🔴 ADVERTENCIA DE CONSUMO ÚNICO DEL TOKEN
+  window.solicitarConfirmacionRefrendoUI = function(esSoloConfirmacion) {
+    if (!medicoAutenticadoActual) return;
+
+    var correo = document.getElementById('inputCorreoPortal').value.trim();
+    if (!correo || !correo.includes('@')) {
+      Swal.fire('Atención', 'Por favor ingrese una dirección de correo válida.', 'warning');
+      return;
+    }
+
+    Swal.fire({
+      title: '⚠️ ¿Desea confirmar y finalizar?',
+      html: '<p class="text-start mb-2">Al presionar <strong>CONFIRMAR / GUARDAR</strong>, sus datos quedarán refrendados en el Padrón por 2 años y su <strong>TOKEN de acceso será inhabilitado permanentemente</strong>.</p>' +
+            '<p class="text-start text-danger fw-bold mb-0"><i class="bi bi-exclamation-triangle-fill me-1"></i>Ya no podrá volver a usar este mismo Token. Para cambios posteriores deberá solicitar un nuevo Token a través de su Servicio.</p>',
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#198754',
+      cancelButtonColor: '#6c757d',
+      confirmButtonText: '<i class="bi bi-check-circle-fill me-1"></i> Sí, finalizar y guardar',
+      cancelButtonText: 'Regresar a revisar'
+    }).then((result) => {
+      if (result.isConfirmed) {
+        window.ejecutarGuardadoYConsumoToken(esSoloConfirmacion);
+      }
+    });
+  };
+
+  window.ejecutarGuardadoYConsumoToken = function(esSoloConfirmacion) {
+    var correo = document.getElementById('inputCorreoPortal').value.trim();
+    var tel = document.getElementById('inputTelPortal').value.trim();
+
+    var btnConfirm = document.getElementById('btnConfirmarMismosDatos');
+    var btnSave = document.getElementById('btnGuardarCambiosPortal');
+
+    if (btnConfirm) btnConfirm.disabled = true;
+    if (btnSave) btnSave.disabled = true;
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (btnConfirm) btnConfirm.disabled = false;
+        if (btnSave) btnSave.disabled = false;
+
+        if (res && res.exito) {
+          Swal.fire({
+            title: '¡Refrendo Completado!',
+            text: res.mensaje,
+            icon: 'success',
+            confirmButtonText: 'Aceptar'
+          }).then(() => {
+            window.salirPortalMedicoUI();
+          });
+        } else {
+          Swal.fire('Error', res.mensaje, 'error');
+        }
+      })
+      .withFailureHandler(function(err) {
+        if (btnConfirm) btnConfirm.disabled = false;
+        if (btnSave) btnSave.disabled = false;
+        Swal.fire('Error del Servidor', err.message, 'error');
+      })
+      .procesarRefrendoYConsumirToken(medicoAutenticadoActual.folio, correo, tel, esSoloConfirmacion);
+  };
+
+  window.salirPortalMedicoUI = function() {
+    medicoAutenticadoActual = null;
+    document.getElementById('inputFolioLogin').value = '';
+    document.getElementById('inputTokenLogin').value = '';
+    document.getElementById('cardEdicionMedico').classList.add('d-none');
+    document.getElementById('cardLoginMedico').classList.remove('d-none');
+  };
+</script>

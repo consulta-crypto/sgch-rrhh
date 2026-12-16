@@ -1,0 +1,218 @@
+<!-- ============================================================================
+     ARCHIVO: View_Login.html
+     SISTEMA: Control de Credenciales y Privilegios Médicos
+     MÓDULO: Pantalla de Autenticación de Usuarios
+     ============================================================================ -->
+
+<div class="container py-4" id="contenedorLogin" style="max-width: 440px; margin-top: 4vh; transition: max-width 0.25s ease;">
+  <div class="row g-4 align-items-start justify-content-center" id="gridPrincipalLogin">
+    <div class="col-12 d-none" id="colDashboardLogin"></div>
+    <div class="col-12" id="colFormularioLogin">
+  <div class="card card-custom p-4 shadow-lg text-center border-0">
+    
+    <!-- ENCABEZADO DEL LOGIN -->
+    <div class="mb-4">
+      <div class="bg-primary bg-opacity-10 d-inline-block p-3 rounded-circle text-primary mb-3 shadow-sm">
+        <i class="bi bi-shield-lock-fill" style="font-size: 2.5rem;"></i>
+      </div>
+      <h4 class="fw-bold text-dark mb-1">Control de Acceso</h4>
+      <p class="text-muted small m-0">Sistema de Privilegios Médicos · HU UANL</p>
+    </div>
+
+    <!-- FORMULARIO DE AUTENTICACIÓN -->
+    <form id="formLoginManual" onsubmit="procesarLoginFormulario(event)">
+      
+      <!-- Campo Correo -->
+      <div class="form-floating mb-3 text-start shadow-sm rounded">
+        <input type="email" class="form-control" id="inputLoginCorreo" placeholder="nombre@correo.com" autocomplete="username" required>
+        <label for="inputLoginCorreo" class="text-secondary">
+          <i class="bi bi-envelope me-1"></i> Correo Electrónico
+        </label>
+      </div>
+
+      <!-- Campo PIN / Clave de Acceso con Visor de Ojo -->
+      <div class="position-relative mb-3">
+        <div class="form-floating text-start shadow-sm rounded">
+          <input type="password" class="form-control pe-5" id="inputLoginPin" placeholder="1234" maxlength="20" autocomplete="current-password" required>
+          <label for="inputLoginPin" class="text-secondary">
+            <i class="bi bi-key me-1"></i> PIN / Clave de Acceso
+          </label>
+        </div>
+        <button type="button" class="btn btn-link text-muted position-absolute top-50 end-0 translate-middle-y me-2 text-decoration-none" onclick="window.toggleVisibilidadPinLogin()" style="z-index: 5;" title="Mostrar/Ocultar PIN">
+          <i class="bi bi-eye-fill" id="iconoVerPin"></i>
+        </button>
+      </div>
+
+      <!-- Alerta de Error (Oculta por defecto) -->
+      <div id="alertLoginError" class="alert alert-danger small py-2 d-none text-start fw-semibold shadow-sm" role="alert">
+      </div>
+
+      <!-- Botón de Envío -->
+      <button type="submit" class="btn btn-primary w-100 btn-lg fw-semibold shadow-sm mt-2" id="btnSubmitLogin" style="letter-spacing: 0.5px;">
+        <i class="bi bi-box-arrow-in-right me-2"></i> Ingresar al Sistema
+      </button>
+    </form>
+
+    <!-- NOTA INFORMATIVA -->
+    <div class="text-muted small text-start bg-light p-3 rounded mt-4 border border-light-subtle">
+      <i class="bi bi-info-circle-fill text-primary me-1"></i> 
+      Ingrese su correo registrado y PIN personal. En caso de contingencia, puede utilizar la <strong>Llave Maestra</strong>.
+    </div>
+    
+  </div>
+</div>
+
+<script>
+  window.toggleVisibilidadPinLogin = function() {
+    const inputPin = document.getElementById('inputLoginPin');
+    const icono = document.getElementById('iconoVerPin');
+    if (!inputPin || !icono) return;
+
+    if (inputPin.type === 'password') {
+      inputPin.type = 'text';
+      icono.className = 'bi bi-eye-slash-fill text-primary';
+    } else {
+      inputPin.type = 'password';
+      icono.className = 'bi bi-eye-fill';
+    }
+  };
+</script>
+    </div>
+  </div>
+</div>
+
+<!-- DASHBOARD_ESTADO_LOGIN_V1 -->
+<script>
+(function() {
+  function escLoginHtml(s) {
+    return String(s || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  async function actualizarDashboardEstadoLogin() {
+    try {
+      const resp = await fetch("/api/auth/estado-sistema", { cache: "no-store" });
+      if (!resp.ok) return;
+      const est = await resp.json();
+
+      const cont = document.getElementById("contenedorLogin");
+      const colDash = document.getElementById("colDashboardLogin");
+      const colForm = document.getElementById("colFormularioLogin");
+      const formLogin = document.getElementById("formLoginManual");
+      if (!cont || !colDash || !colForm) return;
+
+      const extActivo = est.accesoExternoActivo !== false;
+      const esExterno = est.esAccesoExterno === true;
+      const tieneAvisoPrev = est.avisoSuspensionActivo === true && (est.avisoSuspensionTitulo || est.avisoSuspensionDetalle || est.avisoSuspensionHorario);
+      const listaNov = Array.isArray(est.novedadesLista) ? est.novedadesLista.filter(Boolean) : [];
+      const tieneNovedades = est.novedadesActivas === true && listaNov.length > 0;
+
+      const mostrarTablero = !extActivo || tieneAvisoPrev || tieneNovedades;
+
+      // Bloquear visualmente el botón de ingreso si el acceso externo está suspendido y se entra desde el dominio externo
+      if (formLogin) {
+        let avisoBloqueoForm = document.getElementById("avisoBloqueoExternoForm");
+        const btnSubmit = formLogin.querySelector('button[type="submit"]');
+        if (!extActivo && esExterno) {
+          if (!avisoBloqueoForm) {
+            avisoBloqueoForm = document.createElement("div");
+            avisoBloqueoForm.id = "avisoBloqueoExternoForm";
+            avisoBloqueoForm.className = "alert alert-danger small fw-semibold text-start py-2 px-3 mt-3 mb-0";
+            formLogin.appendChild(avisoBloqueoForm);
+          }
+          avisoBloqueoForm.innerHTML = '<i class="bi bi-cone-striped me-1"></i>Acceso externo temporalmente suspendido por actualización del sistema.';
+          if (btnSubmit) {
+            btnSubmit.disabled = true;
+            btnSubmit.classList.add("opacity-50");
+          }
+        } else {
+          if (avisoBloqueoForm) avisoBloqueoForm.remove();
+          if (btnSubmit) {
+            btnSubmit.disabled = false;
+            btnSubmit.classList.remove("opacity-50");
+          }
+        }
+      }
+
+      if (!mostrarTablero) {
+        cont.style.maxWidth = "440px";
+        colDash.className = "col-12 d-none";
+        colDash.innerHTML = "";
+        colForm.className = "col-12";
+        return;
+      }
+
+      cont.style.maxWidth = "960px";
+      colDash.className = "col-12 col-lg-6";
+      colForm.className = "col-12 col-lg-6";
+
+      let tarjetasHtml = '<div class="card border-0 shadow-lg overflow-hidden">';
+      tarjetasHtml += '<div class="card-header bg-dark text-white d-flex justify-content-between align-items-center py-3 px-4">' +
+        '<div class="fw-bold"><i class="bi bi-broadcast-pin text-info me-2"></i>Tablero de Estado y Avisos</div>' +
+        (extActivo
+          ? '<span class="badge bg-success"><i class="bi bi-check-circle-fill me-1"></i>EN LÍNEA</span>'
+          : '<span class="badge bg-danger"><i class="bi bi-pause-circle-fill me-1"></i>SUSPENDIDO</span>') +
+      '</div>';
+
+      tarjetasHtml += '<div class="card-body p-4 bg-white text-start">';
+
+      // 1. Estado actual del acceso externo
+      if (!extActivo) {
+        tarjetasHtml += '<div class="alert alert-danger border-danger mb-3">' +
+          '<div class="fw-bold mb-1"><i class="bi bi-exclamation-octagon-fill me-1"></i>Acceso Externo Suspendido por Actualización</div>' +
+          '<div class="small">' + escLoginHtml(est.motivoSuspensionActual || "Estamos aplicando mejoras en el sistema. El acceso se restablecerá en breve.") + '</div>' +
+          (!esExterno ? '<div class="badge bg-dark mt-2">Modo Administración Local / Tailscale Activo</div>' : '') +
+        '</div>';
+      } else {
+        tarjetasHtml += '<div class="d-flex align-items-center gap-2 p-2 px-3 rounded bg-success bg-opacity-10 border border-success border-opacity-25 text-success small fw-semibold mb-3">' +
+          '<i class="bi bi-shield-check fs-5"></i>' +
+          '<span>Servicios y consultas operando con normalidad.</span>' +
+        '</div>';
+      }
+
+      // 2. Aviso preventivo de próxima suspensión
+      if (tieneAvisoPrev) {
+        tarjetasHtml += '<div class="p-3 rounded border border-warning bg-warning bg-opacity-10 mb-3">' +
+          '<div class="d-flex justify-content-between align-items-start gap-2 mb-1">' +
+            '<span class="fw-bold text-dark"><i class="bi bi-clock-history text-warning me-1"></i>' + escLoginHtml(est.avisoSuspensionTitulo || "Suspensión Programada") + '</span>' +
+            (est.avisoSuspensionHorario ? '<span class="badge bg-warning text-dark text-wrap">' + escLoginHtml(est.avisoSuspensionHorario) + '</span>' : '') +
+          '</div>' +
+          (est.avisoSuspensionDetalle ? '<p class="small text-secondary mb-0 mt-1">' + escLoginHtml(est.avisoSuspensionDetalle) + '</p>' : '') +
+        '</div>';
+      }
+
+      // 3. Modificaciones / actualizaciones realizadas
+      if (tieneNovedades) {
+        const itemsHtml = listaNov.map(item =>
+          '<li class="d-flex align-items-start gap-2 mb-2">' +
+            '<i class="bi bi-check2-circle text-primary mt-1"></i>' +
+            '<span>' + escLoginHtml(item) + '</span>' +
+          '</li>'
+        ).join("");
+
+        tarjetasHtml += '<div class="p-3 rounded border bg-light">' +
+          '<div class="d-flex justify-content-between align-items-center mb-2">' +
+            '<span class="fw-bold text-primary"><i class="bi bi-stars me-1"></i>Modificaciones Realizadas</span>' +
+            (est.novedadesVersion ? '<span class="badge bg-primary">' + escLoginHtml(est.novedadesVersion) + '</span>' : '') +
+          '</div>' +
+          '<ul class="list-unstyled small text-dark mb-0">' + itemsHtml + '</ul>' +
+        '</div>';
+      }
+
+      tarjetasHtml += '</div></div>';
+      colDash.innerHTML = tarjetasHtml;
+    } catch (e) {}
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", actualizarDashboardEstadoLogin);
+  } else {
+    actualizarDashboardEstadoLogin();
+  }
+  setInterval(actualizarDashboardEstadoLogin, 30000);
+})();
+</script>

@@ -1,0 +1,1324 @@
+<!-- ============================================================================
+ARCHIVO: View_Consulta.html
+SISTEMA: Control de Credenciales y Privilegios Médicos v5.0
+MÓDULO: Consulta, KPIs Operativos, Padrón y Expediente Digital
+============================================================================ -->
+
+<style>
+.card-kpi-interactive { cursor: pointer; transition: transform 0.2s, box-shadow 0.2s; border: 2px solid transparent; }
+.card-kpi-interactive:hover { transform: translateY(-3px); box-shadow: 0 0.5rem 1rem rgba(0,0,0,0.15) !important; }
+.kpi-active-ring { border: 2px solid #212529 !important; transform: scale(1.02); box-shadow: 0 0.5rem 1rem rgba(0,0,0,0.2) !important; }
+</style>
+
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+<div class="container-fluid py-4">
+  <!-- ENCABEZADO PRINCIPAL -->
+  <div class="d-flex justify-content-between align-items-center mb-2">
+    <div>
+      <h4 class="m-0 fw-bold text-primary"><i class="bi bi-search me-2"></i>Padrón de Especialistas</h4>
+      <small class="text-muted">Directorio General | Monitoreo de Vigencias de Certificación de Especialidad</small>
+    </div>
+    <div class="d-flex gap-2">
+      <button type="button" class="btn btn-outline-danger btn-sm fw-bold shadow-sm" onclick="window.exportarDirectorioPDF()">
+        <i class="bi bi-file-earmark-pdf me-1"></i> Exportar Padrón PDF
+      </button>
+      <button type="button" class="btn btn-primary btn-sm fw-bold shadow-sm" onclick="window.cargarDirectorioGeneral()">
+        <i class="bi bi-arrow-clockwise me-1"></i> Actualizar Datos
+      </button>
+    </div>
+  </div>
+
+  <div class="d-flex justify-content-between align-items-end mb-3">
+    <h6 class="m-0 fw-bold text-secondary">
+      <i class="bi bi-people-fill me-1"></i> Total de Médicos Activos: <span id="lblTotalActivos" class="text-primary fs-5">0</span>
+    </h6>
+    <button class="btn btn-sm btn-link text-decoration-none text-muted p-0" onclick="window.filtrarPorKPI('TODOS')">
+      <i class="bi bi-eraser-fill"></i> Limpiar Filtro KPI
+    </button>
+  </div>
+
+  <!-- KPIs OPERATIVOS -->
+  <div class="row g-3 mb-4" id="contenedorKPIsDirectorio">
+    <div class="col-md-3">
+      <div class="card border-0 shadow-sm bg-success text-white p-3 card-kpi-interactive kpi-active-ring" id="kpiCard_VIGENTE" onclick="window.filtrarPorKPI('VIGENTE')">
+        <div class="d-flex justify-content-between align-items-center">
+          <div>
+            <small class="text-white-50 fw-bold d-block text-uppercase" style="font-size: 0.75rem;">Vigentes (Activos)</small>
+            <h1 class="fw-bold m-0" id="kpiVigentesPct">0%</h1>
+            <small class="fw-semibold text-light" id="kpiVigentesCount">0 médicos</small>
+          </div>
+          <i class="bi bi-shield-check fs-1 text-white-50"></i>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-3">
+      <div class="card border-0 shadow-sm bg-warning text-dark p-3 card-kpi-interactive" id="kpiCard_EN_RIESGO" onclick="window.filtrarPorKPI('EN_RIESGO')" title="Certificado expira en menos de 60 días">
+        <div class="d-flex justify-content-between align-items-center">
+          <div>
+            <small class="text-dark-50 fw-bold d-block text-uppercase" style="font-size: 0.75rem;">En Riesgo (&lt;60 Días)</small>
+            <h1 class="fw-bold m-0" id="kpiRiesgoPct">0%</h1>
+            <small class="fw-semibold text-dark opacity-75" id="kpiRiesgoCount">0 médicos</small>
+          </div>
+          <i class="bi bi-exclamation-triangle fs-1 opacity-50"></i>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-3">
+      <div class="card border-0 shadow-sm bg-danger text-white p-3 card-kpi-interactive" id="kpiCard_SUSPENDIDO" onclick="window.filtrarPorKPI('SUSPENDIDO')" title="Certificado Vencido. Suspensión Automática.">
+        <div class="d-flex justify-content-between align-items-center">
+          <div>
+            <small class="text-white-50 fw-bold d-block text-uppercase" style="font-size: 0.75rem;">Suspendidos (Vencidos)</small>
+            <h1 class="fw-bold m-0" id="kpiSuspendidosPct">0%</h1>
+            <small class="fw-semibold text-light" id="kpiSuspendidosCount">0 médicos</small>
+          </div>
+          <i class="bi bi-x-octagon-fill fs-1 text-white-50"></i>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-3">
+      <div class="card border-0 shadow-sm bg-info text-dark p-3 card-kpi-interactive" id="kpiCard_NUEVO" onclick="window.filtrarPorKPI('NUEVO')" title="Sin privilegios o en trámite de autorización">
+        <div class="d-flex justify-content-between align-items-center">
+          <div>
+            <small class="text-dark-50 fw-bold d-block text-uppercase" style="font-size: 0.75rem;">Nuevos (Sin Priv.)</small>
+            <h1 class="fw-bold m-0" id="kpiNuevosPct">0%</h1>
+            <small class="fw-semibold text-dark" id="kpiNuevosCount">0 médicos</small>
+          </div>
+          <i class="bi bi-person-plus-fill fs-1 opacity-50"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- BARRA DE FILTROS DINÁMICOS REDUCIDA -->
+  <div class="card border-0 shadow-sm mb-4">
+    <div class="card-body p-3 bg-white rounded">
+      <div class="row g-2 align-items-end">
+        <!-- Búsqueda Texto -->
+        <div class="col-md-4">
+          <label class="form-label small fw-bold text-secondary mb-1"><i class="bi bi-search me-1"></i> Búsqueda Libre</label>
+          <div class="input-group input-group-sm">
+            <span class="input-group-text bg-light border-end-0"><i class="bi bi-search text-muted"></i></span>
+            <input type="text" class="form-control border-start-0" id="inputBusquedaDirectorio" placeholder="Nombre, Folio o Correo..." onkeyup="window.filtrarTablaDirectorio()">
+          </div>
+        </div>
+
+        <!-- Filtro Relación con Hospital -->
+        <div class="col-md-3">
+          <label class="form-label small fw-bold text-secondary mb-1"><i class="bi bi-hospital me-1"></i> Relación con Hospital</label>
+          <select class="form-select form-select-sm fw-semibold" id="selectFiltroRelacionDirectorio" onchange="window.filtrarTablaDirectorio()">
+            <option value="">Todas las relaciones</option>
+            <option value="INTERNO">INTERNO (HU / FAC)</option>
+            <option value="EXTERNO">EXTERNO (Práctica Privada / SMUANL / Prof. Invitado)</option>
+          </select>
+        </div>
+
+        <!-- Filtro Servicio -->
+        <div class="col-md-3">
+          <label class="form-label small fw-bold text-secondary mb-1"><i class="bi bi-diagram-3 me-1"></i> Servicio</label>
+          <select class="form-select form-select-sm fw-semibold" id="selectFiltroServicioDirectorio" onchange="window.filtrarTablaDirectorio()">
+            <option value="">Todos los servicios</option>
+          </select>
+        </div>
+
+        <!-- Botón Limpiar -->
+        <div class="col-md-2">
+          <button type="button" class="btn btn-sm btn-outline-secondary w-100 fw-bold shadow-sm" onclick="window.limpiarFiltrosDirectorio()">
+            <i class="bi bi-eraser-fill me-1"></i> Limpiar
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TABLA DE RESULTADOS V5.0 -->
+  <div class="card border-0 shadow-sm mb-3">
+    <div class="card-body p-0">
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <thead class="table-light text-secondary small">
+            <tr>
+              <th class="ps-3" style="width: 8%;">FOLIO</th>
+              <th style="width: 22%;">MÉDICO ESPECIALISTA</th>
+              <th style="width: 10%;">RELACIÓN</th>
+              <th style="width: 15%;">SERVICIOS (DPM)</th>
+              <th style="width: 11%;">UBICACIÓN</th>
+              <th class="text-center" style="width: 12%;">FIN DEL CERTIFICADO (AF)</th>
+              <th class="text-center" style="width: 14%;">ESTATUS OPERATIVO</th>
+              <th class="text-center pe-3" style="width: 12%;">ACCIONES</th>
+            </tr>
+          </thead>
+          <tbody id="tablaDirectorioMedicos">
+            <tr>
+              <td colspan="8" class="text-center py-5 text-muted">
+                <div class="spinner-border spinner-border-sm me-2 text-primary"></div> Cargando padrón y evaluando vigencias...
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- BARRA DE PAGINACIÓN -->
+  <div class="d-flex justify-content-between align-items-center bg-white p-3 rounded shadow-sm mb-5">
+    <small class="text-muted fw-bold" id="lblInfoPaginacion">Mostrando 0 - 0 de 0 médicos</small>
+    <nav>
+      <ul class="pagination pagination-sm m-0" id="ulPaginacionConsulta"></ul>
+    </nav>
+  </div>
+</div>
+
+<!-- ============================================================================
+MODAL FICHA DIGITAL DEL MÉDICO
+============================================================================ -->
+<div class="modal fade" id="modalFichaMedico" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content border-0 shadow-lg">
+      <div class="modal-header bg-primary text-white py-3">
+        <div>
+          <h5 class="modal-title fw-bold m-0" id="modalNombreMedico">EXPEDIENTE DEL ESPECIALISTA</h5>
+          <small class="opacity-75" id="modalFolioHeader">Folio: N/A</small>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+          <a href="#" target="_blank" class="btn btn-sm btn-light fw-bold text-primary shadow-sm" id="btnDriveExpedienteModal">
+            <i class="bi bi-folder2-open me-1"></i> Drive Expediente
+          </a>
+          <button type="button" class="btn btn-sm btn-outline-light fw-bold shadow-sm" id="btnPdfFichaModal" onclick="window.imprimirFichaIndividualPDF()">
+            <i class="bi bi-file-pdf me-1"></i> PDF Ficha
+          </button>
+          <button type="button" class="btn-close btn-close-white ms-2" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+      </div>
+      <div class="modal-body p-4 bg-light">
+
+        <!-- SECCIÓN 1: IDENTIFICACIÓN Y GESTIÓN DE TOKEN -->
+        <div class="card border-0 shadow-sm mb-3">
+          <div class="card-header bg-white fw-bold text-dark py-2 border-0">
+            <i class="bi bi-person-vcard text-primary me-2"></i>1. Identificación del Médico y Claves de Acceso
+          </div>
+          <div class="card-body bg-white pt-1">
+            <div class="row g-3">
+              <div class="col-md-2"><label class="form-label small fw-bold text-muted mb-1">Folio Único</label><input type="text" class="form-control form-control-sm bg-light font-monospace fw-bold" id="infoFolioModal" readonly></div>
+              <div class="col-md-6"><label class="form-label small fw-bold text-muted mb-1">Nombre Completo</label><input type="text" class="form-control form-control-sm bg-light fw-bold" id="infoNombreModal" readonly></div>
+              <div class="col-md-4"><label class="form-label small fw-bold text-muted mb-1">Relación Hospitalaria</label><input type="text" class="form-control form-control-sm bg-light fw-semibold" id="infoRelacionModal" readonly></div>
+              <div class="col-md-3"><label class="form-label small fw-bold text-muted mb-1">CURP</label><input type="text" class="form-control form-control-sm bg-light font-monospace" id="infoCurpModal" readonly></div>
+              <div class="col-md-2"><label class="form-label small fw-bold text-muted mb-1">Edad</label><input type="text" class="form-control form-control-sm bg-light" id="infoEdadModal" readonly></div>
+              <div class="col-md-4"><label class="form-label small fw-bold text-muted mb-1">Correo Electrónico</label><input type="text" class="form-control form-control-sm bg-light" id="infoCorreoModal" readonly></div>
+              <div class="col-md-3"><label class="form-label small fw-bold text-muted mb-1">Fecha Solicitud</label><input type="date" class="form-control form-control-sm bg-light" id="infoFechaSolicitudModal" readonly></div>
+              <div class="col-md-3"><label class="form-label small fw-bold text-muted mb-1">Cédula MCyP</label><input type="text" class="form-control form-control-sm bg-light font-monospace" id="infoCedulaMcpModal" readonly></div>
+              <div class="col-md-3"><label class="form-label small fw-bold text-muted mb-1"><i class="bi bi-geo-alt-fill text-danger me-1"></i>Ubicación Física</label><div class="input-group input-group-sm">
+                  <input type="text" class="form-control fw-semibold" id="infoUbicacionModal" list="listaUbicacionesModal" placeholder="Ej: ARCHIVO DE RH">
+                  <button type="button" class="btn btn-outline-danger fw-bold" id="btnGuardarUbicacionModal" onclick="window.guardarUbicacionModalUI()" title="Guardar nueva ubicación">
+                    <i class="bi bi-save"></i>
+                  </button>
+                </div>
+                <datalist id="listaUbicacionesModal">
+                  <option value="ARCHIVO DE RH">
+                  <option value="CALIDAD">
+                  <option value="COMITÉ DE CREDENCIALES">
+                  <option value="DIRECCIÓN">
+                  <option value="SUBDIRECCIÓN">
+                  <option value="JURÍDICO">
+                  <option value="EN PRÉSTAMO">
+                </datalist>
+                <div id="statusUbicacionModal" class="small mt-1"></div></div>
+              <div class="col-md-6">
+                <label class="form-label small fw-bold text-primary mb-1"><i class="bi bi-key-fill me-1"></i> Clave Token de Refrendo Bianual</label>
+                <div class="input-group input-group-sm">
+                  <input type="text" class="form-control font-monospace fw-bold bg-light text-primary fs-6" id="infoTokenActivoModal" readonly placeholder="Consultando estado...">
+                  <button type="button" class="btn btn-outline-primary fw-bold" id="btnGenerarTokenModal" onclick="window.generarNuevoTokenModalUI()">
+                    <i class="bi bi-arrow-repeat me-1"></i> Generar Nuevo Token
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="controlRecordatoriosModal" class="mb-3"></div>
+          <div id="alertaVencimientoModal" class="d-none"></div>
+
+        <!-- SECCIÓN 2: FORMACIÓN Y CERTIFICADOS -->
+        <div class="card border-0 shadow-sm mb-3">
+          <div class="card-header bg-white fw-bold text-dark py-2 border-0">
+            <i class="bi bi-mortarboard text-info me-2"></i>2. Especialidades y Certificados del Consejo
+          </div>
+          <div class="card-body bg-white pt-1">
+            <div class="mb-3">
+              <label class="form-label small fw-bold text-muted mb-1">DPM Asociado (Categoría General)</label>
+              <input type="text" class="form-control form-control-sm bg-light" id="infoDpmModal" readonly>
+            </div>
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <h6 class="fw-bold small text-secondary m-0"><i class="bi bi-award me-1"></i> Titulación y Cédulas de Especialidad:</h6>
+              <span id="slotBtnDocEspecialidad"></span>
+            </div>
+            <div id="contenedorEspecialidadesModal" class="mb-3"></div>
+            <hr class="my-3 text-muted">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <h6 class="fw-bold small text-secondary m-0"><i class="bi bi-patch-check me-1"></i> Certificaciones de Consejo y Vigencias Correspondientes:</h6>
+              <span id="slotBtnDocCertificado"></span>
+            </div>
+            <div id="contenedorConsejosModal"></div>
+          </div>
+        </div>
+
+        <!-- SECCIÓN 3: PÓLIZA DE RESPONSABILIDAD CIVIL -->
+        <div class="card border-0 shadow-sm mb-3" id="cardSecRc">
+          <div class="card-header bg-white fw-bold text-dark py-2 border-0">
+            <div class="d-flex justify-content-between align-items-center">
+              <span><i class="bi bi-shield-check text-warning me-2"></i>3. Póliza de Responsabilidad Civil (Médicos Externos)</span>
+              <span id="slotBtnDocPolizaRC"></span>
+            </div>
+          </div>
+          <div class="card-body bg-white pt-1">
+            <div class="row g-3">
+              <div class="col-md-4"><label class="form-label small fw-bold text-muted mb-1">Aseguradora / Emisora</label><input type="text" class="form-control form-control-sm bg-light" id="infoInstRcModal" readonly></div>
+              <div class="col-md-4"><label class="form-label small fw-bold text-muted mb-1">Folio / Póliza</label><input type="text" class="form-control form-control-sm bg-light font-monospace" id="infoFolRcModal" readonly></div>
+              <div class="col-md-2"><label class="form-label small fw-bold text-muted mb-1">Inicio Vigencia</label><input type="date" class="form-control form-control-sm bg-light" id="infoIniRcModal" readonly></div>
+              <div class="col-md-2"><label class="form-label small fw-bold text-muted mb-1">Fin Vigencia</label><input type="date" class="form-control form-control-sm bg-light" id="infoFinRcModal" readonly></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SECCIÓN 4: DICTAMEN Y LISTA GRANULAR DE PRIVILEGIOS -->
+        <div class="card border-0 shadow-sm mb-3">
+          <div class="card-header bg-white fw-bold text-dark py-2 border-0 d-flex justify-content-between align-items-center">
+            <span><i class="bi bi-card-checklist text-success me-2"></i>4. Dictamen y Lista de Privilegios Solicitados </span>
+            <span id="slotBtnDocPrivilegios"></span>
+          </div>
+          <div class="card-body bg-white pt-1">
+            <div class="row g-3 mb-3">
+              <div class="col-md-6">
+                <label class="form-label small fw-bold text-primary mb-1">Privilegios Autorizados (DPM)</label>
+                <textarea class="form-control form-control-sm bg-light fw-bold text-dark font-monospace" id="infoDpmListModal" rows="3" readonly></textarea>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label small fw-bold text-secondary mb-1">Áreas / Servicios en donde Ejerce (DEP)</label>
+                <textarea class="form-control form-control-sm bg-light fw-bold text-dark font-monospace" id="infoDepListModal" rows="3" readonly></textarea>
+              </div>
+            </div>
+            <div class="row g-3 mb-3">
+              <div class="col-md-3"><label class="form-label small fw-bold text-muted mb-1">Estatus Operativo</label><input type="text" class="form-control form-control-sm bg-light fw-bold text-center" id="infoEstatusPrivModal" readonly></div>
+              <div class="col-md-3"><label class="form-label small fw-bold text-muted mb-1">Folio Carta Privilegios</label><input type="text" class="form-control form-control-sm bg-light font-monospace fw-bold" id="infoFolioCartaPrivModal" readonly></div>
+              <div class="col-md-2"><label class="form-label small fw-bold text-muted mb-1">Fecha Sesión Comité</label><input type="date" class="form-control form-control-sm bg-light" id="infoFechaComiteModal" readonly></div>
+              <div class="col-md-2"><label class="form-label small fw-bold text-muted mb-1">Inicio Vigencia Privilegios</label><input type="date" class="form-control form-control-sm bg-light fw-bold border-primary text-primary" id="infoIniPrivModal" readonly></div>
+              <div class="col-md-2"><label class="form-label small fw-bold text-muted mb-1">Fin Vigencia Privilegios</label><input type="date" class="form-control form-control-sm bg-light fw-bold border-primary text-primary" id="infoFinPrivModal" readonly></div>
+            </div>
+            <div class="row g-3 mb-3">
+              <div class="col-md-12"><label class="form-label small fw-bold text-muted mb-1">Resumen de Privilegios en Carta de Autorización</label><textarea class="form-control form-control-sm bg-light fw-bold" id="infoTextoCartaPrivModal" rows="2" readonly></textarea></div>
+            </div>
+            <div class="border rounded p-2 bg-light">
+              <h6 class="fw-bold small text-secondary mb-2"><i class="bi bi-list-check me-1"></i> Procedimientos Solicitados en Registro Granular</h6>
+              <div class="table-responsive" style="max-height: 350px; overflow-y: auto;">
+                <table class="table table-sm table-bordered bg-white small mb-0">
+                  <thead class="bg-dark text-white fw-bold small text-uppercase" style="position: sticky; top: 0; z-index: 2;">
+                    <tr>
+                      <th style="width: 15%;" class="ps-3">CÓDIGO</th>
+                      <th style="width: 45%;">PROCEDIMIENTO</th>
+                      <th style="width: 20%;" class="text-center">DICTAMEN</th>
+                      <th style="width: 20%;">MOTIVO DE DENEGACIÓN</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbodyGranularPrivilegios">
+                    <tr><td colspan="4" class="text-center text-muted py-3">Cargando procedimientos...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SECCIÓN 5: SOPORTES Y CARTAS DE RECOMENDACIÓN -->
+        <div class="card border-0 shadow-sm mb-2">
+          <div class="card-header bg-white fw-bold text-dark py-2 border-0">
+            <i class="bi bi-file-earmark-person text-secondary me-2"></i>5. Soportes y Cartas de Recomendación
+          </div>
+          <div class="card-body bg-white pt-1">
+            <div class="row g-3">
+              <div class="col-md-6"><div class="d-flex justify-content-between align-items-center mb-1">
+                  <label class="form-label small fw-bold text-muted m-0">Cartas de Recomendación (Profesores)</label>
+                  <span id="slotBtnDocCartasRec"></span>
+                </div><div id="contenedorCartasRecModal"></div></div>
+              <div class="col-md-6"><div class="d-flex justify-content-between align-items-center mb-1">
+                  <label class="form-label small fw-bold text-muted m-0">Carta Solicitud a Dirección</label>
+                  <span id="slotBtnDocCartaDir"></span>
+                </div><input type="text" class="form-control form-control-sm bg-light fw-bold text-dark" id="infoCartaDirModal" readonly></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SECCIÓN 6: COMENTARIOS Y OBSERVACIONES -->
+        <div class="card border-0 shadow-sm mb-2 border-start border-secondary border-4">
+          <div class="card-header bg-white fw-bold text-dark py-2 border-0 d-flex justify-content-between align-items-center" data-bs-toggle="collapse" href="#collapseComentarios" role="button" aria-expanded="false" style="cursor: pointer;">
+            <span><i class="bi bi-chat-left-text text-secondary me-2"></i>6. Notas y Observaciones Internas</span>
+            <span class="badge bg-secondary rounded-pill small"><i class="bi bi-arrows-expand"></i></span>
+          </div>
+          <div class="collapse" id="collapseComentarios">
+            <div class="card-body bg-white pt-2 border-top">
+              <textarea class="form-control form-control-sm bg-light mb-2 fw-bold text-secondary font-monospace" id="infoComentariosModal" rows="4" readonly></textarea>
+              <div class="input-group input-group-sm">
+                <input type="text" class="form-control" id="inputNuevoComentario" placeholder="Escriba una nueva nota u observación...">
+                <button class="btn btn-secondary fw-bold" type="button" id="btnAgregarComentario" onclick="window.agregarComentarioUI()">
+                  <i class="bi bi-send-plus-fill me-1"></i> Agregar Nota
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer bg-white py-2">
+        <button type="button" class="btn btn-secondary btn-sm fw-bold" data-bs-dismiss="modal">Cerrar</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL RENOVACIÓN EXPRESS -->
+<div class="modal fade" id="modalRenovacionExpress" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-content border-0 shadow-lg">
+      <div class="modal-header bg-success text-white py-3">
+        <h5 class="modal-title fw-bold m-0"><i class="bi bi-shield-plus me-2"></i>Renovación Express de Certificados</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body p-4 bg-light">
+        <form id="formRenovacion" onsubmit="event.preventDefault(); window.procesarRenovacionExpressUI();">
+          <input type="hidden" id="renovFolio">
+          <div class="alert alert-info border-0 shadow-sm small py-2 mb-3">
+            <i class="bi bi-info-circle-fill me-2"></i>Edita el texto separando cada valor con una coma (Ej: CMCP, CONACEM).
+          </div>
+          <div class="row g-3">
+            <div class="col-md-12"><label class="form-label small fw-bold text-muted mb-1">Médico Especialista</label><input type="text" class="form-control bg-white fw-bold text-success" id="renovNombre" readonly></div>
+            <div class="col-md-6"><label class="form-label small fw-bold text-success">Consejos Emisores</label><input type="text" class="form-control form-control-sm" id="renovTitCons"></div>
+            <div class="col-md-6"><label class="form-label small fw-bold text-success">Títulos Certificado</label><input type="text" class="form-control form-control-sm" id="renovTitCert"></div>
+            <div class="col-md-12"><label class="form-label small fw-bold text-success">Folios de Certificado</label><input type="text" class="form-control form-control-sm font-monospace" id="renovFolioCert"></div>
+            <div class="col-md-6"><label class="form-label small fw-bold text-success">Inicios de Vigencia</label><input type="text" class="form-control form-control-sm border-success" id="renovInicio"></div>
+            <div class="col-md-6"><label class="form-label small fw-bold text-danger">Fin de Vigencia <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm border-danger fw-bold" id="renovFin" required></div>
+            <div class="col-md-12 mt-3 pt-3 border-top">
+              <label class="form-label small fw-bold text-dark">Nuevo PDF de(los) Certificado(s)</label>
+              <input class="form-control form-control-sm border-secondary" type="file" id="renovPdf" accept=".pdf">
+              <div id="renovIaStatus" class="mt-2 small"></div>
+            </div>
+          </div>
+          <div class="d-grid mt-4">
+            <button type="submit" class="btn btn-success fw-bold shadow-sm" id="btnGuardarRenovacion"><i class="bi bi-cloud-arrow-up-fill me-2"></i>Guardar y Actualizar Vigencia(s)</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script id="scriptConsultaDirectorio" type="text/plain">
+var cacheMedicos = [];
+var cacheDirectorioFiltrado = [];
+var medicoSeleccionadoActual = null;
+window.filtroKPIActual = 'TODOS';
+var paginaActual = 1;
+var tamanoPagina = 50;
+
+function escapeHTML(str) { return str == null ? '' : String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;'); }
+
+function getBadgeKPI(estatus) {
+  if (estatus === 'VIGENTE') return '<span class="badge bg-success w-100 py-2"><i class="bi bi-shield-check me-1"></i> VIGENTE</span>';
+  if (estatus === 'EN_RIESGO') return '<span class="badge bg-warning text-dark w-100 py-2"><i class="bi bi-exclamation-triangle me-1"></i> EN RIESGO</span>';
+  if (estatus === 'SUSPENDIDO') return '<span class="badge bg-danger w-100 py-2"><i class="bi bi-x-octagon-fill me-1"></i> SUSPENDIDO</span>';
+  if (estatus === 'NUEVO') return '<span class="badge bg-info text-dark w-100 py-2"><i class="bi bi-person-plus-fill me-1"></i> NUEVO (TRÁMITE)</span>';
+  return '<span class="badge bg-secondary w-100 py-2">' + escapeHTML(estatus) + '</span>';
+}
+
+function splitTrimArr(str) {
+  if (!str || str === 'N/A' || str === '' || str === 'dd/mm/aaaa') return [];
+  var txt = String(str); if (txt.indexOf(';') !== -1) return txt.split(';').map(function(s) { return s.trim(); }).filter(Boolean); return txt.split(/,(?!\s*(?:A\.?\s*C\.?|S\.?\s*C\.?|S\.?\s*A\.?|C\.?\s*V\.?)(?:\s*,|\s*$))/i).map(function(s) { return s.trim(); }).filter(Boolean);
+}
+
+function formatearFechaParaInputDate(fechaStr) {
+  if (!fechaStr || fechaStr === 'N/A' || fechaStr === 'dd/mm/aaaa' || fechaStr === '') return '';
+  var str = String(fechaStr).trim();
+  var p = str.split(/[\/\-]/);
+  if (p.length === 3) {
+    if (p[0].length === 4) return p[0] + '-' + p[1].padStart(2, '0') + '-' + p[2].padStart(2, '0');
+    return p[2] + '-' + p[1].padStart(2, '0') + '-' + p[0].padStart(2, '0');
+  }
+  return '';
+}
+
+document.addEventListener('click', function(e) {
+  var btnVer = e.target.closest('.btn-ver-expediente');
+  if (btnVer) { 
+    e.preventDefault(); 
+    window.abrirModalExpediente(btnVer.getAttribute('data-folio')); 
+  }
+});
+
+window.calcularYRenderizarKPIsReactivos = function(lista) {
+  var total = (lista || []).length;
+  var vig = 0, ries = 0, susp = 0, nuev = 0;
+
+  (lista || []).forEach(function(m) {
+    if (String(m.folio).startsWith('ERR-') || String(m.folio).startsWith('INFO-')) return;
+    if (m.estatusOperativo === 'VIGENTE') vig++;
+    else if (m.estatusOperativo === 'EN_RIESGO') ries++;
+    else if (m.estatusOperativo === 'SUSPENDIDO') susp++;
+    else if (m.estatusOperativo === 'NUEVO') nuev++;
+  });
+
+  document.getElementById('lblTotalActivos').textContent = total;
+  document.getElementById('kpiVigentesPct').textContent = total ? Math.round((vig/total)*100) + '%' : '0%';
+  document.getElementById('kpiVigentesCount').textContent = vig + ' médicos';
+  document.getElementById('kpiRiesgoPct').textContent = total ? Math.round((ries/total)*100) + '%' : '0%';
+  document.getElementById('kpiRiesgoCount').textContent = ries + ' médicos';
+  document.getElementById('kpiSuspendidosPct').textContent = total ? Math.round((susp/total)*100) + '%' : '0%';
+  document.getElementById('kpiSuspendidosCount').textContent = susp + ' médicos';
+  document.getElementById('kpiNuevosPct').textContent = total ? Math.round((nuev/total)*100) + '%' : '0%';
+  document.getElementById('kpiNuevosCount').textContent = nuev + ' médicos';
+};
+
+window.filtrarPorKPI = function(kpi) {
+  window.filtroKPIActual = kpi;
+  document.querySelectorAll('.card-kpi-interactive').forEach(function(c) { c.classList.remove('kpi-active-ring'); });
+  var card = document.getElementById('kpiCard_' + kpi);
+  if (card) card.classList.add('kpi-active-ring');
+  window.filtrarTablaDirectorio();
+};
+
+window.poblarFiltrosSelectoresDirectorio = function(lista) {
+  var selRel = document.getElementById('selectFiltroRelacionDirectorio');
+  var selServ = document.getElementById('selectFiltroServicioDirectorio');
+  var relSet = new Set();
+  var servSet = new Set();
+  var ignorar = { '': 1, 'POR ASIGNAR': 1, 'SIN ASIGNAR': 1, 'N/A': 1, 'NA': 1, 'NINGUNO': 1, 'PENDIENTE': 1 };
+
+  (lista || []).forEach(function(m) {
+    var r = String(m.relacionHospital || '').trim().toUpperCase();
+    if (r) relSet.add(r);
+
+    var fuente = Array.isArray(m.serviciosNormalizados)
+      ? m.serviciosNormalizados
+      : String(m.areaPrivilegios || m.servicio || '').split(/[,;/|]+/);
+
+    fuente.forEach(function(srv) {
+      var clean = String(srv || '').trim().toUpperCase();
+      if (!ignorar[clean]) servSet.add(clean);
+    });
+  });
+
+  if (selRel) {
+    var prevRel = selRel.value;
+    selRel.innerHTML =
+      '<option value="">Todas las relaciones</option>' +
+      '<option value="INTERNO">INTERNO (HU / FAC)</option>' +
+      '<option value="EXTERNO">EXTERNO (Práctica Privada / SMUANL / Prof. Invitado)</option>';
+    if (prevRel === 'INTERNO' || prevRel === 'EXTERNO') selRel.value = prevRel;
+  }
+
+  if (selServ) {
+    var prevServ = selServ.value;
+    var optsServ = '<option value="">Todos los servicios</option>';
+    Array.from(servSet).sort().forEach(function(s) {
+      optsServ += '<option value="' + escapeHTML(s) + '">' + escapeHTML(s) + '</option>';
+    });
+    selServ.innerHTML = optsServ;
+    if (prevServ && servSet.has(prevServ)) selServ.value = prevServ;
+  }
+};
+
+window.limpiarFiltrosDirectorio = function() {
+  var inp = document.getElementById('inputBusquedaDirectorio');
+  var selRel = document.getElementById('selectFiltroRelacionDirectorio');
+  var selServ = document.getElementById('selectFiltroServicioDirectorio');
+  if (inp) inp.value = '';
+  if (selRel) selRel.value = '';
+  if (selServ) selServ.value = '';
+  if (window.filtrarTablaDirectorio) window.filtrarTablaDirectorio();
+};
+
+window.filtrarTablaDirectorio = function() {
+  var texto = document.getElementById('inputBusquedaDirectorio').value.toLowerCase().trim();
+  var kpi = window.filtroKPIActual;
+
+  cacheDirectorioFiltrado = cacheMedicos.filter(function(m) {
+    if (m.folio.startsWith('ERR-')) return true;
+    var matchTexto = !texto || String(m.folio+' '+m.nombreCompleto+' '+m.correo).toLowerCase().includes(texto);
+    var matchKPI = (kpi === 'TODOS' || m.estatusOperativo === kpi);
+    var relEl = document.getElementById('selectFiltroRelacionDirectorio');
+    var servEl = document.getElementById('selectFiltroServicioDirectorio');
+    var relFiltro = relEl ? String(relEl.value || '').trim().toUpperCase() : '';
+    var servFiltro = servEl ? String(servEl.value || '').trim().toUpperCase() : '';
+    var relMedico = String(m.relacionHospital || '').trim().toUpperCase();
+    var esExternoMed = (relMedico === 'EXTERNO' || relMedico === 'SMUANL' || relMedico === 'PROFESOR INVITADO' || String(m.categoriaRelacion || '').toUpperCase() === 'EXTERNO');
+    var grupoRelMed = esExternoMed ? 'EXTERNO' : 'INTERNO';
+    var matchRel = !relFiltro || grupoRelMed === relFiltro || relMedico === relFiltro;
+    var listaServsMed = Array.isArray(m.serviciosNormalizados)
+      ? m.serviciosNormalizados
+      : String(m.areaPrivilegios || m.servicio || '').split(/[,;/|]+/).map(function(s) { return s.trim().toUpperCase(); }).filter(Boolean);
+    var matchServ = !servFiltro || listaServsMed.indexOf(servFiltro) !== -1;
+    return matchTexto && matchKPI && matchRel && matchServ;
+  });
+
+  window.calcularYRenderizarKPIsReactivos(cacheDirectorioFiltrado);
+  paginaActual = 1; window.renderizarTablaPaginadaDirectorio();
+};
+
+
+window.getBadgeRecordatorioTabla = function(m) {
+  if (!m) return '';
+  var est = String(m.estatusOperativo || '').toUpperCase().trim();
+  if (est !== 'EN_RIESGO' && est !== 'SUSPENDIDO') return '';
+
+  if (m.recordatorioUltimoMes) {
+    var fechaTip = m.ultimoRecordatorioFecha ? 'Recordatorio enviado el ' + escapeHTML(m.ultimoRecordatorioFecha) : 'Recordatorio enviado en el último mes';
+    return '<span class="badge bg-success bg-opacity-10 text-success border border-success" style="font-size: 0.72rem;" title="' + fechaTip + '"><i class="bi bi-envelope-check-fill me-1"></i>ENVIADO</span>';
+  }
+  return '<span class="badge bg-light text-secondary border" style="font-size: 0.72rem;" title="Recordatorio pendiente (sin envíos en los últimos 30 días)"><i class="bi bi-envelope me-1"></i>PTE</span>';
+};
+
+window.renderizarTablaPaginadaDirectorio = function() {
+  var tbody = document.getElementById('tablaDirectorioMedicos');
+  if (!tbody) return;
+  if (cacheDirectorioFiltrado.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7" class="text-center py-5 text-muted">No se encontraron registros.</td></tr>';
+    document.getElementById('ulPaginacionConsulta').innerHTML = ''; return;
+  }
+
+  var inicio = (paginaActual - 1) * tamanoPagina;
+  var fin = Math.min(inicio + tamanoPagina, cacheDirectorioFiltrado.length);
+  var bloque = cacheDirectorioFiltrado.slice(inicio, fin);
+  var html = '';
+
+  bloque.forEach(function(m) {
+    var badgeRel = (m.relacionHospital === 'EXTERNO' || m.relacionHospital === 'SMUANL' || m.relacionHospital === 'PROFESOR INVITADO') ? 'bg-warning text-dark' : 'bg-info text-dark';
+    var textAF = m.textoAF ? m.textoAF.replace(/\n/g, '<br>') : '<span class="text-muted fst-italic">Sin registro en AF</span>';
+    html += '<tr>' +
+      '<td class="ps-3"><span class="badge bg-secondary font-monospace fs-6">' + escapeHTML(m.folio) + '</span></td>' +
+      '<td class="fw-bold text-primary">' + escapeHTML(m.nombreCompleto) + '</td>' +
+      '<td class="small"><span class="badge ' + badgeRel + '">' + escapeHTML(m.relacionHospital) + '</span></td>' +
+      '<td class="small text-truncate" style="max-width: 170px;">' + escapeHTML(m.areaPrivilegios) + '</td>' +
+      '<td class="small"><span class="badge bg-light text-dark border text-truncate" style="max-width: 130px;" title="' + escapeHTML(m.ubicacionFisica || m.ub || 'ARCHIVO RRHH') + '"><i class="bi bi-geo-alt-fill text-secondary me-1"></i>' + escapeHTML(m.ubicacionFisica || m.ub || 'ARCHIVO RRHH') + '</span></td>' +
+      '<td class="text-center" style="font-size: 0.85rem; line-height: 1.1;">' + textAF + '</td>' +
+      '<td class="text-center align-middle"><div class="d-flex flex-column align-items-center justify-content-center gap-1">' + getBadgeKPI(m.estatusOperativo) + (window.getBadgeRecordatorioTabla ? window.getBadgeRecordatorioTabla(m) : '') + '</div></td>' +
+      '<td class="text-center pe-3 text-nowrap">' +
+        '<button type="button" class="btn btn-sm btn-outline-primary btn-ver-expediente shadow-sm" data-folio="' + escapeHTML(m.folio) + '" title="Ver Expediente Digital">' +
+          '<i class="bi bi-eye-fill"></i>' +
+        '</button>' +
+        '<button type="button" class="btn btn-sm btn-outline-success shadow-sm ms-1" onclick="window.abrirModalRenovacion(\'' + escapeHTML(m.folio) + '\')" title="Renovación Express de Certificado">' +
+          '<i class="bi bi-shield-plus"></i>' +
+        '</button>' +
+      '</td>' +
+      '</tr>';
+  });
+
+  tbody.innerHTML = html;
+  document.getElementById('lblInfoPaginacion').textContent = 'Mostrando ' + (inicio + 1) + ' - ' + fin + ' de ' + cacheDirectorioFiltrado.length + ' médicos';
+  window.renderizarPaginadorNumerico(cacheDirectorioFiltrado.length);
+};
+
+window.renderizarPaginadorNumerico = function(total) {
+  var ul = document.getElementById('ulPaginacionConsulta');
+  var totPags = Math.ceil(total / tamanoPagina);
+  if (totPags <= 1) { ul.innerHTML = ''; return; }
+  var html = '<li class="page-item '+(paginaActual===1?'disabled':'')+'"><button class="page-link" onclick="window.cambiarPaginaConsulta('+(paginaActual-1)+')">Anterior</button></li>';
+  for (var i=1; i<=totPags; i++) {
+    if (i===1 || i===totPags || (i>=paginaActual-1 && i<=paginaActual+1)) html += '<li class="page-item '+(i===paginaActual?'active':'')+'"><button class="page-link" onclick="window.cambiarPaginaConsulta('+i+')">'+i+'</button></li>';
+    else if (i===paginaActual-2 || i===paginaActual+2) html += '<li class="page-item disabled"><span class="page-link">...</span></li>';
+  }
+  html += '<li class="page-item '+(paginaActual===totPags?'disabled':'')+'"><button class="page-link" onclick="window.cambiarPaginaConsulta('+(paginaActual+1)+')">Siguiente</button></li>';
+  ul.innerHTML = html;
+};
+
+window.cambiarPaginaConsulta = function(num) { paginaActual = num; window.renderizarTablaPaginadaDirectorio(); };
+
+window.cargarDirectorioGeneral = function() {
+  var tbody = document.getElementById('tablaDirectorioMedicos');
+  tbody.innerHTML = '<tr><td colspan="7" class="text-center py-5"><div class="spinner-border spinner-border-sm text-primary me-2"></div>Cargando padrón v5.0...</td></tr>';
+
+  var userMail = window.USUARIO_ACTUAL ? window.USUARIO_ACTUAL.correo : 'admin@hu.uanl.mx';
+  var userPin = window.USUARIO_ACTUAL ? window.USUARIO_ACTUAL.pin : 'HU2026#MASTER';
+
+  google.script.run.withSuccessHandler(function(data) {
+    cacheMedicos = data || [];
+    if (window.poblarFiltrosSelectoresDirectorio) window.poblarFiltrosSelectoresDirectorio(cacheMedicos);
+    window.calcularYRenderizarKPIsReactivos(cacheMedicos);
+    window.filtrarPorKPI('TODOS'); 
+  }).getDirectorioMedicosV2(userMail, userPin);
+};
+
+window.abrirModalExpediente = function(folio) {
+  try {
+    var m = (cacheMedicos || []).find(function(x) { return x && String(x.folio).trim().toUpperCase() === String(folio).trim().toUpperCase(); });
+    if (!m) return;
+    medicoSeleccionadoActual = m;
+
+    var setVal = function(id, val) { var el = document.getElementById(id); if (el) el.value = val || ''; };
+
+    document.getElementById('modalNombreMedico').textContent = m.nombreCompleto || 'MÉDICO';
+    document.getElementById('modalFolioHeader').textContent = 'Folio: ' + m.folio + ' - ' + (m.relacionHospital || 'HU');
+
+    var renderBtnDoc = function(slotId, url, texto, claseBtn) {
+      var el = document.getElementById(slotId);
+      if (!el) return;
+      if (url && String(url).trim() !== '' && String(url).trim() !== 'N/A') {
+        el.innerHTML = '<a href="' + escapeHTML(url) + '" target="_blank" rel="noopener" class="btn btn-sm ' + (claseBtn || 'btn-outline-primary') + ' py-0 px-2 fw-bold shadow-sm"><i class="bi bi-file-earmark-pdf-fill me-1"></i>' + escapeHTML(texto) + '</a>';
+      } else {
+        el.innerHTML = '';
+      }
+    };
+
+    var dUrls = m.docsUrls || {};
+    var linkDrive = document.getElementById('btnDriveExpedienteModal');
+    if (linkDrive) {
+      if (m.enlaceExp && (m.enlaceExp.indexOf('http') !== -1 || m.enlaceExp.indexOf('/expedientes/') === 0)) {
+        linkDrive.href = m.enlaceExp;
+        linkDrive.classList.remove('disabled');
+      } else {
+        linkDrive.href = '#';
+        linkDrive.classList.add('disabled');
+      }
+    }
+
+    var relUpper = String(m.relacionHospital || '').toUpperCase();
+    var esExterno = (relUpper === 'EXT' || relUpper === 'EXTERNO' || relUpper === 'SMUANL' || relUpper === 'PROFESOR_INVITADO');
+
+    renderBtnDoc('slotBtnDocEspecialidad', dUrls.especialidad, 'Ver Títulos / Cédulas', 'btn-outline-info text-dark');
+    renderBtnDoc('slotBtnDocCertificado', dUrls.certificado, 'Ver Certificado / VFO', 'btn-outline-primary');
+    renderBtnDoc('slotBtnDocPolizaRC', esExterno ? dUrls.polizaRC : null, 'Ver Póliza RC', 'btn-outline-warning text-dark');
+    renderBtnDoc('slotBtnDocPrivilegios', dUrls.privilegios, 'Ver Formato Privilegios', 'btn-outline-success');
+    renderBtnDoc('slotBtnDocCartasRec', dUrls.cartasRec, 'Ver Cartas Recomendación', 'btn-outline-secondary');
+    renderBtnDoc('slotBtnDocCartaDir', dUrls.cartaDir, 'Ver Carta Dirección', 'btn-outline-secondary');
+    if (window.cargarBotonesExpedienteModal) window.cargarBotonesExpedienteModal(m.folio || m.FOLIO || document.getElementById('infoFolioModal').value);
+
+    setVal('infoFolioModal', m.folio);
+    setVal('infoNombreModal', m.nombreCompleto);
+    setVal('infoRelacionModal', m.relacionHospital);
+    setVal('infoCurpModal', m.curp);
+    setVal('infoEdadModal', m.edad);
+    setVal('infoCorreoModal', m.correo);
+    setVal('infoFechaSolicitudModal', formatearFechaParaInputDate(m.fechaPrimeraSolicitud));
+    setVal('infoCedulaMcpModal', m.cedula);
+    setVal('infoUbicacionModal', m.ubicacionFisica || m.ub || 'ARCHIVO RRHH');
+    setVal('infoDpmModal', m.dpmEsp || m.areaPrivilegios);
+
+    setVal('infoTokenActivoModal', 'Consultando...');
+    window.consultarEstadoTokenEnModal(m.folio);
+
+    if (window.renderizarControlRecordatoriosModal) window.renderizarControlRecordatoriosModal(m);
+
+    var alertaVencimiento = document.getElementById('alertaVencimientoModal');
+    if (alertaVencimiento) {
+      var estCert = String(m.estatusCertificadoReal || '').toUpperCase();
+      var estOp = String(m.estatusOperativo || '').toUpperCase();
+      var correoValido = m.correo && m.correo.includes('@') ? m.correo : '';
+
+      var esVencido = (estCert === 'VENCIDO' || estOp === 'SUSPENDIDO');
+      var esRiesgo = (estCert === 'POR_VENCER' || estCert === 'EN_RIESGO' || estOp === 'EN_RIESGO');
+
+      if (esVencido && correoValido) {
+        alertaVencimiento.innerHTML = `
+          <div class="alert alert-danger border-danger shadow-sm d-flex justify-content-between align-items-center p-3 mb-3">
+            <div>
+              <h6 class="fw-bold m-0 text-danger"><i class="bi bi-exclamation-triangle-fill me-2"></i>Certificado Vencido (Suspensión)</h6>
+              <small class="text-dark">Correo registrado: <strong>${escapeHTML(correoValido)}</strong>. Envíe el aviso urgente de renovación.</small>
+            </div>
+            <button type="button" class="btn btn-danger fw-bold shadow-sm text-nowrap" onclick="window.enviarRecordatorioCertificado('${escapeHTML(m.folio)}', '${escapeHTML(correoValido)}', '${escapeHTML(m.nombreCompleto)}')">
+              <i class="bi bi-envelope-exclamation-fill me-1"></i> Enviar Recordatorio
+            </button>
+          </div>
+        `;
+        alertaVencimiento.classList.remove('d-none');
+      } else if (esRiesgo && correoValido) {
+        alertaVencimiento.innerHTML = `
+          <div class="alert alert-warning border-warning shadow-sm d-flex justify-content-between align-items-center p-3 mb-3">
+            <div>
+              <h6 class="fw-bold m-0 text-dark"><i class="bi bi-exclamation-circle-fill me-2"></i>Certificado Próximo a Vencer (&lt;60 Días)</h6>
+              <small class="text-dark">Correo registrado: <strong>${escapeHTML(correoValido)}</strong>. Envíe un aviso preventivo para evitar la suspensión.</small>
+            </div>
+            <button type="button" class="btn btn-warning text-dark fw-bold shadow-sm text-nowrap" onclick="window.enviarRecordatorioCertificado('${escapeHTML(m.folio)}', '${escapeHTML(correoValido)}', '${escapeHTML(m.nombreCompleto)}')">
+              <i class="bi bi-envelope-paper-fill me-1"></i> Enviar Aviso Preventivo
+            </button>
+          </div>
+        `;
+        alertaVencimiento.classList.remove('d-none');
+      } else {
+        alertaVencimiento.innerHTML = '';
+        alertaVencimiento.classList.add('d-none');
+      }
+    }
+
+    var titEspArr = splitTrimArr(m.titEsp), uniEspArr = splitTrimArr(m.foTitEsp), cedEspArr = splitTrimArr(m.cedulaEsp);
+    var maxEsp = Math.max(titEspArr.length, uniEspArr.length, cedEspArr.length, 1);
+    var htmlEsp = '';
+
+    for (var e = 0; e < maxEsp; e++) {
+      htmlEsp += '<div class="row g-2 mb-2 p-2 bg-light border rounded align-items-center">' +
+        '<div class="col-md-5"><small class="text-muted d-block fw-bold" style="font-size:0.75rem;">' + (e===0?'Especialidad Principal':'Subespecialidad '+(e+1)) + '</small><input type="text" class="form-control form-control-sm bg-white fw-bold" value="' + escapeHTML(titEspArr[e] || '-') + '" readonly></div>' +
+        '<div class="col-md-4"><small class="text-muted d-block fw-bold" style="font-size:0.75rem;">Institución Emisora</small><input type="text" class="form-control form-control-sm bg-white" value="' + escapeHTML(uniEspArr[e] || '-') + '" readonly></div>' +
+        '<div class="col-md-3"><small class="text-muted d-block fw-bold" style="font-size:0.75rem;">Cédula Especialidad</small><input type="text" class="form-control form-control-sm bg-white font-monospace" value="' + escapeHTML(cedEspArr[e] || '-') + '" readonly></div>' +
+        '</div>';
+    }
+    document.getElementById('contenedorEspecialidadesModal').innerHTML = htmlEsp;
+
+    var emiConArr = splitTrimArr(m.titCons), titConArr = splitTrimArr(m.titCert), folConArr = splitTrimArr(m.folioCertificado), iniConArr = splitTrimArr(m.inicioCertificado), finConArr = splitTrimArr(m.finCertificado);
+    var maxCon = Math.max(emiConArr.length, titConArr.length, folConArr.length, iniConArr.length, finConArr.length, 1);
+    var htmlCon = '';
+
+    for (var k = 0; k < maxCon; k++) {
+      htmlCon += '<div class="card border mb-2 shadow-sm"><div class="card-body p-2 bg-white"><div class="row g-2">' +
+        '<div class="col-md-6"><small class="text-muted d-block fw-bold" style="font-size:0.75rem;">Consejo Emisor (' + (k+1) + ')</small><input type="text" class="form-control form-control-sm bg-light fw-bold" value="' + escapeHTML(emiConArr[k] || '-') + '" readonly></div>' +
+        '<div class="col-md-6"><small class="text-muted d-block fw-bold" style="font-size:0.75rem;">Título Certificado</small><input type="text" class="form-control form-control-sm bg-light" value="' + escapeHTML(titConArr[k] || '-') + '" readonly></div>' +
+        '<div class="col-md-4"><small class="text-muted d-block fw-bold" style="font-size:0.75rem;">Folio Certificado</small><input type="text" class="form-control form-control-sm bg-light font-monospace fw-bold" value="' + escapeHTML(folConArr[k] || '-') + '" readonly></div>' +
+        '<div class="col-md-4"><small class="text-muted d-block fw-bold" style="font-size:0.75rem;">Inicio Vigencia Consejo</small><input type="date" class="form-control form-control-sm bg-light" value="' + formatearFechaParaInputDate(iniConArr[k]) + '" readonly></div>' +
+        '<div class="col-md-4"><small class="text-muted d-block fw-bold text-primary" style="font-size:0.75rem;">Fin Vigencia Consejo</small><input type="date" class="form-control form-control-sm bg-light fw-bold text-primary border-primary" value="' + formatearFechaParaInputDate(finConArr[k]) + '" readonly></div>' +
+        '</div></div></div>';
+    }
+    document.getElementById('contenedorConsejosModal').innerHTML = htmlCon;
+
+    setVal('infoInstRcModal', m.expRC);
+    setVal('infoFolRcModal', m.folioRC);
+    setVal('infoIniRcModal', formatearFechaParaInputDate(m.inicioRC));
+    setVal('infoFinRcModal', formatearFechaParaInputDate(m.finRC));
+
+    setVal('infoDpmListModal', m.dpmListText || m.areaPrivilegios);
+    setVal('infoDepListModal', m.depListText || m.areaPrivilegios);
+
+    setVal('infoEstatusPrivModal', m.estatusOperativo);
+    setVal('infoFolioCartaPrivModal', m.folioCartaPrivilegios);
+    setVal('infoFechaComiteModal', formatearFechaParaInputDate(m.fechaComite));
+
+    var fechaIniPriv = m.fechaInicioPrivilegios || m.fechaComite;
+    setVal('infoIniPrivModal', formatearFechaParaInputDate(fechaIniPriv));
+    setVal('infoFinPrivModal', formatearFechaParaInputDate(m.fechaFinPrivilegios));
+    setVal('infoFechaEntregaPrivModal', formatearFechaParaInputDate(m.fechaEntregaPriv));
+    var lblEntregado = m.entregadoAPriv === 'MEDICO_ESPECIALISTA' ? 'Médico Especialista' : (m.entregadoAPriv === 'REPRESENTANTE_SERVICIO' ? 'Representante del Servicio' : (m.entregadoAPriv || 'Sin registrar'));
+    setVal('infoEntregadoAPrivModal', lblEntregado);
+    setVal('infoTextoCartaPrivModal', m.privilegiosEnCarta);
+    setVal('infoCartaDirModal', m.cartaDir || 'Sin carta a dirección');
+    setVal('infoComentariosModal', m.comentarios || 'Sin notas ni observaciones registradas.');
+
+    var cartasArr = [];
+    if (m.cartasRec) {
+      if (m.cartasRec.indexOf('|') !== -1) cartasArr = m.cartasRec.split('|').map(function(s) { return s.trim(); });
+      else if (m.cartasRec.indexOf(',') !== -1) cartasArr = m.cartasRec.split(',').map(function(s) { return s.trim(); });
+      else cartasArr = [m.cartasRec.trim()];
+    }
+
+    var htmlCartas = '';
+    if (cartasArr.length === 0 || (cartasArr.length === 1 && cartasArr[0] === '')) {
+      htmlCartas = '<input type="text" class="form-control form-control-sm bg-light" value="Sin cartas registradas" readonly>';
+    } else {
+      for (var c = 0; c < cartasArr.length; c++) {
+        var textoCarta = escapeHTML(cartasArr[c]).replace(/^Prof\.\s*\d+\s*:\s*/i, '');
+        htmlCartas += '<div class="mb-2"><small class="text-muted d-block fw-bold" style="font-size:0.75rem;">Profesor Recomendador ' + (c + 1) + '</small><input type="text" class="form-control form-control-sm bg-light fw-bold text-dark" value="' + textoCarta + '" readonly></div>';
+      }
+    }
+    document.getElementById('contenedorCartasRecModal').innerHTML = htmlCartas;
+
+    window.cargarGranularPrivilegiosModal(m.folio);
+
+    var modalEl = document.getElementById('modalFichaMedico');
+    if (modalEl && typeof bootstrap !== 'undefined') bootstrap.Modal.getOrCreateInstance(modalEl).show();
+  } catch (err) { alert("Error al mostrar el expediente: " + err.message); }
+};
+
+
+window.renderizarControlRecordatoriosModal = function(m) {
+  var cont = document.getElementById('controlRecordatoriosModal');
+  if (!cont || !m) return;
+
+  var enviado = Boolean(m.recordatorioEnviado && Number(m.totalRecordatorios || 0) > 0);
+  if (enviado) {
+    var total = Number(m.totalRecordatorios || 1);
+    var fechaTxt = escapeHTML(m.ultimoRecordatorioFecha || 'Fecha registrada');
+    var tipoTxt = escapeHTML(m.ultimoRecordatorioTipo || 'RECORDATORIO');
+    var porTxt = escapeHTML(m.ultimoRecordatorioPor || '');
+    cont.innerHTML =
+      '<div class="alert alert-success border-success border-opacity-50 bg-success bg-opacity-10 py-2 px-3 mb-0 d-flex flex-wrap justify-content-between align-items-center gap-2 small">' +
+        '<div>' +
+          '<i class="bi bi-envelope-check-fill text-success me-1 fs-6"></i> ' +
+          '<strong class="text-success">Recordatorio enviado: SÍ</strong> ' +
+          '<span class="badge bg-success ms-1">' + total + (total === 1 ? ' envío' : ' envíos') + '</span>' +
+          (porTxt ? ' <span class="text-muted ms-2">por <strong>' + porTxt + '</strong></span>' : '') +
+        '</div>' +
+        '<div class="text-dark">' +
+          '<span class="badge bg-white text-dark border me-1">' + tipoTxt + '</span>' +
+          '<i class="bi bi-clock-history text-success me-1"></i>Último envío: <strong>' + fechaTxt + '</strong>' +
+        '</div>' +
+      '</div>';
+  } else {
+    cont.innerHTML =
+      '<div class="alert alert-secondary border-secondary border-opacity-25 bg-light py-2 px-3 mb-0 d-flex justify-content-between align-items-center small">' +
+        '<div>' +
+          '<i class="bi bi-envelope-dash text-muted me-1 fs-6"></i> ' +
+          '<strong class="text-secondary">Recordatorio enviado: NO</strong>' +
+        '</div>' +
+        '<span class="text-muted fst-italic">Sin recordatorios enviados desde Consulta</span>' +
+      '</div>';
+  }
+};
+
+window.enviarRecordatorioCertificado = function(folio, correo, nombre) {
+  if (!correo || !correo.includes('@')) {
+    return Swal.fire('Falta Correo', 'El médico no tiene un correo válido registrado en el sistema.', 'warning');
+  }
+
+  Swal.fire({
+    title: '¿Enviar Notificación Oficial?',
+    text: `El sistema evaluará la vigencia actual y enviará automáticamente un Aviso Preventivo (amarillo) o de Vencimiento (rojo) al Dr(a). ${nombre}.`,
+    icon: 'question',
+    showCancelButton: true,
+    confirmButtonColor: '#0d6efd',
+    confirmButtonText: '<i class="bi bi-envelope-paper-fill me-1"></i> Sí, enviar aviso',
+    cancelButtonText: 'Cancelar'
+  }).then((result) => {
+    if (result.isConfirmed) {
+      Swal.fire({ title: 'Enviando correo...', html: 'Contactando al motor de Calidad...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+      var operador = window.USUARIO_ACTUAL ? window.USUARIO_ACTUAL.correo : 'consulta@psicmeizoso.com';
+      google.script.run
+        .withSuccessHandler(function(res) {
+          if (res && res.exito) {
+            Swal.fire('¡Enviado!', res.mensaje, 'success');
+          } else {
+            Swal.fire('No se pudo enviar', res.mensaje, 'error');
+          }
+        })
+        .withFailureHandler(function(err) {
+          Swal.fire('Error del Servidor', err.message, 'error');
+        })
+        .enviarRecordatorioCertificadoBackend(folio, correo, nombre, operador);
+    }
+  });
+};
+
+window.abrirModalRenovacion = function(folio) {
+  var m = (cacheMedicos || []).find(function(x) { return String(x.folio).toUpperCase() === String(folio).toUpperCase(); });
+  if (!m) return;
+  document.getElementById('renovFolio').value = m.folio;
+  document.getElementById('renovNombre').value = m.folio + ' - ' + m.nombreCompleto;
+  document.getElementById('renovTitCons').value = m.titCons || '';
+  document.getElementById('renovTitCert').value = m.titCert || '';
+  document.getElementById('renovFolioCert').value = m.folioCertificado || '';
+  document.getElementById('renovInicio').value = m.inicioCertificadoRaw || '';
+  document.getElementById('renovFin').value = m.finCertificadoRaw || '';
+  document.getElementById('renovPdf').value = '';
+  var modalEl = document.getElementById('modalRenovacionExpress');
+  if (modalEl && typeof bootstrap !== 'undefined') bootstrap.Modal.getOrCreateInstance(modalEl).show();
+};
+
+window.procesarRenovacionExpressUI = async function() {
+  var btn = document.getElementById('btnGuardarRenovacion');
+  btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span> Guardando...';
+  var fileInput = document.getElementById('renovPdf');
+  var archivoB64 = null;
+  if (fileInput.files.length > 0) {
+    var file = fileInput.files[0];
+    if (file.size > 5242880) {
+      Swal.fire('Atención', 'El PDF pesa más de 5MB.', 'warning');
+      btn.disabled = false; btn.innerHTML = '<i class="bi bi-cloud-arrow-up-fill me-2"></i>Guardar y Actualizar Vigencia';
+      return;
+    }
+    var reader = new FileReader();
+    archivoB64 = await new Promise((resolve) => {
+      reader.onload = e => resolve({ base64: e.target.result.split(',')[1], mimeType: file.type, fileName: file.name });
+      reader.readAsDataURL(file);
+    });
+  }
+
+  var datos = {
+    folio: document.getElementById('renovFolio').value,
+    titCons: document.getElementById('renovTitCons').value,
+    titCert: document.getElementById('renovTitCert').value,
+    folioCert: document.getElementById('renovFolioCert').value,
+    inicio: document.getElementById('renovInicio').value,
+    fin: document.getElementById('renovFin').value
+  };
+
+  Swal.fire({ title: 'Actualizando Vigencia...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+
+  var operador = window.USUARIO_ACTUAL ? window.USUARIO_ACTUAL.correo : 'consulta@psicmeizoso.com';
+
+  google.script.run
+    .withSuccessHandler(function(res) {
+      btn.disabled = false; btn.innerHTML = '<i class="bi bi-cloud-arrow-up-fill me-2"></i>Guardar y Actualizar Vigencia';
+      if(res && res.exito) {
+        var modalEl = document.getElementById('modalRenovacionExpress');
+        if (modalEl && typeof bootstrap !== 'undefined') bootstrap.Modal.getInstance(modalEl).hide();
+        Swal.fire('¡Renovado!', res.mensaje, 'success').then(() => {
+          window.cargarDirectorioGeneral();
+        });
+      } else {
+        Swal.fire('Error', res.mensaje, 'error');
+      }
+    })
+    .withFailureHandler(function(err) {
+      btn.disabled = false; btn.innerHTML = '<i class="bi bi-cloud-arrow-up-fill me-2"></i>Guardar y Actualizar Vigencia';
+      Swal.fire('Error de red', err.message, 'error');
+    })
+    .renovarCertificadoExpressBackend(datos, archivoB64, operador);
+};
+
+window.consultarEstadoTokenEnModal = function(folio) {
+  google.script.run
+    .withSuccessHandler(function(res) {
+      var inputToken = document.getElementById('infoTokenActivoModal');
+      if (inputToken) {
+        if (res && res.exito && res.token) {
+          inputToken.value = res.token + ' (ACTIVO)';
+        } else {
+          inputToken.value = 'SIN TOKEN ACTIVO (CONSUMIDO)';
+        }
+      }
+    })
+    .withFailureHandler(function() {
+      var inputToken = document.getElementById('infoTokenActivoModal');
+      if (inputToken) inputToken.value = 'Sin token activo';
+    })
+    .autenticarMedicoPorToken(folio, 'DUMMY_QUERY'); 
+};
+
+window.generarNuevoTokenModalUI = function() {
+  if (!medicoSeleccionadoActual || !medicoSeleccionadoActual.folio) return;
+  Swal.fire({
+    title: '¿Generar nuevo Token?',
+    text: "Se creará una clave única de acceso para el folio " + medicoSeleccionadoActual.folio + ". Si existía un Token activo previo, quedará inhabilitado.",
+    icon: 'question',
+    showCancelButton: true,
+    confirmButtonColor: '#0d6efd',
+    cancelButtonColor: '#6c757d',
+    confirmButtonText: 'Sí, generar Token',
+    cancelButtonText: 'Cancelar'
+  }).then((result) => {
+    if (result.isConfirmed) {
+      Swal.fire({ title: 'Generando Token...', willOpen: () => Swal.showLoading() });
+      google.script.run
+        .withSuccessHandler(function(res) {
+          if (res && res.exito) {
+            document.getElementById('infoTokenActivoModal').value = res.tokenGenerado + ' (ACTIVO)';
+            Swal.fire({
+              title: '¡Token Generado!',
+              html: 'Folio: <strong>' + res.folio + '</strong><br>Clave Token: <span class="fs-4 fw-bold font-monospace text-primary d-block mt-2">' + res.tokenGenerado + '</span>',
+              icon: 'success'
+            });
+          } else {
+            Swal.fire('Error', res.mensaje, 'error');
+          }
+        })
+        .withFailureHandler(function(err) {
+          Swal.fire('Error del servidor', err.message, 'error');
+        })
+        .generarTokenParaMedicoServicio(medicoSeleccionadoActual.folio, 'admin@hu.uanl.mx');
+    }
+  });
+};
+
+window.agregarComentarioUI = function() {
+  if (!medicoSeleccionadoActual) return;
+  var input = document.getElementById('inputNuevoComentario');
+  var comentario = input ? input.value.trim() : '';
+  if (!comentario) { alert("Por favor escriba un comentario."); return; }
+  var btn = document.getElementById('btnAgregarComentario');
+  if (btn) { btn.disabled = true; btn.innerHTML = 'Guardando...'; }
+
+  var operador = window.USUARIO_ACTUAL ? window.USUARIO_ACTUAL.correo : 'consulta@psicmeizoso.com';
+
+  google.script.run
+    .withSuccessHandler(function(res) {
+      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-send-plus-fill me-1"></i> Agregar Nota'; }
+      if (res && res.exito) {
+        document.getElementById('infoComentariosModal').value = res.comentariosActuales;
+        input.value = '';
+        medicoSeleccionadoActual.comentarios = res.comentariosActuales; 
+      } else { alert("Error al guardar: " + (res ? res.mensaje : "Error")); }
+    })
+    .withFailureHandler(function(err) {
+      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-send-plus-fill me-1"></i> Agregar Nota'; }
+      alert("Error del servidor: " + err.message);
+    })
+    .agregarComentarioExpedienteBackend(medicoSeleccionadoActual.folio, comentario, operador);
+};
+
+window.cargarGranularPrivilegiosModal = function(folio) {
+  var tbody = document.getElementById('tbodyGranularPrivilegios');
+  if (!tbody) return;
+  tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-2"><div class="spinner-border spinner-border-sm me-2"></div> Cargando procedimientos...</td></tr>';
+
+  google.script.run
+    .withSuccessHandler(function(res) {
+      if (!res || !res.exito || !res.privilegios || res.privilegios.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-2">Sin privilegios registrados.</td></tr>'; return;
+      }
+      var html = '', agrupados = {};
+      res.privilegios.forEach(function(p) {
+        var cat = p.categoria ? p.categoria.toUpperCase() : 'PROCEDIMIENTOS GENERALES';
+        if (!agrupados[cat]) agrupados[cat] = [];
+        agrupados[cat].push(p);
+      });
+      for (var cat in agrupados) {
+        html += '<tr class="table-secondary"><td colspan="4" class="fw-bold text-dark"><i class="bi bi-diagram-3-fill me-2 text-primary"></i>' + escapeHTML(cat) + '</td></tr>';
+        agrupados[cat].forEach(function(p) {
+          var badgeDict = '<span class="badge bg-secondary">' + escapeHTML(p.estatus) + '</span>';
+          if (p.estatus === 'AUTORIZADO' || p.estatus === 'VIGENTE') badgeDict = '<span class="badge bg-success">AUTORIZADO</span>';
+          else if (p.estatus === 'PRE_AUTORIZADO') badgeDict = '<span class="badge bg-primary">PRE-AUTORIZADO</span>';
+          else if (p.estatus === 'DENEGADO' || p.estatus === 'DENEGADO_JEFE') badgeDict = '<span class="badge bg-danger">DENEGADO</span>';
+          html += '<tr><td class="font-monospace fw-bold ps-4 text-muted">' + escapeHTML(p.codigo) + '</td><td>' + escapeHTML(p.nombre) + '</td><td class="text-center">' + badgeDict + '</td><td class="small text-danger">' + escapeHTML(p.motivo || '') + '</td></tr>';
+        });
+      }
+      tbody.innerHTML = html;
+    })
+    .withFailureHandler(function(err) {
+      tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-2"><i class="bi bi-exclamation-triangle text-warning me-1"></i> No se pudieron cargar los privilegios detallados.</td></tr>';
+    })
+    .obtenerDetallePrivilegiosMedico(folio);
+};
+
+window.imprimirFichaIndividualPDF = function() {
+  if (!medicoSeleccionadoActual || !medicoSeleccionadoActual.folio) return;
+  var btn = document.getElementById('btnPdfFichaModal');
+  var oldHtml = btn ? btn.innerHTML : '<i class="bi bi-file-pdf me-1"></i> PDF Ficha';
+  if (btn) { 
+    btn.disabled = true; 
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Generando...'; 
+  }
+  google.script.run
+    .withSuccessHandler(function(respuesta) {
+      if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
+      if (!respuesta) {
+        Swal.fire('Error', "No se obtuvo respuesta del servidor.", 'error');
+      } else if (respuesta.toString().indexOf("ERROR:") !== -1) {
+        Swal.fire('Atención', respuesta, 'warning');
+      } else {
+        window.open(respuesta, '_blank'); 
+      }
+    })
+    .withFailureHandler(function(err) {
+      if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
+      Swal.fire('Error de Conexión', err.message, 'error');
+    })
+    .generarInformePDFIndividual(medicoSeleccionadoActual, 'admin@hu.uanl.mx');
+};
+
+window.exportarDirectorioPDF = function() {
+  if (!cacheDirectorioFiltrado.length) return Swal.fire('Atención', 'No hay médicos para exportar.', 'warning');
+  var datosLigeros = cacheDirectorioFiltrado.map(function(m) {
+    return { 
+      folio: m.folio, 
+      nombreCompleto: m.nombreCompleto, 
+      relacionHospital: m.relacionHospital, 
+      areaPrivilegios: m.areaPrivilegios, 
+      textoAF: m.textoAF, 
+      estatusOperativo: m.estatusOperativo 
+    };
+  });
+  Swal.fire({ title: 'Generando PDF', text: 'Preparando padrón filtrado...', willOpen: () => Swal.showLoading() });
+  google.script.run
+    .withSuccessHandler(function(respuesta) {
+      Swal.close();
+      if (!respuesta) {
+        Swal.fire('Error', "No se obtuvo respuesta del servidor al generar el PDF.", 'error');
+      } else if (respuesta.toString().indexOf("ERROR:") !== -1) {
+        Swal.fire('Atención', respuesta, 'warning');
+      } else {
+        window.open(respuesta, '_blank'); 
+      }
+    })
+    .withFailureHandler(function(err) {
+      Swal.close();
+      Swal.fire('Error de Conexión', err.message, 'error');
+    })
+    .generarInformePDFListado(datosLigeros, '');
+};
+
+setTimeout(window.cargarDirectorioGeneral, 300);
+
+// === VERIFICACIÓN Y AUTORRELLENO IA EN RENOVACIÓN EXPRESS DE CERTIFICADOS ===
+window._ultimosDatosRenovIA = null;
+
+window.aplicarDatosRenovacionIA = function(datos) {
+  if (!datos || !Array.isArray(datos.certificados) || datos.certificados.length === 0) return 0;
+  var fmtDMY = function(iso) {
+    if (!iso) return '';
+    var m = String(iso).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? (m[3] + '/' + m[2] + '/' + m[1]) : String(iso).trim();
+  };
+  var cons = [], tits = [], fols = [], inis = [], fins = [];
+  datos.certificados.forEach(function(c) {
+    if (c.consejoEmisor) cons.push(String(c.consejoEmisor).replace(/,/g, '').replace(/\s+/g, ' ').trim().toUpperCase());
+    if (c.tituloCertificado) tits.push(String(c.tituloCertificado).replace(/,/g, '').replace(/\s+/g, ' ').trim().toUpperCase());
+    if (c.folioCertificado) fols.push(String(c.folioCertificado).replace(/,/g, '').replace(/\s+/g, ' ').trim().toUpperCase());
+    if (c.inicioVigencia) inis.push(fmtDMY(c.inicioVigencia));
+    if (c.finVigencia) fins.push(fmtDMY(c.finVigencia));
+  });
+  var n = 0;
+  if (cons.length) { document.getElementById('renovTitCons').value = cons.join(', '); n++; }
+  if (tits.length) { document.getElementById('renovTitCert').value = tits.join(', '); n++; }
+  if (fols.length) { document.getElementById('renovFolioCert').value = fols.join(', '); n++; }
+  if (inis.length) { document.getElementById('renovInicio').value = inis.join(', '); n++; }
+  if (fins.length) { document.getElementById('renovFin').value = fins.join(', '); n++; }
+  return n;
+};
+
+window.analizarCertificadoRenovacionIA = function(fileInput) {
+  var statusEl = document.getElementById('renovIaStatus');
+  if (!fileInput || !fileInput.files || !fileInput.files.length) {
+    if (statusEl) statusEl.innerHTML = '';
+    return;
+  }
+  var file = fileInput.files[0];
+  var folio = (document.getElementById('renovFolio') && document.getElementById('renovFolio').value || '').trim().toUpperCase();
+  var nombreRaw = (document.getElementById('renovNombre') && document.getElementById('renovNombre').value || '').trim();
+  var nombreEsperado = nombreRaw.replace(/^\d+\s*-\s*/, '').trim();
+
+  var medObj = (typeof cacheMedicos !== 'undefined' && Array.isArray(cacheMedicos))
+    ? cacheMedicos.find(function(m) { return String(m.folio || '').trim().toUpperCase() === folio; })
+    : null;
+  var curpEsperada = medObj && medObj.curp ? String(medObj.curp).trim().toUpperCase() : '';
+
+  if (statusEl) {
+    statusEl.innerHTML = '<span class="text-primary fw-semibold"><span class="spinner-border spinner-border-sm me-1"></span>Analizando y verificando certificado con Ollama...</span>';
+  }
+
+  var reader = new FileReader();
+  reader.onload = function(ev) {
+    var base64 = ev.target.result.split(',')[1];
+    fetch('/api/ia/extraer-documento', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tipoDocumento: 'CERTIFICADO Y VFO',
+        fileName: file.name,
+        mimeType: file.type || 'application/pdf',
+        dataBase64: base64,
+        folioTemporal: folio,
+        curpSesion: curpEsperada
+      })
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(res) {
+      if (!res || !res.exito || !res.datos) {
+        if (statusEl) statusEl.innerHTML = '<span class="text-warning fw-semibold"><i class="bi bi-exclamation-triangle me-1"></i>' + escapeHTML(res ? res.mensaje : 'No se pudieron extraer datos del certificado.') + '</span>';
+        return;
+      }
+      window._ultimosDatosRenovIA = res.datos;
+      var norm = function(s) {
+        return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+      };
+
+      var titularDoc = norm(res.datos.titularDocumento);
+      var curpDoc = norm(res.datos.curpDocumento).replace(/\s+/g, '');
+      var nomEspNorm = norm(nombreEsperado);
+
+      var conflicto = '';
+      if (curpEsperada && curpDoc && curpDoc.length === 18 && curpEsperada !== curpDoc) {
+        conflicto = 'CURP no coincide (Documento: ' + curpDoc + ' vs Médico: ' + curpEsperada + ')';
+      } else if (titularDoc && nomEspNorm) {
+        var tokensEsp = nomEspNorm.split(' ').filter(function(t) { return t.length >= 3; });
+        var tokensDoc = titularDoc.split(' ').filter(function(t) { return t.length >= 3; });
+        var coincidencias = tokensEsp.filter(function(t) { return tokensDoc.indexOf(t) !== -1; }).length;
+        var minimo = tokensEsp.length >= 2 ? 2 : 1;
+        if (coincidencias < minimo) {
+          conflicto = 'El titular del PDF ("' + res.datos.titularDocumento + '") no coincide con "' + nombreEsperado + '"';
+        }
+      }
+
+      if (conflicto) {
+        if (statusEl) {
+          statusEl.innerHTML = '<div class="alert alert-danger py-2 px-2 mb-0 d-flex justify-content-between align-items-center gap-2">' +
+            '<span><i class="bi bi-shield-exclamation me-1"></i><strong>Alerta de identidad:</strong> ' + escapeHTML(conflicto) + '</span>' +
+            '<button type="button" class="btn btn-outline-danger btn-sm text-nowrap" onclick="var c=window.aplicarDatosRenovacionIA(window._ultimosDatosRenovIA); document.getElementById(\'renovIaStatus\').innerHTML=\'<span class=\\\'text-success fw-semibold\\\'><i class=\\\'bi bi-check-circle me-1\\\'></i>Datos aplicados manualmente (\'+c+\' campos).</span>\';">Aplicar de todas formas</button>' +
+            '</div>';
+        }
+        return;
+      }
+
+      var campos = window.aplicarDatosRenovacionIA(res.datos);
+      var numCerts = Array.isArray(res.datos.certificados) ? res.datos.certificados.length : 0;
+      if (statusEl) {
+        if (campos > 0) {
+          statusEl.innerHTML = '<span class="text-success fw-semibold"><i class="bi bi-shield-check me-1"></i>Identidad verificada (' + escapeHTML(res.datos.titularDocumento || nombreEsperado) + ') · ' + numCerts + ' certificado(s) autorrellenado(s).</span> ' +
+            '<a href="javascript:void(0)" class="ms-2 small" onclick="window.analizarCertificadoRenovacionIA(document.getElementById(\'renovPdf\'))"><i class="bi bi-arrow-clockwise"></i> Re-analizar</a>';
+        } else {
+          statusEl.innerHTML = '<span class="text-warning fw-semibold"><i class="bi bi-exclamation-triangle me-1"></i>Identidad verificada, pero no se detectaron vigencias en el PDF.</span>';
+        }
+      }
+    })
+    .catch(function(err) {
+      if (statusEl) statusEl.innerHTML = '<span class="text-danger"><i class="bi bi-x-circle me-1"></i>Error al analizar con Ollama: ' + escapeHTML(err.message) + '</span>';
+    });
+  };
+  reader.readAsDataURL(file);
+};
+
+if (!window._listenerRenovPdfIA) {
+  window._listenerRenovPdfIA = true;
+  document.addEventListener('change', function(e) {
+    if (e.target && e.target.id === 'renovPdf') {
+      window.analizarCertificadoRenovacionIA(e.target);
+    }
+  });
+}
+
+
+// === GUARDAR_UBICACION_MODAL_START ===
+window.guardarUbicacionModalUI = function() {
+  var folioEl = document.getElementById('infoFolioModal');
+  var ubEl = document.getElementById('infoUbicacionModal');
+  var btn = document.getElementById('btnGuardarUbicacionModal');
+  var st = document.getElementById('statusUbicacionModal');
+  if (!folioEl || !ubEl) return;
+
+  var folio = String(folioEl.value || '').trim().toUpperCase();
+  var ubicacion = String(ubEl.value || '').trim().toUpperCase();
+  if (!ubicacion) {
+    if (st) st.innerHTML = '<span class="text-danger">Escribe o selecciona una ubicación.</span>';
+    return;
+  }
+
+  if (btn) btn.disabled = true;
+  if (st) st.innerHTML = '<span class="text-primary">Guardando...</span>';
+
+  var headers = { 'Content-Type': 'application/json' };
+  var jwt = localStorage.getItem('token') || localStorage.getItem('jwt') || sessionStorage.getItem('token') || '';
+  if (jwt) headers['Authorization'] = 'Bearer ' + jwt;
+
+  fetch('/api/medicos/actualizar-ubicacion', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: headers,
+    body: JSON.stringify({ folio: folio, ubicacion: ubicacion })
+  })
+  .then(function(r) {
+    return r.json().catch(function() { return { exito: false, mensaje: 'HTTP ' + r.status }; });
+  })
+  .then(function(res) {
+    if (btn) btn.disabled = false;
+    if (!res || !res.exito) {
+      if (st) st.innerHTML = '<span class="text-danger">' + escapeHTML(res ? res.mensaje : 'Error al guardar') + '</span>';
+      return;
+    }
+    ubEl.value = res.ubicacion;
+    if (typeof cacheMedicos !== 'undefined' && Array.isArray(cacheMedicos)) {
+      cacheMedicos.forEach(function(item) {
+        if (String(item.folio || '').trim().toUpperCase() === folio) {
+          item.ubicacionFisica = res.ubicacion;
+          item.ub = res.ubicacion;
+        }
+      });
+    }
+    if (typeof window.renderizarTablaPaginadaDirectorio === 'function') {
+      window.renderizarTablaPaginadaDirectorio();
+    }
+    if (st) {
+      st.innerHTML = '<span class="text-success fw-semibold"><i class="bi bi-check-circle-fill me-1"></i>Ubicación actualizada</span>';
+      setTimeout(function() { if (st) st.innerHTML = ''; }, 3000);
+    }
+  })
+  .catch(function(err) {
+    if (btn) btn.disabled = false;
+    if (st) st.innerHTML = '<span class="text-danger">Error de red: ' + escapeHTML(err.message) + '</span>';
+  });
+};
+// === GUARDAR_UBICACION_MODAL_END ===
+
+</script>
+
+<img src="x" onerror="if(!window.scriptConsultaCargado){window.scriptConsultaCargado=true; var s=document.createElement('script'); s.text=document.getElementById('scriptConsultaDirectorio').text; document.body.appendChild(s);} this.remove();" style="display:none;">

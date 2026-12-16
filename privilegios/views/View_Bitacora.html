@@ -1,0 +1,271 @@
+<!-- ============================================================================
+     ARCHIVO: View_Bitacora.html
+     SISTEMA: Control de Credenciales y Privilegios Médicos
+     MÓDULO: Bitácora de Auditoría, Control de Accesos y Cambios
+     ============================================================================ -->
+
+<div class="card card-custom p-4 shadow-sm mb-4 border-0">
+  <!-- ENCABEZADO DE MÓDULO -->
+  <div class="d-flex align-items-center justify-content-between mb-3 border-bottom pb-3">
+    <div class="d-flex align-items-center">
+      <div class="bg-primary bg-opacity-10 p-3 rounded-circle text-primary me-3 shadow-sm">
+        <i class="bi bi-shield-check fs-2"></i>
+      </div>
+      <div>
+        <h5 class="m-0 fw-bold text-dark">Bitácora de Auditoría Integral</h5>
+        <small class="text-muted">Registro inalterable (Audit Trail) de interacciones, modificaciones, carga de archivos y seguridad.</small>
+      </div>
+    </div>
+    <button id="btnActualizarBitacora" class="btn btn-outline-primary fw-semibold shadow-sm" onclick="window.cargarAmbasBitacoras();">
+      <i class="bi bi-arrow-clockwise me-1" id="iconBitacora"></i> Actualizar Registros
+    </button>
+  </div>
+
+  <!-- PESTAÑAS DE NAVEGACIÓN -->
+  <ul class="nav nav-tabs mb-3 border-bottom-0" id="tabsBitacora" role="tablist">
+    <li class="nav-item" role="presentation">
+      <button class="nav-link active fw-bold text-primary border border-bottom-0 bg-white shadow-sm" id="tab-accesos" data-bs-toggle="tab" data-bs-target="#pane-accesos" type="button" role="tab">
+        <i class="bi bi-eye me-1"></i> 1. Consultas y Accesos
+      </button>
+    </li>
+    <li class="nav-item ms-2" role="presentation">
+      <button class="nav-link fw-bold text-success border border-bottom-0 bg-light shadow-sm" id="tab-cambios" data-bs-toggle="tab" data-bs-target="#pane-cambios" type="button" role="tab" onclick="document.getElementById('tab-cambios').classList.replace('bg-light','bg-white')">
+        <i class="bi bi-pencil-square me-1"></i> 2. Modificaciones y Archivos (Cambios)
+      </button>
+    </li>
+  </ul>
+
+  <div class="tab-content" id="tabsBitacoraContent">
+
+    <!-- ============================================================================
+         PANE 1: ACCESOS Y CONSULTAS
+         ============================================================================ -->
+    <div class="tab-pane fade show active" id="pane-accesos" role="tabpanel">
+      <div class="d-flex justify-content-end mb-2">
+        <small class="text-secondary fw-semibold"><i class="bi bi-info-circle me-1"></i>Mostrando últimos 500 eventos de lectura/acceso.</small>
+      </div>
+      <div class="table-responsive bg-white rounded shadow-sm border border-light-subtle" style="max-height: 500px; overflow-y: auto;">
+        <table class="table table-hover table-striped align-middle mb-0" style="font-size: 0.85rem;">
+          <thead class="table-dark text-nowrap" style="position: sticky; top: 0; z-index: 10;">
+            <tr>
+              <th style="width: 15%; padding-left: 15px;">Fecha y Hora</th>
+              <th style="width: 20%;">Usuario / Operador</th>
+              <th style="width: 20%;">Tipo de Evento</th>
+              <th style="width: 45%;">Detalle de la Operación</th>
+            </tr>
+          </thead>
+          <tbody id="tbodyBitacoraAccesos">
+            <tr>
+              <td colspan="4" class="text-center py-5 text-muted">
+                <i class="bi bi-clock-history fs-3 d-block mb-2 text-secondary opacity-50"></i>
+                Haga clic en <strong>Actualizar Registros</strong> para consultar.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ============================================================================
+         PANE 2: CAMBIOS Y ACTUALIZACIONES
+         ============================================================================ -->
+    <div class="tab-pane fade" id="pane-cambios" role="tabpanel">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <small class="text-secondary fw-semibold"><i class="bi bi-info-circle me-1"></i>Mostrando últimas modificaciones de expedientes.</small>
+      </div>
+
+      <!-- NUEVO: BUSCADORES EN TIEMPO REAL -->
+      <div class="row g-2 mb-3 bg-light p-3 rounded border align-items-center">
+        <div class="col-md-3">
+          <label class="small fw-bold text-secondary mb-1">Buscar por Folio:</label>
+          <div class="input-group input-group-sm">
+            <span class="input-group-text bg-white border-success"><i class="bi bi-search text-success"></i></span>
+            <input type="text" class="form-control border-success fw-bold" id="filtroBitacoraFolio" placeholder="Ej. 101, 102..." onkeyup="window.filtrarBitacoraCambios()">
+          </div>
+        </div>
+        <div class="col-md-9">
+          <label class="small fw-bold text-secondary mb-1">Buscar en Detalle de Actualización / Archivos:</label>
+          <div class="input-group input-group-sm">
+            <span class="input-group-text bg-white border-success"><i class="bi bi-search text-success"></i></span>
+            <input type="text" class="form-control border-success" id="filtroBitacoraDetalle" placeholder="Ej. correo, baja, documento..." onkeyup="window.filtrarBitacoraCambios()">
+          </div>
+        </div>
+      </div>
+
+      <div class="table-responsive bg-white rounded shadow-sm border border-light-subtle" style="max-height: 500px; overflow-y: auto;">
+        <table class="table table-hover table-striped align-middle mb-0" style="font-size: 0.85rem;">
+          <thead class="table-success text-nowrap" style="position: sticky; top: 0; z-index: 10;">
+            <tr>
+              <th style="width: 15%; padding-left: 15px;">Fecha y Hora</th>
+              <th style="width: 10%;">Folio</th>
+              <th style="width: 20%;">Usuario Responsable</th>
+              <th style="width: 20%;">Tipo de Cambio</th>
+              <th style="width: 35%;">Detalle de la Actualización / Archivos</th>
+            </tr>
+          </thead>
+          <tbody id="tbodyBitacoraCambios">
+            <tr>
+              <td colspan="5" class="text-center py-5 text-muted">
+                <i class="bi bi-cloud-arrow-up fs-3 d-block mb-2 text-success opacity-50"></i>
+                Haga clic en <strong>Actualizar Registros</strong> para consultar.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div> <!-- FIN TAB CONTENT -->
+</div>
+
+<!-- SCRIPT DE CARGA DE DATOS -->
+<script>
+  // Variables globales para guardar la información sin recargar la base de datos
+  window.datosBitacoraCambiosGlobal = [];
+
+  window.cargarAmbasBitacoras = function() {
+    var btn = document.getElementById('btnActualizarBitacora');
+    var icon = document.getElementById('iconBitacora');
+    
+    if (btn) btn.disabled = true;
+    if (icon) icon.className = "spinner-border spinner-border-sm me-1";
+
+    var tbodyAcc = document.getElementById('tbodyBitacoraAccesos');
+    var tbodyCam = document.getElementById('tbodyBitacoraCambios');
+
+    tbodyAcc.innerHTML = '<tr><td colspan="4" class="text-center py-4 text-primary"><span class="spinner-border spinner-border-sm me-2"></span>Cargando historial de accesos...</td></tr>';
+    tbodyCam.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-success"><span class="spinner-border spinner-border-sm me-2"></span>Cargando historial de cambios...</td></tr>';
+
+    // 1. Cargar Accesos
+    google.script.run
+      .withSuccessHandler(function(dataAccesos) {
+        renderizarAccesos(dataAccesos);
+        
+        // 2. Encadenar la carga de Cambios
+        google.script.run
+          .withSuccessHandler(function(dataCambios) {
+            // Guardamos los datos para el filtro en vivo
+            window.datosBitacoraCambiosGlobal = Array.isArray(dataCambios) ? dataCambios : (dataCambios.datos || []);
+            
+            // Limpiamos los filtros por si tenían algo escrito
+            document.getElementById('filtroBitacoraFolio').value = '';
+            document.getElementById('filtroBitacoraDetalle').value = '';
+            
+            renderizarCambios(window.datosBitacoraCambiosGlobal);
+            
+            if (btn) btn.disabled = false;
+            if (icon) icon.className = "bi bi-arrow-clockwise me-1";
+          })
+          .withFailureHandler(function(err) {
+            tbodyCam.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-danger">Error al cargar cambios: ' + err.message + '</td></tr>';
+            if (btn) btn.disabled = false;
+            if (icon) icon.className = "bi bi-arrow-clockwise me-1";
+          })
+          .obtenerHistorialCambiosBackend();
+
+      })
+      .withFailureHandler(function(err) {
+        tbodyAcc.innerHTML = '<tr><td colspan="4" class="text-center py-4 text-danger">Error al cargar accesos: ' + err.message + '</td></tr>';
+        if (btn) btn.disabled = false;
+        if (icon) icon.className = "bi bi-arrow-clockwise me-1";
+      })
+      .obtenerHistorialAuditoriaBackend();
+  };
+
+  // Función Mágica para filtrar en vivo
+  window.filtrarBitacoraCambios = function() {
+    var txtFolio = document.getElementById('filtroBitacoraFolio').value.toLowerCase().trim();
+    var txtDetalle = document.getElementById('filtroBitacoraDetalle').value.toLowerCase().trim();
+    
+    var filtrados = window.datosBitacoraCambiosGlobal.filter(function(d) {
+      var matchFolio = true;
+      var matchDetalle = true;
+      
+      if (txtFolio) {
+        matchFolio = String(d.folio || '').toLowerCase().includes(txtFolio);
+      }
+      
+      if (txtDetalle) {
+        matchDetalle = String(d.desc_cambio || d.detalle || '').toLowerCase().includes(txtDetalle);
+      }
+      
+      return matchFolio && matchDetalle;
+    });
+    
+    renderizarCambios(filtrados);
+  };
+
+  function escapeHTML(str) {
+    if (!str) return '';
+    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function renderizarAccesos(data) {
+    var tbody = document.getElementById('tbodyBitacoraAccesos');
+    var listaAccesos = Array.isArray(data) ? data : (data.datos || []);
+
+    if (!listaAccesos || listaAccesos.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="4" class="text-center py-4 text-muted">No hay registros de accesos recientes.</td></tr>';
+      return;
+    }
+
+    var html = '';
+    var max = Math.min(listaAccesos.length, 500); 
+    for (var i = 0; i < max; i++) {
+      var d = listaAccesos[i];
+      
+      var fecha = d.fechaHora || d.fecha_hora || d.fecha || '';
+      var usuario = d.usuario || d.operador || '';
+      var evento = d.tipoEvento || d.tipo_evento || d.evento || '';
+      var detalle = d.detalle || d.descripcion || '';
+
+      var tipoClass = "bg-secondary";
+      if (evento.includes("LOGIN")) tipoClass = "bg-primary";
+      if (evento.includes("CONSULTA")) tipoClass = "bg-info text-dark";
+      if (evento.includes("ERROR") || evento.includes("DENEGADO")) tipoClass = "bg-danger";
+
+      html += '<tr>' +
+        '<td class="ps-3 fw-bold text-muted">' + escapeHTML(fecha) + '</td>' +
+        '<td>' + escapeHTML(usuario) + '</td>' +
+        '<td><span class="badge ' + tipoClass + '">' + escapeHTML(evento) + '</span></td>' +
+        '<td class="text-truncate" style="max-width: 300px;" title="' + escapeHTML(detalle) + '">' + escapeHTML(detalle) + '</td>' +
+      '</tr>';
+    }
+    tbody.innerHTML = html;
+  }
+
+  function renderizarCambios(listaCambios) {
+    var tbody = document.getElementById('tbodyBitacoraCambios');
+
+    if (!listaCambios || listaCambios.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-muted">No se encontraron registros con esos filtros.</td></tr>';
+      return;
+    }
+
+    var html = '';
+    var max = Math.min(listaCambios.length, 500);
+    for (var i = 0; i < max; i++) {
+      var d = listaCambios[i];
+      
+      var tCambio = (d.tipo_cambio || d.tipoCambio || '').toUpperCase();
+      
+      var tipoClass = "bg-secondary";
+      if (tCambio.includes("ACTUALIZACIÓN") || tCambio.includes("METADATOS") || tCambio.includes("GESTIÓN")) tipoClass = "bg-warning text-dark";
+      if (tCambio.includes("DOCUMENTOS") || tCambio.includes("CARGA")) tipoClass = "bg-success";
+      if (tCambio.includes("PRIVILEGIOS")) tipoClass = "bg-primary";
+      if (tCambio.includes("BAJA")) tipoClass = "bg-danger";
+
+      html += '<tr>' +
+        '<td class="ps-3 fw-bold text-muted">' + escapeHTML(d.fecha) + '</td>' +
+        '<td class="font-monospace fw-bold text-primary">' + escapeHTML(d.folio) + '</td>' +
+        '<td class="small text-muted">' + escapeHTML(d.responsable) + '</td>' +
+        '<td><span class="badge ' + tipoClass + '">' + escapeHTML(tCambio) + '</span></td>' +
+        '<td class="small" style="max-width: 350px;">' + escapeHTML(d.desc_cambio) + '</td>' +
+      '</tr>';
+    }
+    tbody.innerHTML = html;
+  }
+
+  // Carga automática al abrir la pantalla
+  setTimeout(window.cargarAmbasBitacoras, 300);
+</script>

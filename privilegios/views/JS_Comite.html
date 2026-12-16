@@ -1,0 +1,459 @@
+<script>
+  /**
+   * ============================================================================
+   * ARCHIVO: JS_Comite.html
+   * SISTEMA: Control de Credenciales y Privilegios Médicos
+   * MÓDULO: Lógica de Cliente para Sesiones de Comité y Dictámenes
+   * ============================================================================
+   */
+
+  let CACHE_PROCEDIMIENTOS_EVALUANDO = [];
+  let SESION_ACTIVA_FECHA = '';
+
+  function escapeHTMLComite(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  // -------------------------------------------------------------------------
+  // AUTO-EJECUCIÓN Y EVENTOS
+  // -------------------------------------------------------------------------
+  setTimeout(function() {
+    cargarDropdownSesionesComite();
+  }, 800);
+
+  document.addEventListener('click', function(e) {
+    if (e.target.closest('#itemTabComite') || e.target.closest('.nav-comite')) {
+      cargarDropdownSesionesComite();
+    }
+  });
+
+  /** Consulta las agendas activas de la base de datos */
+  function cargarDropdownSesionesComite() {
+    const select = document.getElementById('selectSesionesComite');
+    if (!select) return;
+    
+    select.innerHTML = '<option value="">-- 🔍 Buscando agendas activas... --</option>';
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (res && res.exito) {
+          if (res.sesiones && res.sesiones.length > 0) {
+            select.innerHTML = '<option value="">-- Seleccione una fecha programada --</option>';
+            res.sesiones.slice().reverse().forEach(s => {
+              const opt = document.createElement('option');
+              opt.value = s.fecha;
+              opt.textContent = `[${s.id}] Agenda del ${s.fecha}`;
+              select.appendChild(opt);
+            });
+          } else {
+            select.innerHTML = '<option value="">-- No hay sesiones programadas --</option>';
+          }
+        } else {
+          select.innerHTML = `<option value="">-- Error: ${escapeHTMLComite(res ? res.mensaje : 'Desconocido')} --</option>`;
+        }
+      })
+      .withFailureHandler(function(err) {
+        select.innerHTML = `<option value="">-- Falla de conexión: ${escapeHTMLComite(err.message)} --</option>`;
+      })
+      .obtenerSesionesComiteDisponibles();
+  }
+
+  /** CREAR NUEVA SESIÓN */
+  function ejecutarCrearSesion() {
+    const input = document.getElementById('inputCrearSesionComite');
+    const btn = document.getElementById('btnCrearSesion');
+    const fecha = input ? input.value : '';
+
+    if (!fecha) { alert("Por favor seleccione una fecha del calendario."); return; }
+
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Creando...';
+
+    google.script.run
+      .withSuccessHandler(res => {
+        btn.disabled = false;
+        btn.innerHTML = 'Crear Sesión';
+        if (res && res.exito) {
+          alert(res.mensaje);
+          input.value = '';
+          cargarDropdownSesionesComite();
+        } else {
+          alert("Error: " + (res ? res.mensaje : "Error desconocido al crear sesión."));
+        }
+      })
+      .withFailureHandler(err => {
+        btn.disabled = false;
+        btn.innerHTML = 'Crear Sesión';
+        alert("Error de servidor: " + err.message);
+      })
+      .crearNuevaSesionComiteBackend(fecha);
+  }
+
+  /** CARGAR AGENDA DESDE EL SELECT */
+  function cargarListasComite() {
+    const select = document.getElementById('selectSesionesComite');
+    const fechaVal = select ? select.value : '';
+
+    if (!fechaVal) { alert("Por favor seleccione una sesión válida del menú desplegable."); return; }
+
+    const btn = document.getElementById('btnCargarAgendaComite');
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Cargando...';
+    }
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="bi bi-arrow-clockwise me-1"></i> Cargar Agenda';
+        }
+        
+        if (res && res.exito) {
+          SESION_ACTIVA_FECHA = res.fechaSesion;
+          const lblSesion = document.getElementById('lblSesionActiva');
+          if (lblSesion) lblSesion.innerText = res.fechaSesion;
+          
+          const panelGestion = document.getElementById('panelGestionSesion');
+          if (panelGestion) panelGestion.classList.remove('d-none');
+          
+          renderizarTablasComite(res);
+        } else {
+          alert("Error: " + (res ? res.mensaje : "No se pudo consultar la agenda."));
+        }
+      })
+      .withFailureHandler(function(err) {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="bi bi-arrow-clockwise me-1"></i> Cargar Agenda';
+        }
+        alert("Error de servidor: " + err.message);
+      })
+      .obtenerMedicosParaSesionComite(fechaVal);
+  }
+
+  function renderizarTablasComite(res) {
+    const L = res.listas || {};
+
+    const renderTabla = (idBody, lista) => {
+      const tbody = document.getElementById(idBody);
+      if (!tbody) return;
+      tbody.innerHTML = '';
+      
+      if (!lista || lista.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted p-3">Sin expedientes programados en esta área</td></tr>';
+        return;
+      }
+
+      lista.forEach(m => {
+        let tr = document.createElement('tr');
+        const folioEsc = escapeHTMLComite(m.folio || '');
+        const nombreEsc = escapeHTMLComite(m.nombreCompleto || 'Sin Nombre');
+        const dpmEsc = escapeHTMLComite(m.dpm || '');
+        
+        const nombreParaAttr = nombreEsc.replace(/'/g, "\\'");
+
+        tr.innerHTML = `
+          <td><strong class="text-primary font-monospace">${folioEsc}</strong></td>
+          <td class="fw-semibold text-dark">${nombreEsc}</td>
+          <td><span class="badge bg-secondary font-monospace text-wrap text-start">${dpmEsc}</span></td>
+          <td class="text-center">
+            <div class="d-flex justify-content-center gap-1">
+              <button class="btn btn-sm btn-primary fw-bold" onclick="abrirModalDictamen('${folioEsc}', '${nombreParaAttr}', '${dpmEsc}')">
+                <i class="bi bi-pencil-square"></i> Evaluar
+              </button>
+              <button class="btn btn-sm btn-outline-danger fw-bold" onclick="ejecutarQuitarMedico('${folioEsc}')" title="Quitar Médico de esta sesión">
+                <i class="bi bi-person-x-fill"></i>
+              </button>
+            </div>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+    };
+
+    renderTabla('tbIntPrimeraVez', L.intPrimeraVez);
+    renderTabla('tbExtPrimeraVez', L.extPrimeraVez);
+    renderTabla('tbIntRenovacion', L.intRenovacion);
+    renderTabla('tbExtRenovacion', L.extRenovacion);
+
+    const bIntPV = document.getElementById('badgeIntPV'); if (bIntPV) bIntPV.innerText = (L.intPrimeraVez || []).length;
+    const bExtPV = document.getElementById('badgeExtPV'); if (bExtPV) bExtPV.innerText = (L.extPrimeraVez || []).length;
+    const bIntRen = document.getElementById('badgeIntRen'); if (bIntRen) bIntRen.innerText = (L.intRenovacion || []).length;
+    const bExtRen = document.getElementById('badgeExtRen'); if (bExtRen) bExtRen.innerText = (L.extRenovacion || []).length;
+  }
+
+  /** REPROGRAMAR SESIÓN COMPLETA */
+  function ejecutarReprogramarSesion() {
+    const inputNueva = document.getElementById('inputReprogramarSesion');
+    const nuevaFecha = inputNueva ? inputNueva.value : '';
+
+    if (!SESION_ACTIVA_FECHA || !nuevaFecha) {
+      alert("Seleccione la nueva fecha en el calendario."); return;
+    }
+
+    if (!confirm(`¿Está seguro de reprogramar la sesión actual (${SESION_ACTIVA_FECHA}) a la nueva fecha? Esto moverá a todos los médicos asignados.`)) return;
+
+    const btn = document.getElementById('btnReprogramar');
+    if (btn) btn.disabled = true;
+
+    google.script.run
+      .withSuccessHandler(res => {
+        if (btn) btn.disabled = false;
+        if (res && res.exito) {
+          alert(res.mensaje);
+          if (inputNueva) inputNueva.value = '';
+          const panelGestion = document.getElementById('panelGestionSesion');
+          if (panelGestion) panelGestion.classList.add('d-none');
+          cargarDropdownSesionesComite();
+          ['tbIntPrimeraVez','tbExtPrimeraVez','tbIntRenovacion','tbExtRenovacion'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.innerHTML = '<tr><td colspan="4" class="text-center text-muted p-3">Agenda movida. Seleccione la nueva fecha para verla.</td></tr>';
+          });
+        } else { alert("Error: " + (res ? res.mensaje : "Error desconocido")); }
+      })
+      .withFailureHandler(err => {
+        if (btn) btn.disabled = false;
+        alert("Error de servidor: " + err.message);
+      })
+      .reprogramarSesionComiteBackend(SESION_ACTIVA_FECHA, nuevaFecha);
+  }
+
+  /** CANCELAR SESIÓN COMPLETA */
+  function ejecutarCancelarSesion() {
+    if (!SESION_ACTIVA_FECHA) return;
+
+    if (!confirm(`⚠️ ALERTA: ¿Desea CANCELAR la sesión del ${SESION_ACTIVA_FECHA}? Todos los expedientes regresarán a estatus pendiente.`)) return;
+
+    const btn = document.getElementById('btnCancelarSesion');
+    if (btn) btn.disabled = true;
+
+    google.script.run
+      .withSuccessHandler(res => {
+        if (btn) btn.disabled = false;
+        if (res && res.exito) {
+          alert(res.mensaje);
+          const panelGestion = document.getElementById('panelGestionSesion');
+          if (panelGestion) panelGestion.classList.add('d-none');
+          cargarDropdownSesionesComite();
+          ['tbIntPrimeraVez','tbExtPrimeraVez','tbIntRenovacion','tbExtRenovacion'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.innerHTML = '<tr><td colspan="4" class="text-center text-muted p-3">Sesión cancelada.</td></tr>';
+          });
+        } else { alert("Error: " + (res ? res.mensaje : "Error desconocido")); }
+      })
+      .withFailureHandler(err => {
+        if (btn) btn.disabled = false;
+        alert("Error de servidor: " + err.message);
+      })
+      .cancelarSesionComiteBackend(SESION_ACTIVA_FECHA);
+  }
+
+  /** QUITAR MÉDICO DE LA SESIÓN */
+  function ejecutarQuitarMedico(folio) {
+    if (!confirm(`¿Desea retirar al folio ${folio} de esta sesión?`)) return;
+
+    google.script.run
+      .withSuccessHandler(res => {
+        if (res && res.exito) {
+          alert(`Médico ${folio} retirado exitosamente.`);
+          cargarListasComite();
+        } else { alert("Error: " + (res ? res.mensaje : "Error desconocido")); }
+      })
+      .withFailureHandler(err => {
+        alert("Error de servidor: " + err.message);
+      })
+      .quitarMedicoDeSesionBackend(folio);
+  }
+
+  // --- MODAL DE EVALUACIÓN ---
+
+  function abrirModalDictamen(folio, nombre, dpm) {
+    const elFolio = document.getElementById('dictamenFolioMed'); if (elFolio) elFolio.innerText = folio;
+    const elNom = document.getElementById('dictamenNombreMed'); if (elNom) elNom.innerText = nombre;
+    const elDpm = document.getElementById('dictamenDpmMed'); if (elDpm) elDpm.innerText = dpm;
+
+    const elIni = document.getElementById('dictamenVigInicio'); if (elIni) elIni.value = '';
+    const elFin = document.getElementById('dictamenVigFin'); if (elFin) elFin.value = '';
+
+    const tbody = document.getElementById('tbodyProcedimientosDictamen');
+    if (tbody) {
+      tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted p-4"><span class="spinner-border spinner-border-sm me-2"></span> Cargando catálogo del especialista...</td></tr>';
+    }
+
+    let modalElement = document.getElementById('modalDictamenGranular');
+    if (modalElement && typeof bootstrap !== 'undefined') {
+      let modalInstance = bootstrap.Modal.getInstance(modalElement) || new bootstrap.Modal(modalElement);
+      modalInstance.show();
+    }
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (res && res.exito) {
+          CACHE_PROCEDIMIENTOS_EVALUANDO = res.procedimientos || [];
+          renderizarFilasDictamen(CACHE_PROCEDIMIENTOS_EVALUANDO);
+        } else {
+          alert("Error al cargar procedimientos: " + (res ? res.mensaje : 'Error desconocido'));
+        }
+      })
+      .withFailureHandler(function(err) {
+        if (tbody) tbody.innerHTML = '<tr><td colspan="4" class="text-center text-danger p-3">Error de servidor al cargar procedimientos.</td></tr>';
+      })
+      .obtenerProcedimientosParaDictamen(folio);
+  }
+
+  function renderizarFilasDictamen(procedimientos) {
+    const tbody = document.getElementById('tbodyProcedimientosDictamen');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+
+    if (!procedimientos || procedimientos.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="4" class="text-center text-warning p-3">El médico no tiene procedimientos registrados.</td></tr>';
+      return;
+    }
+
+    procedimientos.forEach((p, index) => {
+      let tr = document.createElement('tr');
+      const esAceptado = (p.estatusActual !== 'DENEGADO');
+
+      const tituloDpmEsc = escapeHTMLComite(p.tituloDpm || '');
+      const subcatEsc = escapeHTMLComite(p.subcategoria || '');
+      const procEsc = escapeHTMLComite(p.procedimiento || '');
+      const motivoEsc = escapeHTMLComite(p.motivoDenegacion || '');
+
+      tr.innerHTML = `
+        <td class="text-start font-monospace align-middle">
+          <span class="badge bg-light text-danger border border-danger-subtle px-2 py-1 text-wrap text-start" style="font-size: 0.8rem; line-height: 1.2;">${tituloDpmEsc}</span>
+        </td>
+        <td class="small align-middle">
+          <span class="d-block text-secondary fw-bold text-uppercase mb-1" style="font-size:0.72rem; letter-spacing: 0.5px;">${subcatEsc}</span>
+          <span class="text-dark fw-bold" style="font-size: 0.92rem;">${procEsc}</span>
+        </td>
+        <td class="text-center align-middle">
+          <div class="btn-group btn-group-sm" role="group">
+            <input type="radio" class="btn-check" name="btnradio_${index}" id="rad_acep_${index}" ${esAceptado ? 'checked' : ''} onchange="toggleMotivoRow(${index}, true)">
+            <label class="btn btn-outline-success" for="rad_acep_${index}">Aceptar</label>
+
+            <input type="radio" class="btn-check" name="btnradio_${index}" id="rad_den_${index}" ${!esAceptado ? 'checked' : ''} onchange="toggleMotivoRow(${index}, false)">
+            <label class="btn btn-outline-danger" for="rad_den_${index}">Denegar</label>
+          </div>
+        </td>
+        <td class="align-middle">
+          <input type="text" class="form-control form-control-sm" id="motivo_${index}" 
+                 value="${motivoEsc}" ${esAceptado ? 'disabled placeholder="N/A"' : 'placeholder="Motivo obligatorio..."'}>
+        </td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
+
+  function toggleMotivoRow(index, esAprobado) {
+    const inputMotivo = document.getElementById(`motivo_${index}`);
+    if (!inputMotivo) return;
+    if (esAprobado) {
+      inputMotivo.value = '';
+      inputMotivo.disabled = true;
+      inputMotivo.placeholder = 'N/A';
+    } else {
+      inputMotivo.disabled = false;
+      inputMotivo.placeholder = 'Especifique motivo...';
+      inputMotivo.focus();
+    }
+  }
+
+  function marcarTodosDictamen(aprobarTodos) {
+    CACHE_PROCEDIMIENTOS_EVALUANDO.forEach((p, index) => {
+      const radAcep = document.getElementById(`rad_acep_${index}`);
+      const radDen = document.getElementById(`rad_den_${index}`);
+      if (radAcep && radDen) {
+        radAcep.checked = aprobarTodos;
+        radDen.checked = !aprobarTodos;
+        toggleMotivoRow(index, aprobarTodos);
+      }
+    });
+  }
+
+  function guardarDictamenEvaluado() {
+    const folioEl = document.getElementById('dictamenFolioMed');
+    const folio = folioEl ? folioEl.innerText : '';
+    
+    const vInicio = document.getElementById('dictamenVigInicio') ? document.getElementById('dictamenVigInicio').value : '';
+    const vFin = document.getElementById('dictamenVigFin') ? document.getElementById('dictamenVigFin').value : '';
+    
+    const dictamenesPayload = [];
+    let denegadoSinMotivo = false;
+
+    CACHE_PROCEDIMIENTOS_EVALUANDO.forEach((p, index) => {
+      const radAcep = document.getElementById(`rad_acep_${index}`);
+      const esAprobado = radAcep ? radAcep.checked : true;
+      const inputMotivo = document.getElementById(`motivo_${index}`);
+      const motivoVal = inputMotivo ? inputMotivo.value.trim() : '';
+      
+      if (!esAprobado && !motivoVal) denegadoSinMotivo = true;
+
+      dictamenesPayload.push({
+        filaIndex: p.filaIndex,
+        estatus: esAprobado ? 'AUTORIZADO' : 'DENEGADO',
+        motivo: esAprobado ? '' : motivoVal
+      });
+    });
+
+    if (denegadoSinMotivo) {
+      alert("Atención: Debe escribir un motivo de denegación para cada procedimiento rechazado.");
+      return;
+    }
+
+    const btn = document.getElementById('btnGuardarDictamenModal');
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Registrando...';
+    }
+
+    const usuarioOp = (window.USUARIO_ACTUAL && window.USUARIO_ACTUAL.correo) ? window.USUARIO_ACTUAL.correo : 
+                      ((typeof usuarioSesion !== 'undefined' && usuarioSesion && usuarioSesion.correo) ? usuarioSesion.correo : '');
+
+    // Payload de dictamen estructurado en un solo objeto para sincronización perfecta con Mod_Comite.gs
+    const payload = {
+      folio: folio,
+      dictamenes: dictamenesPayload,
+      fechaInicio: vInicio,
+      fechaFin: vFin,
+      usuario: usuarioOp,
+      fechaSesion: SESION_ACTIVA_FECHA
+    };
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="bi bi-check-lg me-1"></i> Asentar Dictamen de Comité';
+        }
+
+        if (res && res.exito) {
+          alert(res.mensaje);
+          let modalElement = document.getElementById('modalDictamenGranular');
+          if (modalElement && typeof bootstrap !== 'undefined') {
+            let modalInstance = bootstrap.Modal.getInstance(modalElement);
+            if (modalInstance) modalInstance.hide();
+          }
+          cargarListasComite();
+        } else {
+          alert(res ? res.mensaje : "Error al registrar dictamen.");
+        }
+      })
+      .withFailureHandler(function(err) {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="bi bi-check-lg me-1"></i> Asentar Dictamen de Comité';
+        }
+        alert("Error de servidor: " + err.message);
+      })
+      .guardarDictamenGranularComite(payload);
+  }
+</script>

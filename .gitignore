@@ -1,0 +1,26 @@
+# Secretos y entorno (se conservan los .example)
+.env*
+!.env*.example
+
+# Datos de PostgreSQL de desarrollo
+data-dev/
+
+# Dependencias
+node_modules/
+
+# Respaldos
+BACKUPS/
+
+# Logs y temporales
+*.log
+*.bak*
+
+# Configuración local de Claude Code
+.claude/settings.local.json
+
+# Datos potencialmente reales (no versionar)
+privilegios/expedientes/
+evaluaciones/*.xlsx
+evaluaciones/*.xlsm
+evaluaciones/datos/
+privilegios/Viejo Sistema/

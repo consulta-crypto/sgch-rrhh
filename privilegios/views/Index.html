@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <base target="_top">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sistema de Privilegios Médicos - HU</title>
+  
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet">
+  
+  <?!= include('Styles'); ?>
+</head>
+<body class="bg-light">
+
+  <div id="bannerSistema" class="bg-warning text-dark text-center fw-bold py-2 px-3 shadow-sm position-relative" style="display: none; z-index: 1050;">
+    <i class="bi bi-exclamation-triangle-fill me-2 fs-5 align-middle"></i>
+    <span id="textoBannerSistema" class="align-middle"></span>
+  </div>
+
+  <header class="header-hu py-3 shadow-sm bg-dark text-white">
+    <div class="container d-flex justify-content-between align-items-center">
+      <div class="d-flex align-items-center">
+        <div>
+          <h5 class="m-0 fw-bold">Sistema de Privilegios Médicos</h5>
+          <small class="text-white-50">Hospital Universitario - UANL · Jefatura de Recursos Humanos</small>
+        </div>
+      </div>
+      <div class="d-flex align-items-center gap-2">
+        <span class="badge bg-light text-dark fs-6 px-3 py-2" id="lblUsuarioRol">Verificando...</span>
+        <button class="btn btn-sm btn-outline-light d-none" id="btnCerrarSesion" onclick="if(window.cerrarSesionUsuario) window.cerrarSesionUsuario();" title="Cerrar Sesión">
+          <i class="bi bi-box-arrow-right"></i> Salir
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div id="seccionAuth">
+    <?!= include('View_Login'); ?>
+  </div>
+
+  <div id="seccionAppPrincipal" style="display: none;">
+    <div class="bg-white border-bottom shadow-sm mb-4">
+      <div class="container">
+        <ul class="nav nav-pills py-2" id="mainNav" role="tablist">
+          <li class="nav-item" role="presentation" id="itemTabConsulta">
+            <button class="nav-link active fw-semibold" id="tab-consulta" data-bs-toggle="pill" data-bs-target="#sec-consulta" type="button" role="tab">
+              <i class="bi bi-search me-1"></i> Consulta Especialistas
+            </button>
+          </li>
+          
+          <li class="nav-item" role="presentation" id="itemTabComite">
+            <button class="nav-link fw-semibold text-primary" id="tab-comite" data-bs-toggle="pill" data-bs-target="#sec-comite" type="button" role="tab">
+              <i class="bi bi-person-check-fill me-1"></i> Comité de Credenciales
+            </button>
+          </li>
+
+          <li class="nav-item" role="presentation" id="itemTabInvitaciones">
+            <button class="nav-link fw-semibold text-info" id="tab-invitaciones" data-bs-toggle="pill" data-bs-target="#sec-invitaciones" type="button" role="tab">
+              <i class="bi bi-envelope-paper-fill me-1"></i> Enviar Invitaciones
+            </button>
+          </li>
+
+          <li class="nav-item" role="presentation" id="itemTabVentanilla">
+            <button class="nav-link fw-semibold" id="tab-ventanilla" data-bs-toggle="pill" data-bs-target="#sec-ventanilla" type="button" role="tab">
+              <i class="bi bi-person-badge me-1"></i> Ventanilla / Pre-Registro
+            </button>
+          </li>
+
+          <li class="nav-item" role="presentation" id="itemTabPortalMedico">
+            <button class="nav-link fw-semibold text-success" id="tab-portal-medico" data-bs-toggle="pill" data-bs-target="#sec-portal-medico" type="button" role="tab">
+              <i class="bi bi-person-gear me-1"></i> Portal del Médico
+            </button>
+          </li>
+
+          <li class="nav-item" role="presentation" id="itemTabJefaturas">
+            <button class="nav-link fw-semibold text-warning" id="tab-jefaturas" data-bs-toggle="pill" data-bs-target="#sec-jefaturas" type="button" role="tab" onclick="if(window.cargarServiciosJefaturasUI) window.cargarServiciosJefaturasUI();">
+              <i class="bi bi-file-earmark-slides me-1"></i> Reportes a Jefaturas
+            </button>
+          </li>
+
+          <li class="nav-item" role="presentation" id="itemTabAsignacion">
+            <button class="nav-link fw-semibold" id="tab-asignacion" data-bs-toggle="pill" data-bs-target="#sec-asignacion" type="button" role="tab" onclick="if(window.inicializarModuloAsignacionManual) window.inicializarModuloAsignacionManual();">
+              <i class="bi bi-folder-symlink me-1"></i> Asignación de Privilegios
+            </button>
+          </li>
+
+          <li class="nav-item" role="presentation" id="itemTabCreacionExpediente">
+            <button class="nav-link fw-semibold" id="tab-creacion-expediente" data-bs-toggle="pill" data-bs-target="#sec-creacion-expediente" type="button" role="tab">
+              <i class="bi bi-folder-plus me-1"></i> Creación de Expedientes
+            </button>
+          </li>
+
+          <li class="nav-item" role="presentation" id="itemTabAuditoria">
+            <button class="nav-link fw-semibold" id="tab-auditoria" data-bs-toggle="pill" data-bs-target="#sec-auditoria" type="button" role="tab" onclick="if(window.cargarListaAuditoria) window.cargarListaAuditoria();">
+              <i class="bi bi-clipboard-check me-1"></i> Auditoría e Inventario
+            </button>
+          </li>
+
+          <li class="nav-item" role="presentation" id="itemTabBitacora">
+            <button class="nav-link fw-semibold" id="tab-bitacora" data-bs-toggle="pill" data-bs-target="#sec-bitacora" type="button" role="tab" onclick="if(window.cargarBitacoraAccesos) window.cargarBitacoraAccesos();">
+              <i class="bi bi-shield-lock me-1"></i> Bitácora de Accesos
+            </button>
+          </li>
+
+          <li class="nav-item" role="presentation" id="itemTabAdmin">
+            <button class="nav-link fw-semibold text-danger" id="tab-admin" data-bs-toggle="pill" data-bs-target="#sec-admin" type="button" role="tab" onclick="if(window.cargarAdminUsuarios) window.cargarAdminUsuarios();">
+              <i class="bi bi-shield-lock-fill me-1"></i> Panel Admin
+            </button>
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    <main class="container-fluid px-4 pb-5">
+      <div class="tab-content" id="nav-tabContent">
+        <div class="tab-pane fade show active" id="sec-consulta" role="tabpanel">
+          <?!= include('View_Consulta'); ?>
+        </div>
+
+        <div class="tab-pane fade" id="sec-comite" role="tabpanel">
+          <?!= include('View_Comite'); ?>
+        </div>
+
+        <div class="tab-pane fade" id="sec-invitaciones" role="tabpanel">
+          <?!= include('View_Invitaciones'); ?>
+        </div>
+
+        <div class="tab-pane fade" id="sec-ventanilla" role="tabpanel">
+          <?!= include('Form_PreRegistro'); ?>
+        </div>
+
+        <div class="tab-pane fade" id="sec-portal-medico" role="tabpanel">
+          <?!= include('View_PortalMedico'); ?>
+        </div>
+
+        <div class="tab-pane fade" id="sec-jefaturas" role="tabpanel">
+          <?!= include('View_ReportesJefaturas'); ?>
+        </div>
+
+        <div class="tab-pane fade" id="sec-asignacion" role="tabpanel">
+          <?!= include('View_AsignacionManual'); ?>
+        </div>
+
+        <div class="tab-pane fade" id="sec-creacion-expediente" role="tabpanel">
+          <?!= include('View_CreacionExpediente'); ?>
+        </div>
+
+        <div class="tab-pane fade" id="sec-auditoria" role="tabpanel">
+          <?!= include('View_Auditoria'); ?>
+        </div>
+
+        <div class="tab-pane fade" id="sec-bitacora" role="tabpanel">
+          <?!= include('View_Bitacora'); ?>
+        </div>
+
+        <div class="tab-pane fade" id="sec-admin" role="tabpanel">
+          <?!= include('View_Admin'); ?>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div id="seccionMantenimiento" class="container text-center mt-5 pt-5" style="display: none;">
+    <div class="row justify-content-center">
+      <div class="col-md-6">
+        <div class="card border-0 shadow-lg p-5 bg-white rounded-4">
+          <i class="bi bi-shield-lock-fill text-danger mb-3" style="font-size: 5rem;"></i>
+          <h2 class="fw-bold text-dark">Sistema en Mantenimiento</h2>
+          <p class="lead text-muted mt-3" id="textoMantenimiento">Estamos realizando una actualización programada para mejorar la plataforma.</p>
+          <hr class="my-4">
+          <p class="text-secondary small fw-bold">Por favor, intente ingresar más tarde.</p>
+          <button class="btn btn-outline-secondary btn-sm mt-2" onclick="window.location.reload();">
+            <i class="bi bi-arrow-clockwise me-1"></i> Volver a intentar
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+  
+  <script>
+    window.activarPantallaBloqueo = function(mensajePersonalizado) {
+      document.getElementById('seccionAuth').style.display = 'none';
+      document.getElementById('seccionAppPrincipal').style.display = 'none';
+      document.getElementById('seccionMantenimiento').style.display = 'block';
+      
+      if (mensajePersonalizado) {
+        document.getElementById('textoMantenimiento').textContent = mensajePersonalizado;
+      }
+    };
+
+    document.addEventListener("DOMContentLoaded", function() {
+      if (typeof google !== 'undefined' && google.script && google.script.run) {
+        google.script.run
+          .withSuccessHandler(function(estado) {
+            var bannerEl = document.getElementById('bannerSistema');
+            var textoEl = document.getElementById('textoBannerSistema');
+            
+            if (estado && estado.banner && estado.banner.trim() !== "") {
+              textoEl.textContent = estado.banner;
+              bannerEl.style.display = 'block';
+            }
+          })
+          .consultarEstadoSistema();
+      }
+    });
+  </script>
+
+  <?!= include('JS_Client'); ?>
+  <?!= include('JS_Comite'); ?>
+</body>
+</html>

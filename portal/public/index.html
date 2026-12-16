@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Portal SGC-RRHH — Expediente del Trabajador</title>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --ink: #0f172a;
+      --muted: #64748b;
+      --brand: #0f4c81;
+      --brand-2: #1d6fa5;
+      --border: #e2e8f0;
+      --ok-bg: #dcfce7;
+      --ok-ink: #166534;
+      --warn-bg: #fef3c7;
+      --warn-ink: #92400e;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+    header { background: linear-gradient(135deg, var(--brand), var(--brand-2)); color: #fff; padding: 14px 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    header h1 { margin: 0; font-size: 18px; font-weight: 700; }
+    header .sub { font-size: 12px; opacity: .9; }
+    .tabs { display: flex; gap: 8px; }
+    .tab-btn { border: 1px solid rgba(255,255,255,.35); background: rgba(255,255,255,.12); color: #fff; padding: 7px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px; }
+    .tab-btn.active { background: #fff; color: var(--brand); }
+    .container { max-width: 1280px; margin: 20px auto; padding: 0 18px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+    .search-grid { display: grid; grid-template-columns: minmax(220px, 1.1fr) minmax(240px, 1.4fr) auto auto; gap: 10px; align-items: center; }
+    @media (max-width: 820px) { .search-grid { grid-template-columns: 1fr; } }
+    select, .search-grid input { width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; background: #fff; }
+    button.primary { background: var(--brand); color: #fff; border: none; padding: 10px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    button.primary:hover { background: var(--brand-2); }
+    button.secondary { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; padding: 10px 14px; border-radius: 8px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    button.secondary:hover { background: #e2e8f0; }
+    .result-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+    .result-bar select { flex: 1; min-width: 260px; max-width: 640px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+    .kv { font-size: 13px; margin-bottom: 6px; }
+    .kv b { color: #334155; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .badge.ok { background: var(--ok-bg); color: var(--ok-ink); }
+    .badge.warn { background: var(--warn-bg); color: var(--warn-ink); }
+    h2, h3 { margin-top: 0; color: var(--brand); }
+    h3 { font-size: 15px; margin-bottom: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 8px 10px; text-align: left; }
+    th { background: #f8fafc; color: #334155; font-weight: 700; }
+    .mod-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; }
+    .mod-card { border: 1px solid var(--border); border-radius: 10px; padding: 14px; background: #f8fafc; }
+    .mod-card a { display: inline-block; margin-top: 8px; color: var(--brand); font-weight: 700; text-decoration: none; font-size: 13px; }
+    .hidden { display: none; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .inline-edit { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+    .inline-edit input { flex: 1; min-width: 180px; padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; }
+    .inline-edit button { padding: 6px 12px; border-radius: 6px; border: none; background: var(--brand); color: #fff; font-weight: 600; cursor: pointer; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Portal SGC-RRHH — Expediente Integral del Trabajador</h1>
+      <div class="sub" id="statusBar">Conectando a hu_rrhh_sgc...</div>
+    </div>
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="expediente" onclick="cambiarTab('expediente')">Expediente del Trabajador</button>
+      <button class="tab-btn" data-tab="modulos" onclick="cambiarTab('modulos')">Módulos SGC</button>
+    </div>
+  </header>
+
+  <div class="container">
+    <section id="tab-expediente">
+      <div class="card">
+        <h2>Buscar Expediente</h2>
+        <div class="search-grid">
+          <select id="areaSelect" onchange="ejecutarFiltro()">
+            <option value="">— Todas las áreas / servicios —</option>
+          </select>
+          <input id="qInput" type="text" placeholder="Nombre, apellidos, matrícula o #persona_id..." onkeydown="if(event.key==='Enter') ejecutarFiltro()" />
+          <button class="primary" onclick="ejecutarFiltro()">Buscar</button>
+          <button class="secondary" onclick="limpiarFiltros()">Limpiar</button>
+        </div>
+        <div class="result-bar hidden" id="resultBar">
+          <span class="muted" id="resultCount"></span>
+          <select id="matchSelect" onchange="if(this.value) cargarExpediente(this.value)"></select>
+        </div>
+        <div class="muted" id="emptyHint" style="margin-top:10px;">Selecciona un área/servicio o escribe un nombre, apellido o número de empleado para consultar su expediente.</div>
+      </div>
+
+      <div id="expedientePanel" class="hidden">
+        <div class="card" id="fichaCard"></div>
+        <div class="card" id="evalCard"></div>
+        <div class="grid-2">
+          <div class="card" id="capCard"></div>
+          <div class="card" id="saludCard"></div>
+        </div>
+        <div class="card" id="histCard"></div>
+      </div>
+    </section>
+
+    <section id="tab-modulos" class="hidden">
+      <div class="card">
+        <h2>Ecosistema del Sistema de Gestión de Calidad de RR. HH.</h2>
+        <p class="muted">Todos los procesos laborales del personal hospitalario convergen sobre la base central <b>hu_rrhh_sgc</b>.</p>
+        <div class="mod-grid" id="modulosGrid"></div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const hostIP = window.location.hostname || 'localhost';
+    function cambiarTab(tab) {
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+      document.getElementById('tab-expediente').classList.toggle('hidden', tab !== 'expediente');
+      document.getElementById('tab-modulos').classList.toggle('hidden', tab !== 'modulos');
+    }
+
+    function esc(v) {
+      return String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    }
+
+    async function cargarSalud() {
+      try {
+        const r = await fetch('/api/health');
+        const d = await r.json();
+        if (d.status === 'ok') {
+          document.getElementById('statusBar').textContent =
+            `BD: ${d.db.base_datos} · Rol: ${d.db.usuario_bd} · Plantilla: ${d.db.total_empleados} · Evaluaciones: ${d.db.total_evaluaciones} · PMID: ${d.db.total_pmid}`;
+          renderModulos(d.modulos_en_bd || {});
+        }
+      } catch (e) {
+        document.getElementById('statusBar').textContent = 'Error consultando estado de BD';
+      }
+    }
+
+    async function cargarAreas() {
+      try {
+        const r = await fetch('/api/areas');
+        const d = await r.json();
+        if (!d.ok) return;
+        const sel = document.getElementById('areaSelect');
+        sel.innerHTML = '<option value="">— Todas las áreas / servicios —</option>' +
+          (d.areas || []).map(a =>
+            `<option value="${esc(a.codigo_area)}">${esc(a.codigo_area)} — ${esc(a.titulo_area)} (${esc(a.total_empleados)})</option>`
+          ).join('');
+      } catch (e) {}
+    }
+
+    function limpiarFiltros() {
+      document.getElementById('areaSelect').value = '';
+      document.getElementById('qInput').value = '';
+      document.getElementById('resultBar').classList.add('hidden');
+      document.getElementById('expedientePanel').classList.add('hidden');
+      const hint = document.getElementById('emptyHint');
+      hint.textContent = 'Selecciona un área/servicio o escribe un nombre, apellido o número de empleado para consultar su expediente.';
+      hint.classList.remove('hidden');
+    }
+
+    function renderModulos(mods) {
+      const cards = [
+        { titulo: 'Evaluación del Desempeño (PR-01)', desc: 'Evaluaciones periódicas 80/20, Inicial (RC-13), PMID y Cierre/DNC (RC-17).', badge: 'Activo', ok: true, url: `http://${hostIP}:4001` },
+        { titulo: 'Capacitación (PG-03)', desc: 'Catálogo de cursos, asistencias, constancias y cierre de DNC.', badge: mods.capacitacion ? 'En BD' : 'Esquema listo', ok: !!mods.capacitacion, url: null },
+        { titulo: 'Incapacidades y Salud (PG-02)', desc: 'Incapacidades, exclusiones/reincorporaciones y eventos laborales.', badge: mods.salud_seguridad ? 'En BD' : 'Movimientos RR.HH.', ok: !!mods.salud_seguridad, url: null },
+        { titulo: 'Privilegios Médicos (DPM)', desc: 'Revisión manual de candidatos DPM mediante vista de solo lectura.', badge: 'Aislado', ok: true, url: `http://${hostIP}:4000` },
+        { titulo: 'Control Documental SGC', desc: 'Procedimientos MOP y registros de calidad MOCEBPASS.', badge: 'Activo', ok: true, url: `http://${hostIP}:3100` },
+        { titulo: 'Psicometría / Selección', desc: 'Evaluaciones psicométricas de candidatos.', badge: 'Activo', ok: true, url: `http://${hostIP}:3020` },
+      ];
+      document.getElementById('modulosGrid').innerHTML = cards.map(c => `
+        <div class="mod-card">
+          <span class="badge ${c.ok ? 'ok' : 'warn'}">${esc(c.badge)}</span>
+          <h3 style="margin-top:8px;">${esc(c.titulo)}</h3>
+          <div class="muted">${esc(c.desc)}</div>
+          ${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">Abrir módulo →</a>` : '<div class="muted" style="margin-top:8px;">Integración en expediente activa</div>'}
+        </div>
+      `).join('');
+    }
+
+    async function ejecutarFiltro() {
+      const codigoArea = document.getElementById('areaSelect').value;
+      const q = document.getElementById('qInput').value.trim();
+      const hint = document.getElementById('emptyHint');
+      const bar = document.getElementById('resultBar');
+
+      if (!codigoArea && !q) {
+        limpiarFiltros();
+        return;
+      }
+
+      const url = `/api/expediente/buscar?q=${encodeURIComponent(q)}&codigo_area=${encodeURIComponent(codigoArea)}`;
+      const r = await fetch(url);
+      const d = await r.json();
+
+      if (!d.ok || !d.resultados.length) {
+        bar.classList.add('hidden');
+        document.getElementById('expedientePanel').classList.add('hidden');
+        hint.textContent = 'No se encontraron expedientes con ese criterio.';
+        hint.classList.remove('hidden');
+        return;
+      }
+
+      hint.classList.add('hidden');
+      const sel = document.getElementById('matchSelect');
+      sel.innerHTML = d.resultados.map(x =>
+        `<option value="${esc(x.id_empleado)}">${esc(x.id_empleado)} — ${esc(x.nombre_completo || '')} (${esc(x.codigo_area || '')} · ${esc(x.estatus_laboral || '')})</option>`
+      ).join('');
+      document.getElementById('resultCount').textContent = `Coincidencias (${d.resultados.length}):`;
+      bar.classList.remove('hidden');
+
+      cargarExpediente(d.resultados[0].id_empleado);
+    }
+
+    async function cargarExpediente(id) {
+      const r = await fetch(`/api/expediente/${encodeURIComponent(id)}`);
+      const d = await r.json();
+      if (!d.ok) {
+        alert(d.error || 'No se pudo cargar el expediente');
+        return;
+      }
+      const ex = d.expediente;
+      const emp = ex.empleado;
+      document.getElementById('matchSelect').value = emp.id_empleado;
+      document.getElementById('expedientePanel').classList.remove('hidden');
+
+      const matHtml = (ex.matriculas || []).map(m =>
+        `<span class="badge ${m.vigente ? 'ok' : 'warn'}" style="margin-right:4px;">${esc(m.id_empleado)} (${m.vigente ? 'Vigente' : 'Histórica'})</span>`
+      ).join('') || `<span class="badge ok">${esc(emp.id_empleado)}</span>`;
+
+      document.getElementById('fichaCard').innerHTML = `
+        <h2>Ficha General — ${esc(emp.nombre_completo || emp.id_empleado)}</h2>
+        <div class="grid-2">
+          <div>
+            <div class="kv"><b>Matrícula principal:</b> ${esc(emp.id_empleado)} · <b>Persona ID:</b> ${esc(emp.persona_id ?? 'N/D')}</div>
+            <div class="kv"><b>Matrículas:</b> ${matHtml}</div>
+            <div class="kv"><b>Estatus laboral:</b> <span class="badge ${emp.estatus_laboral === 'ACTIVO' ? 'ok' : 'warn'}">${esc(emp.estatus_laboral || 'N/D')}</span> · <b>Turno:</b> ${esc(emp.turno || 'N/D')}</div>
+            <div class="kv"><b>Fecha ingreso:</b> ${esc(String(emp.fecha_ingreso || '').slice(0, 10) || 'N/D')} · <b>Fecha baja:</b> ${esc(String(emp.fecha_baja || '').slice(0, 10) || '—')}</div>
+          </div>
+          <div>
+            <div class="kv"><b>Área / Servicio:</b> ${esc(emp.codigo_area || '')} — ${esc(emp.titulo_area || 'Sin área')}</div>
+            <div class="kv"><b>Puesto / DP:</b> ${esc(emp.codigo_dp || 'Sin DP')} — ${esc(emp.titulo_puesto || emp.dp_titulo_original || 'N/D')}</div>
+            <div class="kv"><b>Exclusión evaluación:</b> ${emp.excluido_evaluacion || emp.exclusion_manual ? `<span class="badge warn">Sí (${esc(emp.tipo_exclusion || emp.motivo_exclusion || 'Excluido')})</span>` : '<span class="badge ok">No</span>'}</div>
+            <div class="kv"><b>Ubicación física expediente:</b> <span id="ubActual">${esc(emp.ubicacion_expediente || 'Sin registrar')}</span></div>
+            <div class="inline-edit">
+              <input id="ubInput" type="text" value="${esc(emp.ubicacion_expediente || '')}" placeholder="Ej. Archivero 3, Cajón B, Carpeta 12" />
+              <button onclick="guardarUbicacion('${esc(emp.id_empleado)}')">Guardar ubicación</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const foliosRows = (ex.evaluaciones.folios || []).map(f => `
+        <tr>
+          <td>${esc(f.folio)}</td>
+          <td>${esc(f.lote_id || '')}</td>
+          <td>${esc(f.calificacion_global || '—')}</td>
+          <td>${esc(f.promedio_ponderado ?? '—')}</td>
+          <td>${esc(String(f.actualizado_en || '').slice(0, 10))}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="5" class="muted">Sin evaluaciones periódicas registradas.</td></tr>';
+
+      const iniRows = (ex.evaluaciones.iniciales || []).map(i => `
+        <tr>
+          <td>${esc(i.folio_inicial)}</td>
+          <td>${esc(i.motivo || '')}</td>
+          <td>${esc(String(i.fecha_evaluacion || '').slice(0, 10))}</td>
+          <td>${esc(i.dictamen || i.resolucion || '—')}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="4" class="muted">Sin evaluaciones iniciales (RC-13).</td></tr>';
+
+      const pmidRows = (ex.evaluaciones.planes_mejora || []).map(pm => `
+        <tr>
+          <td>${esc(pm.folio_plan)}</td>
+          <td>${esc(pm.calificacion_letra || '')}</td>
+          <td>${esc(String(pm.fecha_compromiso || '').slice(0, 10))}</td>
+          <td>${esc(pm.estatus || '')}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="4" class="muted">Sin planes de mejora (PMID).</td></tr>';
+
+      document.getElementById('evalCard').innerHTML = `
+        <h3>Evaluación del Desempeño (PR-01)</h3>
+        <table><thead><tr><th>Folio</th><th>Lote</th><th>Calif.</th><th>Prom.</th><th>Fecha</th></tr></thead><tbody>${foliosRows}</tbody></table>
+        <h3 style="margin-top:14px;">Evaluaciones Iniciales (RC-13)</h3>
+        <table><thead><tr><th>Folio</th><th>Motivo</th><th>Fecha</th><th>Dictamen / Resolución</th></tr></thead><tbody>${iniRows}</tbody></table>
+        <h3 style="margin-top:14px;">Planes de Mejora (PMID)</h3>
+        <table><thead><tr><th>Folio Plan</th><th>Letra</th><th>Compromiso</th><th>Estatus</th></tr></thead><tbody>${pmidRows}</tbody></table>
+      `;
+
+      const cap = ex.capacitacion || {};
+      document.getElementById('capCard').innerHTML = `
+        <h3>Capacitación (PG-03)</h3>
+        ${cap.mensaje ? `<div class="badge warn" style="margin-bottom:8px;">${esc(cap.mensaje)}</div>` : ''}
+        <div class="muted">Registros de capacitación / constancias / DNC: <b>${(cap.registros || []).length}</b></div>
+      `;
+
+      const sal = ex.incapacidades_salud || {};
+      const incList = (sal.incapacidades || []).map(h =>
+        `<li><b>${esc(String(h.creado_en || '').slice(0, 10))}</b>: ${esc(h.detalle_cambio || '')} ${h.motivo ? `(${esc(h.motivo)})` : ''}</li>`
+      ).join('') || '<li class="muted">Sin incapacidades o exclusiones registradas en el historial.</li>';
+
+      document.getElementById('saludCard').innerHTML = `
+        <h3>Incapacidades y Salud en el Trabajo (PG-02)</h3>
+        ${sal.mensaje ? `<div class="badge warn" style="margin-bottom:8px;">${esc(sal.mensaje)}</div>` : ''}
+        <ul style="padding-left:18px; margin:8px 0 0 0; font-size:13px;">${incList}</ul>
+      `;
+
+      const histRows = (ex.historial_movimientos || []).map(h => `
+        <tr>
+          <td>${esc(String(h.creado_en || '').slice(0, 19).replace('T', ' '))}</td>
+          <td>${esc(h.id_empleado)}</td>
+          <td>${esc(h.detalle_cambio || '')}</td>
+          <td>${esc(h.motivo || '—')}</td>
+          <td>${esc(h.usuario || '—')}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="5" class="muted">Sin movimientos registrados.</td></tr>';
+
+      document.getElementById('histCard').innerHTML = `
+        <h3>Historial de Movimientos del Expediente</h3>
+        <table><thead><tr><th>Fecha/Hora</th><th>Matrícula</th><th>Detalle</th><th>Motivo</th><th>Usuario</th></tr></thead><tbody>${histRows}</tbody></table>
+      `;
+    }
+
+    async function guardarUbicacion(idEmpleado) {
+      const ubicacion = document.getElementById('ubInput').value;
+      const r = await fetch(`/api/expediente/${encodeURIComponent(idEmpleado)}/ubicacion`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ubicacion_expediente: ubicacion, usuario: 'SGC_PORTAL' }),
+      });
+      const d = await r.json();
+      if (!d.ok) {
+        alert(d.error || 'No se pudo guardar la ubicación');
+        return;
+      }
+      cargarExpediente(idEmpleado);
+    }
+
+    cargarSalud();
+    cargarAreas();
+  </script>
+</body>
+</html>

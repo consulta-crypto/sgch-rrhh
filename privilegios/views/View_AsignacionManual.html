@@ -1,0 +1,535 @@
+<!-- ============================================================================
+     ARCHIVO: View_Asignacion.html
+     SISTEMA: Control de Credenciales y Privilegios Médicos
+     MÓDULO: Dictamen, Asignación de Privilegios, Carga de Formatos y Emisión de Carta
+     ============================================================================ -->
+
+<div class="container-fluid py-4">
+  <div class="card card-custom p-4 shadow-sm mb-4 border-0">
+    
+    <!-- ENCABEZADO CON BOTÓN DE ACTUALIZAR -->
+    <div class="d-flex justify-content-between align-items-center mb-4 border-bottom pb-3">
+      <div class="d-flex align-items-center">
+        <div class="bg-primary bg-opacity-10 p-3 rounded-circle text-primary me-3 shadow-sm">
+          <i class="bi bi-file-earmark-check fs-2"></i>
+        </div>
+        <div>
+          <h5 class="m-0 fw-bold text-dark">Dictamen y Asignación de Privilegios Médicos</h5>
+          <small class="text-muted">Seleccione los procedimientos autorizados del Catálogo Maestro, defina vigencias y adjunte los formatos oficiales.</small>
+        </div>
+      </div>
+      <div>
+        <button type="button" class="btn btn-outline-primary btn-sm fw-bold shadow-sm" id="btnRefrescarAsignacion" onclick="window.refrescarModuloAsignacion()">
+          <i class="bi bi-arrow-clockwise me-1"></i> Actualizar Base
+        </button>
+      </div>
+    </div>
+
+    <!-- SECCIÓN 1: BÚSQUEDA DEL MÉDICO / FILTRO POR SESIÓN DE COMITÉ -->
+    <div class="row g-3 align-items-center mb-4 bg-light p-3 rounded border border-light-subtle">
+      <div class="col-md-5">
+        <label class="form-label small fw-bold text-secondary mb-1"><i class="bi bi-calendar-event me-1"></i> Filtrar por Sesión del Comité</label>
+        <select class="form-select shadow-sm" id="selectSesionAsignacion" onchange="window.cargarMedicosPorSesionAsignacion()">
+          <option value="">-- Cargar todas las cartas pendientes --</option>
+        </select>
+      </div>
+      <div class="col-md-5">
+        <label class="form-label small fw-bold text-secondary mb-1"><i class="bi bi-search me-1"></i> Búsqueda Directa</label>
+        <input type="text" class="form-control shadow-sm" id="inputBuscarMedicoAsignacion" placeholder="Ej. FOLIO-001 o correo@uanl.edu.mx" onkeyup="if(event.key==='Enter') window.buscarMedicoParaAsignacion()">
+      </div>
+      <div class="col-md-2 d-flex align-items-end">
+        <button type="button" class="btn btn-dark w-100 fw-semibold shadow-sm" onclick="window.buscarMedicoParaAsignacion()">
+          <i class="bi bi-binoculars me-1"></i> Buscar
+        </button>
+      </div>
+    </div>
+
+    <!-- TABLA DE MÉDICOS PENDIENTES DE CARTA -->
+    <div id="contenedorTablaPendientesAsignacion" class="mb-4">
+      <h6 class="fw-bold text-secondary mb-2"><i class="bi bi-people me-1"></i> Médicos Dictaminados Pendientes de Emisión de Carta:</h6>
+      <div class="table-responsive border rounded bg-white">
+        <table class="table table-hover align-middle mb-0 small">
+          <thead class="table-light">
+            <tr>
+              <th class="ps-3" style="width: 10%;">FOLIO</th>
+              <th style="width: 35%;">MÉDICO ESPECIALISTA</th>
+              <th style="width: 15%;">RELACIÓN</th>
+              <th style="width: 25%;">DPM</th>
+              <th class="text-center pe-3" style="width: 15%;">ACCIÓN</th>
+            </tr>
+          </thead>
+          <tbody id="tbodyPendientesAsignacion">
+            <tr><td colspan="5" class="text-center text-muted py-3">Seleccione una sesión para consultar.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- SECCIÓN 2: FORMULARIO Y CATÁLOGO DE PRIVILEGIOS -->
+    <div id="panelFormularioAsignacion" class="d-none">
+      
+      <!-- DATOS DEL MÉDICO ENCONTRADO -->
+      <div class="alert alert-primary d-flex align-items-center mb-4 shadow-sm" role="alert">
+        <i class="bi bi-person-badge-fill flex-shrink-0 me-3 fs-3"></i>
+        <div>
+          <h6 class="m-0 fw-bold" id="labelNombreMedicoAsignacion">Dr. Juan Pérez</h6>
+          <small class="d-block text-muted">Folio: <span id="labelFolioAsignacion" class="fw-bold text-dark">-</span> | Departamentos: <span id="labelDepsAsignacion" class="fw-bold text-dark">-</span> | Relación: <span id="labelRelacionAsignacion" class="fw-bold text-dark">-</span></small>
+        </div>
+      </div>
+
+      <form id="formAsignacionPrivilegios" onsubmit="window.procesarAsignacionManual(event)">
+        
+        <!-- SECCIÓN A: DATOS OFICIALES DE LA CARTA Y SOLICITUD -->
+        <h6 class="fw-bold text-primary mb-3"><i class="bi bi-card-heading me-1"></i> Datos del Dictamen, Solicitud y Carta Oficial</h6>
+        
+        <!-- RESUMEN DE PRIVILEGIOS PARA LA CARTA Y BASE DE DATOS -->
+        <div class="row g-3 mb-3">
+          <div class="col-md-12">
+            <div class="form-floating shadow-sm">
+              <input type="text" class="form-control border-primary text-primary fw-bold" id="inputPrivilegiosEnCarta" placeholder="Ej. Cirugía General y Laparoscopia" required>
+              <label for="inputPrivilegiosEnCarta">Resumen de Privilegios Autorizados (Título que aparecerá en la Carta)</label>
+            </div>
+          </div>
+        </div>
+
+        <div class="row g-3 mb-4">
+          <div class="col-md-3">
+            <div class="form-floating shadow-sm">
+              <input type="date" class="form-control" id="inputFechaSolicitudPriv" required>
+              <label for="inputFechaSolicitudPriv">Fecha de Solicitud</label>
+            </div>
+          </div>
+          <div class="col-md-3">
+            <div class="form-floating shadow-sm">
+              <input type="text" class="form-control font-monospace fw-bold" id="inputFolioCarta" placeholder="Ej. CP-2026-045" required>
+              <label for="inputFolioCarta">Folio Carta de Privilegios</label>
+            </div>
+          </div>
+          <div class="col-md-2">
+            <div class="form-floating shadow-sm">
+              <input type="date" class="form-control" id="inputFechaComite" required>
+              <label for="inputFechaComite">Fecha Sesión Comité</label>
+            </div>
+          </div>
+          <div class="col-md-2">
+            <div class="form-floating shadow-sm">
+              <input type="date" class="form-control" id="inputVigenciaInicio" required>
+              <label for="inputVigenciaInicio">Inicio Vigencia</label>
+            </div>
+          </div>
+          <div class="col-md-2">
+            <div class="form-floating shadow-sm">
+              <input type="date" class="form-control" id="inputVigenciaFin" required>
+              <label for="inputVigenciaFin">Fin Vigencia</label>
+            </div>
+          </div>
+        </div>
+
+<!-- SECCIÓN B: CARGA DE DOCUMENTOS EXPEDIENTE -->
+        <h6 class="fw-bold text-primary mb-3"><i class="bi bi-folder-symlink me-1"></i> Carga de Formatos Oficiales Firmados por Comité (PDF)</h6>
+        <div class="row g-3 mb-4 bg-light p-3 rounded border">
+          <div class="col-md-4">
+            <label class="form-label small fw-bold text-secondary"><i class="bi bi-file-earmark-text me-1 text-primary"></i> 1. Solicitud Dictaminada <span class="text-danger">*</span></label>
+            <input class="form-control form-control-sm shadow-sm" type="file" id="inputFileSolicitud" accept="application/pdf" required>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small fw-bold text-secondary"><i class="bi bi-check2-square me-1 text-primary"></i> 2. Formato de Privilegios Final <span class="text-danger">*</span></label>
+            <input class="form-control form-control-sm shadow-sm" type="file" id="inputFileFormatoPriv" accept="application/pdf" required>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small fw-bold text-secondary"><i class="bi bi-award me-1 text-primary"></i> 3. Carta Oficial Emitida <span class="text-danger">*</span></label>
+            <input class="form-control form-control-sm shadow-sm" type="file" id="inputFileCarta" accept="application/pdf" required>
+          </div>
+        </div>
+
+        <!-- SECCIÓN C: CATÁLOGO DE PROCEDIMIENTOS -->
+        <div class="d-flex justify-content-between align-items-center mb-3 mt-4 border-top pt-3">
+          <h6 class="fw-bold text-primary m-0"><i class="bi bi-list-check me-1"></i> Catálogo de Procedimientos por Departamento</h6>
+          <div>
+            <button type="button" class="btn btn-sm btn-outline-secondary me-1" onclick="window.marcarTodosPrivilegios(true)" title="Marcar todos los visibles">Marcar Visibles</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="window.marcarTodosPrivilegios(false)" title="Desmarcar todos los visibles">Desmarcar Visibles</button>
+          </div>
+        </div>
+
+        <!-- CONTENEDOR DINÁMICO DONDE SE DIBUJARÁN LOS DPM Y SUS PESTAÑAS -->
+        <div id="contenedorCatalogoPrivilegios">
+          <div class="text-center py-4 text-muted border rounded bg-light" id="loaderCatalogoPriv">
+            <div class="spinner-border spinner-border-sm text-primary me-2"></div> Cargar el especialista para extraer sus procedimientos...
+          </div>
+        </div>
+
+        <hr class="text-muted mt-4">
+
+        <!-- BOTONES DE ACCIÓN -->
+        <div class="d-flex justify-content-end gap-2 mt-3">
+          <button type="button" class="btn btn-outline-secondary fw-semibold" onclick="window.cancelarAsignacion()">Cancelar</button>
+          <button type="submit" class="btn btn-success fw-semibold px-4 shadow-sm" id="btnGuardarAsignacion">
+            <i class="bi bi-shield-check me-1"></i> Guardar Dictamen y Asentar Vigencias
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- INYECTOR DE SCRIPT CLIENTE ASIGNACIÓN -->
+<img src="x" onerror="
+  if (!window.scriptAsignacionCargado) {
+    window.scriptAsignacionCargado = true;
+    var s = document.createElement('script');
+    s.text = document.getElementById('scriptAsignacionLogic').text;
+    document.body.appendChild(s);
+  }
+  this.remove();
+" style="display:none;">
+
+<script id="scriptAsignacionLogic" type="text/plain">
+  var medicoAsignacionActual = null;
+
+  function escapeHTML(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  function leerArchivoBase64(inputEl) {
+    return new Promise(function(resolve, reject) {
+      if (!inputEl || !inputEl.files || inputEl.files.length === 0) {
+        resolve(null);
+        return;
+      }
+      var file = inputEl.files[0];
+      var reader = new FileReader();
+      reader.onload = function(e) {
+        var base64 = e.target.result.split(',')[1];
+        resolve({ base64: base64, type: file.type, name: file.name });
+      };
+      reader.onerror = function(err) { reject(err); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function formatearFechaISO(fechaStr) {
+    if (!fechaStr) return '';
+    var p = String(fechaStr).trim().split(/[\/\-]/);
+    if (p.length === 3) {
+      if (p[0].length === 4) return p[0] + '-' + p[1].padStart(2, '0') + '-' + p[2].padStart(2, '0');
+      return p[2] + '-' + p[1].padStart(2, '0') + '-' + p[0].padStart(2, '0');
+    }
+    return '';
+  }
+
+  function formatearFechaDDMMYYYY(fechaStr) {
+    if (!fechaStr) return '';
+    var str = String(fechaStr).trim();
+    var match = str.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+    if (match) {
+      return match[1].padStart(2, '0') + '/' + match[2].padStart(2, '0') + '/' + match[3];
+    }
+    var matchISO = str.match(/(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+    if (matchISO) {
+      return matchISO[3].padStart(2, '0') + '/' + matchISO[2].padStart(2, '0') + '/' + matchISO[1];
+    }
+    return str;
+  }
+
+  window.inicializarModuloAsignacionManual = function() {
+    window.refrescarModuloAsignacion();
+  };
+
+  window.refrescarModuloAsignacion = function() {
+    var btn = document.getElementById('btnRefrescarAsignacion');
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Actualizando...';
+    }
+    
+    window.cargarSesionesComiteAsignacion();
+    window.cargarMedicosPorSesionAsignacion();
+    
+    setTimeout(function() {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-arrow-clockwise me-1"></i> Actualizar Base';
+      }
+    }, 1500);
+  };
+
+  window.cargarSesionesComiteAsignacion = function() {
+    var select = document.getElementById('selectSesionAsignacion');
+    if (!select) return;
+    
+    var valorPrevio = select.value;
+
+    if (typeof google !== 'undefined' && google.script && google.script.run) {
+      google.script.run
+        .withSuccessHandler(function(res) {
+          if (res && res.exito && res.sesiones && res.sesiones.length > 0) {
+            var html = '<option value="">-- Cargar todas las cartas pendientes --</option>';
+            res.sesiones.forEach(function(s) {
+              var seleccionado = (valorPrevio === s.fecha) ? 'selected' : '';
+              var fechaClean = escapeHTML(s.fecha);
+              var idClean = escapeHTML(s.id);
+              html += '<option value="' + fechaClean + '" ' + seleccionado + '>Sesión del ' + fechaClean + ' (' + idClean + ')</option>';
+            });
+            select.innerHTML = html;
+          }
+        })
+        .obtenerSesionesComiteDisponibles();
+    }
+  };
+
+  window.cargarMedicosPorSesionAsignacion = function() {
+    var select = document.getElementById('selectSesionAsignacion');
+    var fechaSesion = select ? select.value : '';
+    var fechaSesionNorm = formatearFechaDDMMYYYY(fechaSesion);
+    
+    var tbody = document.getElementById('tbodyPendientesAsignacion');
+    if (!tbody) return;
+    tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-3"><div class="spinner-border spinner-border-sm me-2"></div> Cargando médicos pendientes...</td></tr>';
+
+    var userMail = (window.USUARIO_ACTUAL && window.USUARIO_ACTUAL.correo) ? window.USUARIO_ACTUAL.correo : '';
+    var userPin = (window.USUARIO_ACTUAL && window.USUARIO_ACTUAL.pin) ? window.USUARIO_ACTUAL.pin : '';
+
+    google.script.run
+      .withSuccessHandler(function(data) {
+        if (!data || data.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-3">No hay médicos registrados.</td></tr>';
+          return;
+        }
+
+        var filtrados = data.filter(function(m) {
+          if (!m || !m.folio || String(m.folio).startsWith('ERR-') || String(m.folio).startsWith('INFO-')) return false;
+
+          var fechaComiteNorm = formatearFechaDDMMYYYY(m.fechaComite);
+          var estProc = String(m.estatusProceso || '').toUpperCase();
+          
+          if (fechaSesionNorm) {
+            var coincideFecha = (fechaComiteNorm === fechaSesionNorm);
+            var pendienteSinFecha = (!fechaComiteNorm && (estProc === 'PROCESO_FIRMA' || estProc === 'PROGRAMADO_SESION'));
+            return coincideFecha || pendienteSinFecha;
+          }
+          
+          return estProc === 'PROCESO_FIRMA' || estProc === 'PROGRAMADO_SESION' || String(m.estatusPrivilegios).toUpperCase() === 'SIN_PRIVILEGIOS';
+        });
+
+        if (filtrados.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-3">No hay médicos pendientes de emisión de carta para la consulta seleccionada.</td></tr>';
+          return;
+        }
+
+        var html = '';
+        filtrados.forEach(function(m) {
+          var folioClean = escapeHTML(m.folio || '');
+          var nombreClean = escapeHTML(m.nombreCompleto || '');
+          var relClean = escapeHTML(m.relacionHospital || 'HU');
+          var areaClean = escapeHTML(m.areaPrivilegios || 'DPM');
+          var badgeRel = (m.relacionHospital === 'EXTERNO' || m.relacionHospital === 'SMUANL') ? 'bg-warning text-dark' : 'bg-info text-dark';
+
+          html += '<tr>' +
+            '<td class="font-monospace fw-bold ps-3">' + folioClean + '</td>' +
+            '<td class="fw-bold">' + nombreClean + '</td>' +
+            '<td><span class="badge ' + badgeRel + '">' + relClean + '</span></td>' +
+            '<td class="small text-truncate" style="max-width: 200px;">' + areaClean + '</td>' +
+            '<td class="text-center pe-3">' +
+              '<button type="button" class="btn btn-sm btn-success fw-bold px-2 py-0" onclick="window.abrirModalEmisionCarta(\'' + folioClean + '\')">' +
+                '<i class="bi bi-file-earmark-plus me-1"></i> Seleccionar' +
+              '</button>' +
+            '</td>' +
+          '</tr>';
+        });
+        tbody.innerHTML = html;
+      })
+      .getDirectorioMedicosV2(userMail, userPin);
+  };
+
+  window.abrirModalEmisionCarta = function(folioTarget) {
+    if (folioTarget) {
+      document.getElementById('inputBuscarMedicoAsignacion').value = folioTarget;
+    }
+    window.buscarMedicoParaAsignacion();
+  };
+
+  window.buscarMedicoParaAsignacion = function() {
+    var val = document.getElementById('inputBuscarMedicoAsignacion').value.trim().toLowerCase();
+    if (!val) { alert("Escriba un folio o correo para buscar."); return; }
+
+    var panel = document.getElementById('panelFormularioAsignacion');
+    panel.classList.add('d-none');
+
+    var userMail = (window.USUARIO_ACTUAL && window.USUARIO_ACTUAL.correo) ? window.USUARIO_ACTUAL.correo : '';
+    var userPin = (window.USUARIO_ACTUAL && window.USUARIO_ACTUAL.pin) ? window.USUARIO_ACTUAL.pin : '';
+
+    google.script.run
+      .withSuccessHandler(function(data) {
+        if (!data || data.length === 0) { alert("No se encontraron médicos."); return; }
+
+        var m = data.find(function(x) {
+          return String(x.folio).toLowerCase() === val || String(x.correo).toLowerCase() === val;
+        });
+
+        if (!m) { alert("No se localizó al especialista con el criterio: " + escapeHTML(val)); return; }
+
+        medicoAsignacionActual = m;
+
+        document.getElementById('labelNombreMedicoAsignacion').textContent = m.nombreCompleto || '';
+        document.getElementById('labelFolioAsignacion').textContent = m.folio || '';
+        document.getElementById('labelDepsAsignacion').textContent = m.areaPrivilegios || 'SIN DPM';
+        document.getElementById('labelRelacionAsignacion').textContent = m.relacionHospital || 'HU';
+
+        document.getElementById('inputPrivilegiosEnCarta').value = m.privilegiosEnCarta || m.areaPrivilegios || '';
+        document.getElementById('inputFechaSolicitudPriv').value = formatearFechaISO(m.fechaPrimeraSolicitud);
+        document.getElementById('inputFolioCarta').value = m.folioCartaPrivilegios || ('CP-2026-' + String(m.folio || '').replace(/\D/g, '').padStart(3, '0'));
+        document.getElementById('inputFechaComite').value = formatearFechaISO(m.fechaComite);
+        document.getElementById('inputVigenciaInicio').value = formatearFechaISO(m.fechaInicioPrivilegios);
+        document.getElementById('inputVigenciaFin').value = formatearFechaISO(m.fechaFinPrivilegios || m.finRC);
+
+        window.cargarProcedimientosSolicitadosEnFormulario(m.folio);
+
+        panel.classList.remove('d-none');
+        panel.scrollIntoView({ behavior: 'smooth' });
+      })
+      .getDirectorioMedicosV2(userMail, userPin);
+  };
+
+  window.cargarProcedimientosSolicitadosEnFormulario = function(folio) {
+    var cont = document.getElementById('contenedorCatalogoPrivilegios');
+    if (!cont) return;
+    cont.innerHTML = '<div class="text-center py-4 text-muted border rounded bg-light"><div class="spinner-border spinner-border-sm text-primary me-2"></div> Cargando procedimientos desde REGISTRO_PRIV...</div>';
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (!res || !res.exito || !res.privilegios || res.privilegios.length === 0) {
+          cont.innerHTML = '<div class="alert alert-warning small m-0">No hay procedimientos desglosados en REGISTRO_PRIV para este folio.</div>';
+          return;
+        }
+
+        var html = '<div class="table-responsive border rounded bg-white" style="max-height: 280px; overflow-y: auto;">' +
+          '<table class="table table-sm table-hover align-middle mb-0 small">' +
+            '<thead class="table-dark">' +
+              '<tr>' +
+                '<th style="width: 5%;" class="text-center">#</th>' +
+                '<th style="width: 15%;">CÓDIGO</th>' +
+                '<th style="width: 60%;">PROCEDIMIENTO</th>' +
+                '<th style="width: 20%;" class="text-center">ESTATUS ACTUAL</th>' +
+              '</tr>' +
+            '</thead>' +
+            '<tbody>';
+
+        res.privilegios.forEach(function(p) {
+          var est = String(p.estatus || '').toUpperCase();
+          var esDenegado = est.includes('DEN') || est.includes('RECHAZ');
+          
+          var chk = (!esDenegado && est !== 'NO_SOLICITADO') ? 'checked' : '';
+          
+          var badgeColor = 'bg-success';
+          if (esDenegado) badgeColor = 'bg-danger';
+          else if (est === 'APROBADO_JEFE' || est === 'SOLICITADO' || est === 'PENDIENTE') badgeColor = 'bg-warning text-dark';
+
+          var codClean = escapeHTML(p.codigo || '');
+          var nomClean = escapeHTML(p.nombre || '');
+          var estClean = escapeHTML(p.estatus || '');
+
+          html += '<tr>' +
+            '<td class="text-center"><input type="checkbox" class="form-check-input chk-priv-item" value="' + codClean + '" ' + chk + '></td>' +
+            '<td class="font-monospace fw-bold">' + codClean + '</td>' +
+            '<td>' + nomClean + '</td>' +
+            '<td class="text-center"><span class="badge ' + badgeColor + '">' + estClean + '</span></td>' +
+          '</tr>';
+        });
+
+        html += '</tbody></table></div>';
+        cont.innerHTML = html;
+      })
+      .obtenerDetallePrivilegiosMedico(folio);
+  };
+
+  window.marcarTodosPrivilegios = function(estado) {
+    document.querySelectorAll('.chk-priv-item').forEach(function(c) { c.checked = estado; });
+  };
+
+  window.cancelarAsignacion = function() {
+    document.getElementById('panelFormularioAsignacion').classList.add('d-none');
+    medicoAsignacionActual = null;
+  };
+
+window.procesarAsignacionManual = function(e) {
+    e.preventDefault();
+    if (!medicoAsignacionActual) { alert("No hay médico seleccionado."); return; }
+
+    var inputSolicitud = document.getElementById('inputFileSolicitud');
+    var inputFormatoPriv = document.getElementById('inputFileFormatoPriv');
+    var inputCarta = document.getElementById('inputFileCarta');
+
+    // Validación estricta de que los 3 archivos obligatorios estén adjuntos
+    if (!inputCarta.files || inputCarta.files.length === 0 || 
+        !inputSolicitud.files || inputSolicitud.files.length === 0 || 
+        !inputFormatoPriv.files || inputFormatoPriv.files.length === 0) {
+      alert("Por favor seleccione los tres documentos PDF requeridos: Solicitud, Formato de Privilegios y Carta Oficial.");
+      return;
+    }
+
+    var btn = document.getElementById('btnGuardarAsignacion');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span> Guardando dictamen y subiendo archivos...';
+
+    var usuarioOp = (window.USUARIO_ACTUAL && window.USUARIO_ACTUAL.correo) ? window.USUARIO_ACTUAL.correo : '';
+
+    Promise.all([
+      leerArchivoBase64(inputSolicitud),
+      leerArchivoBase64(inputFormatoPriv),
+      leerArchivoBase64(inputCarta)
+    ]).then(function(archivos) {
+      var fileSol = archivos[0];
+      var filePriv = archivos[1];
+      var fileCarta = archivos[2];
+
+      var payload = {
+        folio: medicoAsignacionActual.folio,
+        usuarioOperador: usuarioOp,
+        privilegiosEnCarta: document.getElementById('inputPrivilegiosEnCarta').value.trim(),
+        fechaSolicitud: formatearFechaDDMMYYYY(document.getElementById('inputFechaSolicitudPriv').value),
+        folioCarta: document.getElementById('inputFolioCarta').value.trim(),
+        fechaComite: formatearFechaDDMMYYYY(document.getElementById('inputFechaComite').value),
+        fechaInicio: formatearFechaDDMMYYYY(document.getElementById('inputVigenciaInicio').value),
+        fechaFin: formatearFechaDDMMYYYY(document.getElementById('inputVigenciaFin').value),
+        pdfBase64: fileCarta ? fileCarta.base64 : null,
+        pdfBlob: fileCarta ? fileCarta : null,
+        formatoPrivBase64: filePriv ? filePriv.base64 : null,
+        solicitudBase64: fileSol ? fileSol.base64 : null
+      };
+
+      google.script.run
+        .withSuccessHandler(function(res) {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="bi bi-shield-check me-1"></i> Guardar Dictamen y Asentar Vigencias';
+          if (res && res.exito) {
+            alert(res.mensaje || "Dictamen y carta guardados exitosamente.");
+            window.cancelarAsignacion();
+            if (document.getElementById('selectSesionAsignacion').value) {
+              window.cargarMedicosPorSesionAsignacion();
+            }
+          } else {
+            alert("Error al guardar: " + (res ? res.mensaje : "Sin respuesta del servidor"));
+          }
+        })
+        .withFailureHandler(function(err) {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="bi bi-shield-check me-1"></i> Guardar Dictamen y Asentar Vigencias';
+          alert("Error de servidor: " + err.message);
+        })
+        .guardarDictamenPrivilegiosBackend(payload);
+    });
+  };
+
+  // Autocarga inicial
+  if (document.readyState === 'complete' || document.readyState === 'interactive') {
+    window.cargarSesionesComiteAsignacion();
+  } else {
+    document.addEventListener('DOMContentLoaded', window.cargarSesionesComiteAsignacion);
+  }
+</script>

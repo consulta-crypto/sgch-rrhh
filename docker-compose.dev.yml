@@ -1,0 +1,112 @@
+services:
+  sgch-db-dev:
+    image: postgres:17-alpine
+    container_name: sgch-db-dev
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DEV_DB_USER:-dev_user}
+      POSTGRES_PASSWORD: ${DEV_DB_PASSWORD:-dev_password}
+      POSTGRES_DB: ${DEV_DB_MAIN:-hu_rrhh_sgc}
+    ports:
+      - "${DEV_DB_PORT:-5434}:5432"
+    volumes:
+      - ./data-dev:/var/lib/postgresql/data
+      - ./init-db:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DEV_DB_USER:-dev_user} -d ${DEV_DB_MAIN:-hu_rrhh_sgc}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - sgch-dev-net
+
+  sgch-portal-dev:
+    image: node:20-alpine
+    container_name: sgch-portal-dev
+    restart: unless-stopped
+    init: true
+    working_dir: /app
+    environment:
+      PORT: ${PORTAL_INTERNAL_PORT:-4010}
+      PGHOST: ${PORTAL_PGHOST:-sgch-db-dev}
+      PGPORT: ${PORTAL_PGPORT:-5432}
+      PGDATABASE: ${PORTAL_PGDATABASE:-hu_rrhh_sgc}
+      PGUSER: ${PORTAL_PGUSER:-usr_capacitacion}
+      PGPASSWORD: ${PORTAL_PGPASSWORD:-dev_password}
+    ports:
+      - "${PORTAL_DEV_PORT:-4100}:${PORTAL_INTERNAL_PORT:-4010}"
+    volumes:
+      - ./portal:/app
+    command: node --watch server.js
+    depends_on:
+      sgch-db-dev:
+        condition: service_healthy
+    networks:
+      - sgch-dev-net
+
+  sgch-evaluaciones-dev:
+    image: node:20-alpine
+    container_name: sgch-evaluaciones-dev
+    restart: unless-stopped
+    init: true
+    working_dir: /app
+    environment:
+      PORT: ${EVAL_INTERNAL_PORT:-4001}
+      PGHOST: ${EVAL_PGHOST:-sgch-db-dev}
+      PGPORT: ${EVAL_PGPORT:-5432}
+      PGDATABASE: ${EVAL_PGDATABASE:-hu_rrhh_sgc}
+      PGUSER: ${EVAL_PGUSER:-usr_capacitacion}
+      PGPASSWORD: ${EVAL_PGPASSWORD:-dev_password}
+      JWT_SECRET: ${EVAL_JWT_SECRET:-dev_jwt_secret_evaluaciones_sgch_2026}
+    ports:
+      - "${EVAL_DEV_PORT:-4101}:${EVAL_INTERNAL_PORT:-4001}"
+    volumes:
+      - ./evaluaciones:/app
+    command: node --watch src/index.js
+    depends_on:
+      sgch-db-dev:
+        condition: service_healthy
+    networks:
+      - sgch-dev-net
+
+  sgch-privilegios-dev:
+    image: node:20-alpine
+    container_name: sgch-privilegios-dev
+    restart: unless-stopped
+    init: true
+    working_dir: /app
+    environment:
+      PORT: ${PRIV_INTERNAL_PORT:-3000}
+      DB_HOST: ${PRIV_DB_HOST:-sgch-db-dev}
+      DB_PORT: ${PRIV_DB_PORT:-5432}
+      DB_NAME: ${PRIV_DB_NAME:-privilegios}
+      DB_USER: ${PRIV_DB_USER:-casaos}
+      DB_PASSWORD: ${PRIV_DB_PASSWORD:-dev_password}
+      SGC_DB_HOST: ${PRIV_SGC_DB_HOST:-sgch-db-dev}
+      SGC_DB_PORT: ${PRIV_SGC_DB_PORT:-5432}
+      SGC_DB_NAME: ${PRIV_SGC_DB_NAME:-hu_rrhh_sgc}
+      SGC_USR_PRIV_RO: ${PRIV_SGC_USR_PRIV_RO:-usr_privilegios_ro}
+      SGC_USR_PRIV_RO_PASS: ${PRIV_SGC_USR_PRIV_RO_PASS:-dev_password}
+      JWT_SECRET: ${PRIV_JWT_SECRET:-dev_jwt_secret_privilegios_sgch_2026}
+      MASTER_KEY_PIN: "${PRIV_MASTER_KEY_PIN:-123456}"
+      APP_PUBLIC_URL: ${PRIV_APP_PUBLIC_URL:-http://localhost:4102}
+      SMTP_USER: ${PRIV_SMTP_USER:-calidad.rh.hu@example.com}
+      SMTP_PASS: ${PRIV_SMTP_PASS:-fake_smtp_pass_dev}
+      SMTP_REPLY_TO: ${PRIV_SMTP_REPLY_TO:-calidad.rh.hu@example.com}
+      SMTP_FROM_NAME: ${PRIV_SMTP_FROM_NAME:-Coordinación de Calidad - Hospital Universitario (DEV)}
+      OLLAMA_URL: ${PRIV_OLLAMA_URL:-http://localhost:11434}
+      OLLAMA_MODEL: ${PRIV_OLLAMA_MODEL:-qwen2.5:3b}
+    ports:
+      - "${PRIV_DEV_PORT:-4102}:${PRIV_INTERNAL_PORT:-3000}"
+    volumes:
+      - ./privilegios:/app
+    command: node --watch index.js
+    depends_on:
+      sgch-db-dev:
+        condition: service_healthy
+    networks:
+      - sgch-dev-net
+
+networks:
+  sgch-dev-net:
+    driver: bridge

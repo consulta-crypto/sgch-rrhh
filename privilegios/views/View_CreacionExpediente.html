@@ -1,0 +1,1274 @@
+<!-- ============================================================================
+ARCHIVO: View_CreacionExpediente.html
+SISTEMA: Control de Credenciales y Privilegios Médicos
+MÓDULO: Bandeja de RH (Creación Escalonada con VFO Obligatoria y Verificación)
+============================================================================ -->
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+<div class="container-fluid py-4">
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+      <h4 class="m-0 fw-bold text-primary"><i class="bi bi-folder-plus me-2"></i>Creación de Expedientes Oficiales</h4>
+      <small class="text-muted">Carga escalonada por pasos para asegurar el procesamiento de archivos y VFO</small>
+    </div>
+    <button type="button" class="btn btn-outline-primary btn-sm" onclick="window.cargarBandejaCandidatos()">
+      <i class="bi bi-arrow-clockwise me-1"></i> Actualizar Bandeja
+    </button>
+  </div>
+  <div class="card border-0 shadow-sm mb-4">
+    <div class="card-body p-0">
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <thead class="table-light text-secondary small">
+            <tr><th class="ps-4">FOLIO TEMPORAL</th><th>FECHA SOLICITUD</th><th>NOMBRE DEL ESPECIALISTA</th><th>ÁREAS (DPM)</th><th>RELACIÓN</th><th>ENTREGA SOLICITUD</th><th class="text-center pe-4">ACCIÓN</th></tr>
+          </thead>
+          <tbody id="tablaBandejaCandidatos">
+            <tr><td colspan="7" class="text-center py-5 text-muted"><div class="spinner-border spinner-border-sm me-2"></div> Buscando expedientes nuevos...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="modalAprobarExpediente" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header bg-primary text-white py-3">
+        <h5 class="modal-title fw-bold"><i class="bi bi-person-badge-fill me-2"></i>Crear Expediente y Cargar Documentación</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body p-4 bg-light">
+        <div class="card border-0 shadow-sm mb-4">
+          <div class="card-body py-2 bg-white rounded">
+            <div class="d-flex justify-content-between text-center small fw-bold" id="stepperEncabezados">
+              <span class="text-primary" id="stepPill1"><i class="bi bi-1-circle-fill"></i> Identidad</span><span class="text-muted" id="stepPill2"><i class="bi bi-2-circle"></i> Académica y VFO</span><span class="text-muted" id="stepPill3"><i class="bi bi-3-circle"></i> Consejos y VFO</span><span class="text-muted" id="stepPill4"><i class="bi bi-4-circle"></i> Póliza RC</span><span class="text-muted" id="stepPill5"><i class="bi bi-5-circle"></i> Institucional</span>
+            </div>
+            <div class="progress mt-2" style="height: 4px;"><div class="progress-bar bg-primary" id="barProgresoSteps" style="width: 20%;"></div></div>
+          </div>
+        </div>
+        <div class="alert alert-primary small py-2 mb-3 shadow-sm border-0 d-flex justify-content-between align-items-center">
+          <div><i class="bi bi-info-circle-fill me-1"></i> Candidato: <strong id="lblNombreCandidato"></strong></div><span class="badge bg-dark fs-6" id="badgeRelacionModal">INTERNO</span>
+        </div>
+        
+        <div id="bannerEstadoIALocal" class="alert alert-light border d-flex justify-content-between align-items-center py-2 px-3 mb-3 small shadow-sm">
+          <span id="txtEstadoIALocal"><span class="spinner-border spinner-border-sm text-primary me-2"></span>Verificando IA local en Servidor HP t740...</span>
+          <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 font-monospace" onclick="window.verificarEstadoIALocal()" title="Reintentar conexión">qwen2.5:3b <i class="bi bi-arrow-clockwise ms-1"></i></button>
+        </div>
+        <form id="formAprobarCandidato">
+          <input type="hidden" id="aprobFolioTemporal">
+          
+          <div class="step-panel" id="stepPanel1">
+            <div class="card border-0 shadow-sm p-3 mb-3 border-top border-primary border-3">
+              <h6 class="fw-bold text-primary border-bottom pb-2 mb-3">Paso 1: Asignación de Folio y Documentos Personales</h6>
+              <div class="row g-3 align-items-end mb-3">
+                <div class="col-md-2"><label class="form-label small fw-bold text-success">Folio Oficial <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm text-uppercase fw-bold bg-success bg-opacity-10 text-success border-success" id="aprobFolioDefinitivo" readonly></div>
+                <div class="col-md-3"><label class="form-label small fw-bold text-primary">Relación / Práctica <span class="text-danger">*</span></label><select class="form-select form-select-sm fw-bold border-primary text-primary" id="aprobRelacionSelect" required onchange="window.onCambioRelacion()"><option value="HU">Hospital Universitario (HU)</option><option value="FAC">Facultad de Medicina (FAC)</option><option value="SMUANL">Serv. Médicos UANL (SMUANL)</option><option value="EXTERNO">Práctica Privada (EXTERNO)</option><option value="PROFESOR_INVITADO">Profesor Invitado (EXTERNO)</option></select></div>
+                <div class="col-md-2"><label class="form-label small fw-bold text-muted">F. Nacimiento</label><input type="text" class="form-control form-control-sm bg-secondary bg-opacity-10 text-muted" id="aprobFechaNac" readonly></div>
+                <div class="col-md-3"><label class="form-label small fw-bold text-primary">ID Empleado UANL <span class="text-danger" id="reqIdEmpl">*</span></label><input type="text" class="form-control form-control-sm border-primary font-monospace" id="aprobIdEmpl" required></div>
+                <div class="col-md-2"><label class="form-label small fw-bold">Nacionalidad <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm text-uppercase" id="aprobNacion" value="MEXICANA" required></div>
+              </div>
+              <div class="row g-3 mb-3">
+                <div class="col-md-6">
+                  <label class="form-label small fw-bold">CURP (18 caracteres) <span class="text-danger">*</span></label>
+                  <input type="text" class="form-control form-control-sm font-monospace text-uppercase" id="aprobCurp" maxlength="18" placeholder="Se autorrellena al cargar constancia CURP" required>
+                </div>
+                <div class="col-md-6 d-flex align-items-end">
+                  <small class="text-muted"><i class="bi bi-shield-check text-primary me-1"></i>Se verifica automáticamente contra la constancia CURP, INE y certificados.</small>
+                </div>
+              </div>
+              <div class="row g-3 align-items-end">
+                <div class="col-md-4"><label class="form-label small fw-bold"><i class="bi bi-file-pdf text-danger"></i> Cargar CURP <span class="text-danger">*</span></label><input type="file" class="form-control form-control-sm step1-file" data-suffix="CURP" accept=".pdf, image/*" required></div>
+                <div class="col-md-4"><label class="form-label small fw-bold"><i class="bi bi-file-pdf text-danger"></i> Cargar INE / Pasaporte <span class="text-danger">*</span></label><input type="file" class="form-control form-control-sm step1-file" data-suffix="IDENTIFICACION" accept=".pdf, image/*" required></div>
+                <div class="col-md-4"><label class="form-label small fw-bold"><i class="bi bi-file-pdf text-danger"></i> Cargar CV <span class="text-danger">*</span></label><input type="file" class="form-control form-control-sm step1-file" data-suffix="CV" accept=".pdf, image/*" required></div>
+              </div>
+            </div>
+            <div class="text-end"><button type="button" class="btn btn-primary fw-bold" id="btnStep1" onclick="window.ejecutarPaso1()">Continuar a Académica <i class="bi bi-arrow-right-circle ms-1"></i></button></div>
+          </div>
+
+          <div class="step-panel d-none" id="stepPanel2">
+            <div class="card border-0 shadow-sm p-3 mb-3 border-top border-info border-3">
+              <h6 class="fw-bold text-info border-bottom pb-2 mb-3 text-dark">Paso 2: Documentación Académica y Verificación de Fuente Original (VFO)</h6>
+              <div class="row g-3 mb-3">
+                <div class="col-md-6"><label class="form-label small fw-bold">Cédula General (MCyP) <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm font-monospace" id="aprobCedMcp" required></div>
+                <div class="col-md-6"><label class="form-label small fw-bold">Institución Emisora de Título MCyP <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm text-uppercase" id="aprobInstMcp" required></div>
+              </div>
+              <div class="d-flex justify-content-between align-items-center bg-light p-2 rounded mb-2 border"><span class="fw-bold small text-secondary">Especialidad Principal</span><div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="chkPteEsp1" onchange="window.togglePte('chkPteEsp1', 'grpEsp1')"><label class="form-check-label small fw-bold text-danger" for="chkPteEsp1">Título en Trámite (PTE)</label></div></div>
+              <div class="row g-2 mb-3 align-items-center" id="grpEsp1"><div class="col-md-4"><label class="form-label small fw-bold mb-1">Título Especialidad <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm text-uppercase" id="aprobTituloEsp1" required></div><div class="col-md-4"><label class="form-label small fw-bold mb-1">Institución Emisora <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm text-uppercase" id="aprobUniEsp1" required></div><div class="col-md-4"><label class="form-label small fw-bold mb-1">Cédula Especialidad <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm font-monospace" id="aprobCedEsp1" required></div></div>
+              <div id="contenedorEspecialidadesDinamico"></div>
+              <button type="button" class="btn btn-sm btn-outline-info fw-bold mb-3" onclick="window.fnCrearFilaEspecialidadAdicional()"><i class="bi bi-plus-circle me-1"></i> Agregar Subespecialidad</button>
+              <div class="col-md-12 mb-3"><label class="form-label small fw-bold"><i class="bi bi-file-pdf text-danger"></i> Cargar PDF Único de Títulos, Cédulas y VFO <span class="text-danger">*</span></label><input type="file" class="form-control form-control-sm step2-file" data-suffix="TITULOS CEDULAS Y VFO" accept=".pdf, image/*" required></div>
+  <div class="mb-3 mt-2 p-2 bg-light border rounded">
+    <label class="form-label fw-semibold small mb-1 text-secondary">
+      <i class="bi bi-folder-plus me-1"></i>Credenciales Adicionales <span class="badge bg-secondary fw-normal">Opcional · Sin IA</span>
+    </label>
+    <input type="file" id="aprobFileCredencialesAdicionales" class="form-control form-control-sm step2-file" accept=".pdf,image/*" data-suffix="CREDENCIALES ADICIONALES" data-no-ia="1">
+    <div class="form-text small">Diplomados, cursos, altas especialidades o másteres. Se guarda en el expediente al finalizar sin alterar los campos de Cédula/Especialidad.</div>
+  </div>
+              <div class="form-check p-2 bg-warning bg-opacity-10 border border-warning rounded"><input class="form-check-input ms-1" type="checkbox" id="chkVfoStep2" required><label class="form-check-label small fw-bold text-dark ms-2" for="chkVfoStep2"><i class="bi bi-shield-check text-warning me-1"></i> Confirmo que he realizado la Verificación de Fuente Original (VFO) e incluyo su constancia en el documento cargado. <span class="text-danger">*</span></label></div>
+            </div>
+            <div class="text-end"><button type="button" class="btn btn-primary fw-bold" id="btnStep2" onclick="window.ejecutarPaso2()">Guardar Académica y Continuar <i class="bi bi-arrow-right-circle ms-1"></i></button></div>
+          </div>
+
+          <div class="step-panel d-none" id="stepPanel3">
+            <div class="card border-0 shadow-sm p-3 mb-3 border-top border-success border-3">
+              <h6 class="fw-bold text-success border-bottom pb-2 mb-3 text-dark">Paso 3: Certificados de Consejo de Especialidad y VFO</h6>
+              <div id="contenedorConsejosDinamico">
+                <div class="border rounded p-3 mb-2 bg-light position-relative">
+                  <div class="d-flex justify-content-between align-items-center mb-2"><span class="fw-bold small text-secondary">Consejo Principal</span><div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="chkPteCon1" onchange="window.togglePte('chkPteCon1', 'grpCon1')"><label class="form-check-label small fw-bold text-danger" for="chkPteCon1">En Trámite (PTE)</label></div></div>
+                  <div class="row g-2" id="grpCon1"><div class="col-md-6"><label class="form-label small fw-bold">Título Certificado <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm text-uppercase" id="aprobTitCon1" required></div><div class="col-md-6"><label class="form-label small fw-bold">Consejo Emisor <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm text-uppercase" id="aprobEmiCon1" required></div><div class="col-md-4"><label class="form-label small fw-bold">Inicio Vigencia <span class="text-danger">*</span></label><input type="date" class="form-control form-control-sm" id="aprobIniCon1" required></div><div class="col-md-4"><label class="form-label small fw-bold">Fin Vigencia <span class="text-danger">*</span></label><input type="date" class="form-control form-control-sm" id="aprobFinCon1" required></div><div class="col-md-4"><label class="form-label small fw-bold">Folio Certificado <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm text-uppercase" id="aprobFolCon1" required></div></div>
+                </div>
+              </div>
+              <button type="button" class="btn btn-sm btn-outline-success fw-bold mb-3" onclick="window.fnCrearFilaConsejoAdicional()"><i class="bi bi-plus-circle me-1"></i> Agregar Otro Consejo</button>
+              <div class="col-md-12 mb-3"><label class="form-label small fw-bold"><i class="bi bi-file-pdf text-danger"></i> Cargar PDF de Certificado(s) y VFO <span class="text-danger">*</span></label><input type="file" class="form-control form-control-sm step3-file" data-suffix="CERTIFICADO Y VFO" accept=".pdf, image/*" required></div>
+              <div class="form-check p-2 bg-warning bg-opacity-10 border border-warning rounded"><input class="form-check-input ms-1" type="checkbox" id="chkVfoStep3" required><label class="form-check-label small fw-bold text-dark ms-2" for="chkVfoStep3"><i class="bi bi-shield-check text-warning me-1"></i> Confirmo que he realizado la Verificación de Fuente Original (VFO) de la certificación ante el Consejo e incluyo su constancia. <span class="text-danger">*</span></label></div>
+            </div>
+            <div class="text-end"><button type="button" class="btn btn-primary fw-bold" id="btnStep3" onclick="window.ejecutarPaso3()">Guardar Consejos y Continuar <i class="bi bi-arrow-right-circle ms-1"></i></button></div>
+          </div>
+
+          <div class="step-panel d-none" id="stepPanel4">
+            <div class="card border-0 shadow-sm p-3 mb-3 border-top border-warning border-3" id="secResponsabilidadCivil">
+              <h6 class="fw-bold text-warning border-bottom pb-2 mb-3 text-dark"><i class="bi bi-shield-exclamation me-1"></i> Paso 4: Póliza de Responsabilidad Civil (Médicos Externos)</h6>
+              <div class="row g-3"><div class="col-md-4"><label class="form-label small fw-bold">Institución Emisora <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm text-uppercase" id="aprobInstRc"></div><div class="col-md-4"><label class="form-label small fw-bold">Folio / Contrato <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm text-uppercase" id="aprobFolRc"></div><div class="col-md-2"><label class="form-label small fw-bold">Inicio Vig. <span class="text-danger">*</span></label><input type="date" class="form-control form-control-sm" id="aprobIniRc"></div><div class="col-md-2"><label class="form-label small fw-bold">Fin Vig. <span class="text-danger">*</span></label><input type="date" class="form-control form-control-sm" id="aprobFinRc"></div><div class="col-md-12 mt-2 mb-3"><label class="form-label small fw-bold"><i class="bi bi-file-pdf text-danger"></i> Cargar Póliza RC <span class="text-danger">*</span></label><input type="file" class="form-control form-control-sm step4-file" data-suffix="POLIZA RC" accept=".pdf, image/*"></div><div class="col-md-12"><div class="form-check p-2 bg-warning bg-opacity-10 border border-warning rounded"><input class="form-check-input ms-1" type="checkbox" id="chkVfoStep4"><label class="form-check-label small fw-bold text-dark ms-2" for="chkVfoStep4"><i class="bi bi-shield-check text-warning me-1"></i> Confirmo la validez y vigencia de la Póliza de Responsabilidad Civil adjunta. <span class="text-danger">*</span></label></div></div></div>
+            </div>
+            <div class="text-end"><button type="button" class="btn btn-primary fw-bold" id="btnStep4" onclick="window.ejecutarPaso4()">Guardar Póliza y Continuar <i class="bi bi-arrow-right-circle ms-1"></i></button></div>
+          </div>
+
+          <div class="step-panel d-none" id="stepPanel5">
+            <div class="card border-0 shadow-sm p-3 mb-3 border-top border-secondary border-3">
+              <h6 class="fw-bold text-secondary border-bottom pb-2 mb-3 text-dark">Paso 5: Documentación Institucional y Privilegios</h6>
+              <div class="row g-3">
+                <div class="col-md-12 p-3 bg-light rounded border"><label class="form-label small fw-bold"><i class="bi bi-file-pdf text-danger"></i> Carta al Director <span class="text-danger">*</span></label><input type="file" class="form-control form-control-sm step5-file" data-suffix="CARTA AL DIRECTOR" accept=".pdf, image/*" required></div>
+                <div class="col-md-12 p-3 bg-light rounded border"><label class="form-label small fw-bold"><i class="bi bi-file-pdf text-danger"></i> Formato de Privilegios <span class="text-danger">*</span></label><input type="file" class="form-control form-control-sm step5-file" data-suffix="FORMATO DE PRIVILEGIOS" accept=".pdf, image/*" required></div>
+                <div class="col-md-12 p-3 bg-white rounded border border-primary">
+                  <div class="d-flex justify-content-between align-items-center mb-2"><span class="fw-bold small text-primary">Formato de Solicitud y Dictamen Jefatura</span><div><button type="button" class="btn btn-primary btn-sm fw-bold shadow-sm" onclick="window.desplegarMatrizPrivilegios()"><i class="bi bi-card-checklist me-1"></i> Dictamen Privilegios</button></div></div>
+                  <div class="row g-2"><div class="col-md-4"><label class="form-label small fw-bold">Fecha Solicitud <span class="text-danger">*</span></label><input type="date" class="form-control form-control-sm border-primary" id="aprobFechaFormatoPriv" required></div><div class="col-md-8"><label class="form-label small fw-bold"><i class="bi bi-file-pdf text-danger"></i> Formato Solicitud Firmado <span class="text-danger">*</span></label><input type="file" class="form-control form-control-sm step5-file" data-suffix="FORMATO DE SOLICITUD" accept=".pdf, image/*" required></div></div>
+                  <div class="mt-3 d-none border rounded p-2 bg-light" id="divMatrizPrivilegios">
+                    <h6 class="fw-bold text-dark mb-2 small">Dictamen del Jefe de Servicio:</h6>
+                    <div class="table-responsive" style="max-height: 200px; overflow-y: auto;">
+                      <table class="table table-sm table-bordered bg-white small m-0"><thead class="table-dark"><tr><th>CÓDIGO</th><th>PROCEDIMIENTO</th><th class="text-center">ACCIÓN</th></tr></thead><tbody id="tbodyPrivilegiosJefe"></tbody></table>
+                    </div>
+                  </div>
+                </div>
+                <div class="col-md-12 p-3 bg-light rounded border">
+                  <span class="fw-bold small text-secondary d-block mb-2">Cartas de Recomendación</span>
+                  <div class="row g-2"><div class="col-md-6"><label class="form-label small fw-bold">Profesor 1 <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm text-uppercase" id="aprobProfesor1" required></div><div class="col-md-6"><label class="form-label small fw-bold">Profesor 2 <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm text-uppercase" id="aprobProfesor2" required></div><div class="col-md-12 mt-2"><label class="form-label small fw-bold"><i class="bi bi-file-pdf text-danger"></i> Cargar Ambas Cartas (1 PDF) <span class="text-danger">*</span></label><input type="file" class="form-control form-control-sm step5-file" data-suffix="CARTAS DE RECOMENDACION" accept=".pdf, image/*" required></div></div>
+                </div>
+              </div>
+            </div>
+            <div class="text-end"><button type="button" class="btn btn-success fw-bold px-5 btn-lg shadow" onclick="window.confirmarFinalizacionExpediente()"><i class="bi bi-check-circle-fill me-1"></i> Verificar y Finalizar Expediente</button></div>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="areaImpresionOficialAdmin" class="d-none bg-white p-4"></div>
+
+<img src="x" onerror="if (!window.scriptsInyectadosRH) { window.scriptsInyectadosRH = true; var s = document.createElement('script'); s.text = document.getElementById('scriptsAprobacionRH').text; document.body.appendChild(s); } this.remove();" style="display:none;">
+
+<script id="scriptsAprobacionRH" type="text/plain">
+var modalAprobacionRH = null;
+var cacheCandidatos = [];
+var privilegiosActuales = [];
+var estadoWizard = { folderId: '', folioOficial: '', folderUrl: '', paso1: null, paso2: null, paso3: null, paso4: null };
+
+function escapeHTML(str) { if (str === null || str === undefined) return ''; return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;'); }
+
+document.addEventListener('click', function(e) {
+  var btnAbrir = e.target.closest('.btn-abrir-modal');
+  if (btnAbrir) { e.preventDefault(); window.abrirModalAprobacion(btnAbrir.getAttribute('data-folio')); }
+});
+
+window.togglePte = function(chkId, grpId) {
+  try {
+    var chk = document.getElementById(chkId); var grp = document.getElementById(grpId);
+    if (!chk || !grp) return;
+    var inputs = grp.querySelectorAll('input[type="text"], input[type="date"]');
+    inputs.forEach(function(inp) {
+      if (chk.checked) { inp.disabled = true; inp.value = "PTE"; inp.removeAttribute("required"); }
+      else { inp.disabled = false; inp.value = ""; inp.setAttribute("required", "true"); }
+    });
+  } catch(err) {}
+};
+
+window.onCambioRelacion = function() {
+  var val = document.getElementById('aprobRelacionSelect').value;
+  var badge = document.getElementById('badgeRelacionModal');
+  var chkRc = document.getElementById('chkVfoStep4');
+  var idEmplInput = document.getElementById('aprobIdEmpl');
+  var reqAsterisk = document.getElementById('reqIdEmpl');
+
+  if (val === 'SMUANL' || val === 'EXTERNO' || val === 'PROFESOR_INVITADO') {
+    if (badge) { badge.textContent = 'EXTERNO (' + val + ')'; badge.className = 'badge bg-warning text-dark fs-6'; }
+    if (chkRc) chkRc.setAttribute('required', 'true');
+    if (idEmplInput) { idEmplInput.removeAttribute('required'); idEmplInput.value = 'N/A'; }
+    if (reqAsterisk) reqAsterisk.classList.add('d-none');
+  } else {
+    if (badge) { badge.textContent = 'INTERNO (' + val + ')'; badge.className = 'badge bg-dark text-white fs-6'; }
+    if (chkRc) chkRc.removeAttribute('required');
+    if (idEmplInput) { idEmplInput.setAttribute('required', 'true'); if (idEmplInput.value === 'N/A' || idEmplInput.value === 'PENDIENTE') idEmplInput.value = ''; }
+    if (reqAsterisk) reqAsterisk.classList.remove('d-none');
+  }
+};
+
+window.fnCrearFilaEspecialidadAdicional = function() {
+  var c = document.getElementById('contenedorEspecialidadesDinamico'); if (!c) return;
+  var n = c.querySelectorAll('.item-esp-adicional').length + 2; var stamp = Date.now() + '_' + Math.floor(Math.random() * 1000);
+  var idGrp = 'grpEsp_' + stamp; var idChk = 'chkPteEsp_' + stamp;
+  var d = document.createElement('div'); d.className = 'border rounded p-3 mb-2 bg-light item-esp-adicional';
+  d.innerHTML = '<div class="d-flex justify-content-between align-items-center mb-2"><span class="fw-bold small text-secondary">Subespecialidad ' + n + '</span><div class="d-flex align-items-center"><div class="form-check form-switch m-0 me-3"><input class="form-check-input" type="checkbox" id="' + idChk + '" onchange="window.togglePte(\'' + idChk + '\', \'' + idGrp + '\')"><label class="form-check-label small fw-bold text-danger" for="' + idChk + '">PTE</label></div><button type="button" class="btn btn-sm btn-outline-danger py-0 px-1" onclick="this.closest(\'.item-esp-adicional\').remove()"><i class="bi bi-trash"></i></button></div></div><div class="row g-2 align-items-center" id="' + idGrp + '"><div class="col-md-4"><label class="form-label small fw-bold mb-1">Título</label><input type="text" class="form-control form-control-sm text-uppercase input-esp-titulo" required></div><div class="col-md-4"><label class="form-label small fw-bold mb-1">Institución</label><input type="text" class="form-control form-control-sm text-uppercase input-esp-uni" required></div><div class="col-md-4"><label class="form-label small fw-bold mb-1">Cédula</label><input type="text" class="form-control form-control-sm font-monospace input-esp-ced" required></div></div>';
+  c.appendChild(d);
+};
+
+window.fnCrearFilaConsejoAdicional = function() {
+  var c = document.getElementById('contenedorConsejosDinamico'); if (!c) return;
+  var n = c.querySelectorAll('.item-con-adicional').length + 2; var stamp = Date.now() + '_' + Math.floor(Math.random() * 1000);
+  var idGrp = 'grpCon_' + stamp; var idChk = 'chkPteCon_' + stamp;
+  var d = document.createElement('div'); d.className = 'border rounded p-3 mb-2 bg-light item-con-adicional';
+  d.innerHTML = '<div class="d-flex justify-content-between align-items-center mb-2"><span class="fw-bold small text-secondary">Consejo Adicional ' + n + '</span><div class="d-flex align-items-center"><div class="form-check form-switch m-0 me-3"><input class="form-check-input" type="checkbox" id="' + idChk + '" onchange="window.togglePte(\'' + idChk + '\', \'' + idGrp + '\')"><label class="form-check-label small fw-bold text-danger" for="' + idChk + '">PTE</label></div><button type="button" class="btn btn-sm btn-outline-danger py-0 px-1" onclick="this.closest(\'.item-con-adicional\').remove()"><i class="bi bi-trash"></i></button></div></div><div class="row g-2" id="' + idGrp + '"><div class="col-md-6"><label class="form-label small fw-bold">Título Certificado</label><input type="text" class="form-control form-control-sm text-uppercase input-con-tit" required></div><div class="col-md-6"><label class="form-label small fw-bold">Consejo Emisor</label><input type="text" class="form-control form-control-sm text-uppercase input-con-emi" required></div><div class="col-md-4"><label class="form-label small fw-bold">Inicio</label><input type="date" class="form-control form-control-sm input-con-ini" required></div><div class="col-md-4"><label class="form-label small fw-bold">Fin</label><input type="date" class="form-control form-control-sm input-con-fin" required></div><div class="col-md-4"><label class="form-label small fw-bold">Folio Certificado</label><input type="text" class="form-control form-control-sm text-uppercase input-con-fol" required></div></div>';
+  c.appendChild(d);
+};
+
+window.desplegarMatrizPrivilegios = function() { var div = document.getElementById('divMatrizPrivilegios'); if (div) div.classList.toggle('d-none'); };
+
+window.cambiarStepUI = function(stepNum) {
+  try {
+    document.querySelectorAll('.step-panel').forEach(function(p) { p.classList.add('d-none'); });
+    var panelTarget = document.getElementById('stepPanel' + stepNum);
+    if (panelTarget) panelTarget.classList.remove('d-none');
+    var bar = document.getElementById('barProgresoSteps');
+    if (bar) bar.style.width = (stepNum * 20) + '%';
+    for (var i = 1; i <= 5; i++) {
+      var pill = document.getElementById('stepPill' + i);
+      if (pill) { if (i < stepNum) pill.className = 'text-success fw-bold'; else if (i === stepNum) pill.className = 'text-primary fw-bold'; else pill.className = 'text-muted'; }
+    }
+  } catch(err) {}
+};
+
+
+window.registrarEntregaSolicitudModal = function(folio) {
+  var cand = (cacheCandidatos || []).find(function(item) {
+    return String(item.folio || '').trim().toUpperCase() === String(folio || '').trim().toUpperCase();
+  });
+  if (!cand) return;
+
+  var yaRecogio = String(cand.recogioSolicitud || '').toUpperCase() === 'SI';
+  var hoyIso = new Date().toISOString().slice(0, 10);
+  var fechaVal = cand.fechaRecogioSolicitud || hoyIso;
+  var receptorVal = cand.entregadoSolicitudA || '';
+
+  var htmlModal =
+    '<div class="text-start small">' +
+      '<div class="alert alert-light border py-2 mb-3">' +
+        '<div><strong>Folio Temporal:</strong> <span class="font-monospace text-primary">' + escapeHTML(cand.folio) + '</span></div>' +
+        '<div><strong>Especialista:</strong> ' + escapeHTML(cand.nombreCompleto) + '</div>' +
+      '</div>' +
+      '<div class="mb-3">' +
+        '<label class="form-label fw-bold">¿Se presentó a recoger su Solicitud de Privilegios?</label>' +
+        '<select class="form-select form-select-sm fw-bold" id="swalRecogioSol">' +
+          '<option value="SI"' + (yaRecogio ? ' selected' : '') + '>Sí, ya recogió su solicitud</option>' +
+          '<option value="NO"' + (!yaRecogio ? ' selected' : '') + '>No / Pendiente de recoger</option>' +
+        '</select>' +
+      '</div>' +
+      '<div id="swalBloqueDetalleEntrega" style="' + (yaRecogio ? '' : '') + '">' +
+        '<div class="mb-3">' +
+          '<label class="form-label fw-bold">Fecha en que recogió la solicitud <span class="text-danger">*</span></label>' +
+          '<input type="date" class="form-control form-control-sm" id="swalFechaRecogioSol" value="' + escapeHTML(fechaVal) + '">' +
+        '</div>' +
+        '<div class="mb-1">' +
+          '<label class="form-label fw-bold">¿A quién se le entregó? <span class="text-danger">*</span></label>' +
+          '<select class="form-select form-select-sm" id="swalEntregadoSolA">' +
+            '<option value="">-- Selecciona quién recibió --</option>' +
+            '<option value="MEDICO_ESPECIALISTA"' + (receptorVal === 'MEDICO_ESPECIALISTA' ? ' selected' : '') + '>Médico Especialista</option>' +
+            '<option value="REPRESENTANTE_SERVICIO"' + (receptorVal === 'REPRESENTANTE_SERVICIO' ? ' selected' : '') + '>Representante del Servicio</option>' +
+          '</select>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+
+  Swal.fire({
+    title: '<i class="bi bi-clipboard2-check-fill text-success me-2"></i>Seguimiento de Solicitud',
+    html: htmlModal,
+    showCancelButton: true,
+    confirmButtonColor: '#198754',
+    confirmButtonText: '<i class="bi bi-save me-1"></i>Guardar Seguimiento',
+    cancelButtonText: 'Cancelar',
+    didOpen: function() {
+      var sel = document.getElementById('swalRecogioSol');
+      var blk = document.getElementById('swalBloqueDetalleEntrega');
+      var toggle = function() {
+        blk.style.display = sel.value === 'SI' ? 'block' : 'none';
+      };
+      toggle();
+      sel.addEventListener('change', toggle);
+    },
+    preConfirm: function() {
+      var recogio = document.getElementById('swalRecogioSol').value;
+      var fecha = document.getElementById('swalFechaRecogioSol').value;
+      var receptor = document.getElementById('swalEntregadoSolA').value;
+      if (recogio === 'SI') {
+        if (!fecha) {
+          Swal.showValidationMessage('Indica la fecha en que se recogió la solicitud.');
+          return false;
+        }
+        if (!receptor) {
+          Swal.showValidationMessage('Selecciona si se entregó al Médico Especialista o al Representante del Servicio.');
+          return false;
+        }
+      }
+      return {
+        recogioSolicitud: recogio,
+        fechaRecogioSolicitud: fecha,
+        entregadoSolicitudA: receptor
+      };
+    }
+  }).then(function(result) {
+    if (!result.isConfirmed) return;
+    Swal.fire({ title: 'Guardando seguimiento...', allowOutsideClick: false, didOpen: function() { Swal.showLoading(); } });
+    google.script.run
+      .withSuccessHandler(function(r) {
+        if (r && r.exito) {
+          Swal.fire({ icon: 'success', title: 'Seguimiento actualizado', timer: 1300, showConfirmButton: false });
+          window.cargarBandejaCandidatos();
+        } else {
+          Swal.fire('Error', (r && r.mensaje) || 'No se pudo guardar el seguimiento.', 'error');
+        }
+      })
+      .withFailureHandler(function(err) {
+        Swal.fire('Error', err.message || 'Error de conexión.', 'error');
+      })
+      .registrarEntregaSolicitudCandidatoBackend(cand.folio, result.value);
+  });
+};
+
+window.cargarBandejaCandidatos = function() {
+  var tbody = document.getElementById('tablaBandejaCandidatos');
+  if (!tbody) return;
+  tbody.innerHTML = '<tr><td colspan="7" class="text-center py-5 text-muted"><div class="spinner-border spinner-border-sm me-2"></div> Buscando expedientes...</td></tr>';
+  google.script.run.withSuccessHandler(function(res) {
+    if (!res || res.error) { tbody.innerHTML = '<tr><td colspan="7" class="text-center text-danger py-4">' + escapeHTML(res ? res.error : 'Error') + '</td></tr>'; return; }
+    cacheCandidatos = res.candidatos || []; 
+    if (cacheCandidatos.length === 0) { tbody.innerHTML = '<tr><td colspan="7" class="text-center py-5 text-muted"><i class="bi bi-inbox fs-2 d-block mb-2 opacity-50"></i> No hay expedientes pendientes.</td></tr>'; return; }
+    var html = '';
+    cacheCandidatos.forEach(function(c) {
+      var folClean = escapeHTML(c.folio || '');
+      html += '<tr>' +
+        '<td class="ps-4"><span class="badge bg-secondary font-monospace">' + folClean + '</span></td>' +
+        '<td class="small fw-semibold text-muted">' + escapeHTML(c.fechaSolicitud || '') + '</td>' +
+        '<td class="fw-bold">' + escapeHTML(c.nombreCompleto || '') + '</td>' +
+        '<td class="small"><span class="badge bg-primary">' + escapeHTML(c.dpm || '') + '</span></td>' +
+        '<td class="small"><span class="badge ' + (c.relacion === 'EXTERNO' || c.relacion === 'SMUANL' || c.relacion === 'PROFESOR_INVITADO' ? 'bg-warning text-dark' : 'bg-info text-dark') + '">' + escapeHTML(c.relacion || '') + '</span></td>' +
+        '<td class="small">' + (function() {
+          if (String(c.recogioSolicitud || '').toUpperCase() === 'SI') {
+            var lblRec = c.entregadoSolicitudA === 'MEDICO_ESPECIALISTA'
+              ? 'Médico Especialista'
+              : (c.entregadoSolicitudA === 'REPRESENTANTE_SERVICIO' ? 'Representante del Servicio' : 'Registrado');
+            return '<span class="badge bg-success"><i class="bi bi-check-circle-fill me-1"></i>Recogió (' + escapeHTML(c.fechaRecogioSolicitud || 'S/F') + ')</span>' +
+                   '<div class="text-muted fw-semibold mt-1" style="font-size:0.75rem;"><i class="bi bi-person-check me-1"></i>' + escapeHTML(lblRec) + '</div>';
+          }
+          return '<span class="badge bg-warning bg-opacity-25 text-dark border border-warning"><i class="bi bi-hourglass-split me-1"></i>Pendiente de recoger</span>';
+        })() + '</td>' +
+        '<td class="text-center pe-4 text-nowrap">' +
+          '<button type="button" class="btn btn-sm ' + (String(c.recogioSolicitud || '').toUpperCase() === 'SI' ? 'btn-success' : 'btn-outline-success') + ' fw-bold shadow-sm me-2" onclick="window.registrarEntregaSolicitudModal(\'' + folClean + '\')" title="Seguimiento: Registrar entrega de solicitud de privilegios"><i class="bi bi-clipboard2-check-fill"></i></button>' +
+          '<button type="button" class="btn btn-sm btn-outline-danger fw-bold shadow-sm me-2" onclick="window.cancelarFolioAdmin(\'' + folClean + '\')" title="Cancelar y Eliminar Folio"><i class="bi bi-trash-fill"></i></button>' +
+          '<button type="button" class="btn btn-sm btn-outline-secondary fw-bold shadow-sm me-2" onclick="window.abrirModalEditarAdmin(\'' + folClean + '\')" title="Editar Datos Personales"><i class="bi bi-pencil-square"></i></button>' +
+          '<button type="button" class="btn btn-sm btn-outline-danger fw-bold shadow-sm me-2" onclick="window.imprimirFormatoOficialAdmin(\'' + folClean + '\', this)" title="Imprimir Carta y Formato"><i class="bi bi-printer-fill"></i></button>' +
+          '<button type="button" class="btn btn-sm btn-primary fw-bold shadow-sm btn-abrir-modal" data-folio="' + folClean + '"><i class="bi bi-folder-plus"></i></button>' +
+        '</td></tr>';
+    });
+    tbody.innerHTML = html;
+  }).obtenerCandidatosPendientesBackend();
+};
+
+window.cancelarFolioAdmin = function(folio) {
+  if (typeof Swal !== 'undefined') {
+    Swal.fire({ title: '¿Cancelar Pre-Registro?', html: `Se eliminará el folio <b>${folio}</b>.<br><small class="text-muted">Utilice esta opción si el médico omitió privilegios y necesita que se le envíe un nuevo enlace.</small>`, icon: 'warning', showCancelButton: true, confirmButtonColor: '#dc3545', cancelButtonColor: '#6c757d', confirmButtonText: '<i class="bi bi-trash me-1"></i> Sí, cancelar folio', cancelButtonText: 'No, regresar'
+    }).then((result) => { if (result.isConfirmed) procesarCancelacion(folio); });
+  } else { if (confirm(`¿Está seguro de cancelar y eliminar el folio ${folio}?`)) procesarCancelacion(folio); }
+};
+
+function procesarCancelacion(folio) {
+  google.script.run.withSuccessHandler(function(res) {
+    if (!res || !res.exito) { if(typeof Swal !== 'undefined') Swal.fire('Error', res.mensaje || 'Error al cancelar', 'error'); else alert('Error: ' + (res.mensaje || 'Desconocido')); return; }
+    if(typeof Swal !== 'undefined') Swal.fire('Cancelado', 'El folio ha sido eliminado.', 'success'); window.cargarBandejaCandidatos();
+  }).cancelarPreRegistroBackend(folio);
+}
+
+// 🔴 FUNCIÓN DE EDICIÓN AMPLIADA CON DOMICILIOS Y RELACIÓN
+window.abrirModalEditarAdmin = function(folio) {
+  var c = cacheCandidatos.find(function(x) { return x.folio === folio; });
+  if (!c) return alert("Candidato no encontrado en memoria.");
+  if(!document.getElementById('modalEditarAdminRH')) {
+    var modalHTML = `
+      <div class="modal fade" id="modalEditarAdminRH" tabindex="-1">
+        <div class="modal-dialog modal-lg">
+          <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-dark text-white py-3"><h5 class="modal-title fw-bold"><i class="bi bi-pencil-square me-2"></i>Editar Datos de Pre-Registro</h5><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body bg-light p-4">
+              <input type="hidden" id="editFolioCand">
+              <div class="row g-3">
+                <div class="col-md-4"><label class="form-label small fw-bold">Nombres</label><input type="text" class="form-control form-control-sm text-uppercase" id="editNombres"></div>
+                <div class="col-md-4"><label class="form-label small fw-bold">Apellido Paterno</label><input type="text" class="form-control form-control-sm text-uppercase" id="editApePat"></div>
+                <div class="col-md-4"><label class="form-label small fw-bold">Apellido Materno</label><input type="text" class="form-control form-control-sm text-uppercase" id="editApeMat"></div>
+                
+                <div class="col-md-12"><label class="form-label small fw-bold">Título de Privilegios Solicitados</label><textarea class="form-control form-control-sm text-uppercase font-monospace" id="editPrivSol" rows="2"></textarea></div>
+                
+                <div class="col-md-4"><label class="form-label small fw-bold">Correo Electrónico</label><input type="email" class="form-control form-control-sm" id="editCorreo"></div>
+                <div class="col-md-4"><label class="form-label small fw-bold">Teléfono Celular (WA)</label><input type="text" class="form-control form-control-sm fw-bold" id="editTel"></div>
+                <div class="col-md-4">
+                  <label class="form-label small fw-bold">Relación con Hospital</label>
+                  <select class="form-select form-select-sm" id="editRelacion">
+                    <option value="HU">Hospital Universitario (HU)</option>
+                    <option value="FAC">Facultad de Medicina (FAC)</option>
+                    <option value="SMUANL">Serv. Médicos UANL (SMUANL)</option>
+                    <option value="EXTERNO">Práctica Privada (EXTERNO)</option>
+                    <option value="PROFESOR_INVITADO">Profesor Invitado (INV)</option>
+                  </select>
+                </div>
+
+                <div class="col-md-8"><label class="form-label small fw-bold text-muted">Dirección Particular</label><input type="text" class="form-control form-control-sm text-uppercase" id="editDirPart"></div>
+                <div class="col-md-4"><label class="form-label small fw-bold text-muted">Teléfono Particular</label><input type="text" class="form-control form-control-sm" id="editTelPart"></div>
+                
+                <div class="col-md-8"><label class="form-label small fw-bold text-muted">Dirección de Consultorio</label><input type="text" class="form-control form-control-sm text-uppercase" id="editDirCons"></div>
+                <div class="col-md-4"><label class="form-label small fw-bold text-muted">Teléfono Consultorio</label><input type="text" class="form-control form-control-sm" id="editTelCons"></div>
+              </div>
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-secondary fw-bold" data-bs-dismiss="modal">Cancelar</button><button type="button" class="btn btn-success fw-bold px-4" onclick="window.guardarEdicionAdmin(this)"><i class="bi bi-save me-1"></i> Guardar Cambios</button></div>
+          </div>
+        </div>
+      </div>`;
+    document.body.insertAdjacentHTML('beforeend', modalHTML);
+  }
+  
+  document.getElementById('editFolioCand').value = c.folio;
+  document.getElementById('editNombres').value = c.nombresRaw || '';
+  document.getElementById('editApePat').value = c.apePatRaw || '';
+  document.getElementById('editApeMat').value = c.apeMatRaw || '';
+  document.getElementById('editPrivSol').value = c.privSolRaw || '';
+  document.getElementById('editCorreo').value = c.correoRaw || '';
+  document.getElementById('editTel').value = c.telefonoRaw || '';
+  document.getElementById('editDirPart').value = c.dirParticularRaw || '';
+  document.getElementById('editTelPart').value = c.telParticularRaw || '';
+  document.getElementById('editDirCons').value = c.dirConsultorioRaw || '';
+  document.getElementById('editTelCons').value = c.telConsultorioRaw || '';
+  
+  let rel = String(c.relacion).toUpperCase().trim();
+  let selectRel = document.getElementById('editRelacion');
+  if (rel.includes('FAC')) selectRel.value = 'FAC'; 
+  else if (rel.includes('SMUANL')) selectRel.value = 'SMUANL'; 
+  else if (rel.includes('PROFESOR') || rel.includes('INVITADO')) selectRel.value = 'PROFESOR_INVITADO';
+  else if (rel.includes('EXTERNO') || rel.includes('PRIV') || rel.includes('EXT')) selectRel.value = 'EXTERNO'; 
+  else selectRel.value = 'HU';
+
+  var mod = new bootstrap.Modal(document.getElementById('modalEditarAdminRH')); mod.show();
+};
+
+window.guardarEdicionAdmin = function(btn) {
+  btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Guardando...';
+  var payload = { 
+    folio: document.getElementById('editFolioCand').value, 
+    nombres: document.getElementById('editNombres').value.trim().toUpperCase(), 
+    a_paterno: document.getElementById('editApePat').value.trim().toUpperCase(), 
+    a_materno: document.getElementById('editApeMat').value.trim().toUpperCase(), 
+    priv_sol: document.getElementById('editPrivSol').value.trim().toUpperCase(), 
+    correo: document.getElementById('editCorreo').value.trim().toLowerCase(), 
+    telefono: document.getElementById('editTel').value.trim(),
+    dir_particular: document.getElementById('editDirPart').value.trim().toUpperCase(),
+    tel_particular: document.getElementById('editTelPart').value.trim(),
+    dir_consultorio: document.getElementById('editDirCons').value.trim().toUpperCase(),
+    tel_consultorio: document.getElementById('editTelCons').value.trim(),
+    relacion: document.getElementById('editRelacion').value
+  };
+  google.script.run.withSuccessHandler(function(res) {
+    btn.disabled = false; btn.innerHTML = '<i class="bi bi-save me-1"></i> Guardar Cambios';
+    var modInstance = bootstrap.Modal.getInstance(document.getElementById('modalEditarAdminRH')); if(modInstance) modInstance.hide();
+    if(typeof Swal !== 'undefined') Swal.fire('Éxito', 'Datos actualizados', 'success'); else alert('Datos actualizados'); window.cargarBandejaCandidatos();
+  }).withFailureHandler(function(err) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-save me-1"></i> Guardar Cambios'; alert("Error al guardar: " + err.message); }).editarPreRegistroAdminBackend(payload);
+};
+
+window.abrirModalAprobacion = function(folioTemp) {
+  try {
+    var c = cacheCandidatos.find(function(x) { return x.folio === folioTemp; });
+    if (!c) { alert('Error: Candidato no encontrado en caché.'); return; }
+    var formEl = document.getElementById('formAprobarCandidato'); if (formEl) formEl.reset();
+
+    var lblNom = document.getElementById('lblNombreCandidato'); if (lblNom) lblNom.textContent = c.nombreCompleto;
+    var inputFolT = document.getElementById('aprobFolioTemporal'); if (inputFolT) inputFolT.value = c.folio;
+    var inputFolD = document.getElementById('aprobFolioDefinitivo'); if (inputFolD) inputFolD.value = c.folioSugeridoConsecutivo || '1';
+    var inputFN = document.getElementById('aprobFechaNac'); if (inputFN) inputFN.value = c.fechaNac || 'NO PROPORCIONADA';
+    var inputID = document.getElementById('aprobIdEmpl'); if (inputID) inputID.value = c.idEmpl && c.idEmpl !== 'NA' ? c.idEmpl : 'PENDIENTE';
+    var inputNac = document.getElementById('aprobNacion'); if (inputNac) inputNac.value = 'MEXICANA';
+    var inputCurp = document.getElementById('aprobCurp');
+    if (inputCurp) {
+      inputCurp.classList.remove('border-success', 'bg-success', 'bg-opacity-10');
+      var curpCache = (c.curp && !String(c.curp).toUpperCase().startsWith('PENDIENTE')) ? String(c.curp).trim().toUpperCase() : '';
+      inputCurp.value = curpCache;
+      window.curpDetectadaSesion = curpCache;
+    }
+
+    var selRel = document.getElementById('aprobRelacionSelect');
+    if (selRel) {
+      var rel = String(c.relacion).toUpperCase().trim();
+      if (rel.includes('FAC')) selRel.value = 'FAC'; 
+      else if (rel.includes('SMUANL')) selRel.value = 'SMUANL'; 
+      else if (rel.includes('PROFESOR') || rel.includes('INVITADO')) selRel.value = 'PROFESOR_INVITADO';
+      else if (rel.includes('EXTERNO') || rel.includes('PRIV') || rel.includes('EXT')) selRel.value = 'EXTERNO'; 
+      else selRel.value = 'HU';
+      window.onCambioRelacion(); 
+    }
+
+    var tbodyP = document.getElementById('tbodyPrivilegiosJefe');
+    if (tbodyP) {
+      tbodyP.innerHTML = ''; privilegiosActuales = c.privilegios || [];
+      if (privilegiosActuales.length === 0) { tbodyP.innerHTML = '<tr><td colspan="3" class="text-center text-muted py-2">Sin privilegios preliminares.</td></tr>'; } 
+      else {
+        privilegiosActuales.forEach(function(p) {
+          var codP = escapeHTML(p.codigo || ''); var nomP = escapeHTML(p.nombre || '');
+          tbodyP.innerHTML += '<tr><td class="font-monospace fw-bold">' + codP + '</td><td>' + nomP + '</td><td class="text-center"><select class="form-select form-select-sm sel-estatus-priv fw-bold" data-codigo="' + codP + '"><option value="APROBADO_JEFE" class="text-success" selected>APROBADO</option><option value="DENEGADO_JEFE" class="text-danger">DENEGADO</option></select></td></tr>';
+        });
+      }
+    }
+    window.curpDetectadaSesion = ''; estadoWizard = { folderId: '', folioOficial: '', folderUrl: '' }; window.cambiarStepUI(1);
+    var modalEl = document.getElementById('modalAprobarExpediente');
+    if (!modalAprobacionRH && typeof bootstrap !== 'undefined') modalAprobacionRH = new bootstrap.Modal(modalEl);
+    if (modalAprobacionRH) modalAprobacionRH.show();
+  } catch (e) { alert("Error al cargar la ventana del expediente: " + e.message); }
+};
+
+window.ejecutarPaso1 = function() {
+  var p1Inputs = document.querySelectorAll('#stepPanel1 input[required], #stepPanel1 select[required]');
+  for (var i = 0; i < p1Inputs.length; i++) { if (!p1Inputs[i].checkValidity()) { p1Inputs[i].reportValidity(); return; } }
+  var folioDef = document.getElementById('aprobFolioDefinitivo').value.trim().toUpperCase();
+  estadoWizard.folioOficial = folioDef;
+  estadoWizard.paso1 = {
+    folioTemporal: document.getElementById('aprobFolioTemporal').value,
+    folioDefinitivo: folioDef,
+    nacion: document.getElementById('aprobNacion').value.trim().toUpperCase(),
+    relacionDetalle: document.getElementById('aprobRelacionSelect').value,
+    idEmpleado: document.getElementById('aprobIdEmpl').value.trim().toUpperCase(),
+    curpDetectada: (document.getElementById('aprobCurp') ? document.getElementById('aprobCurp').value.trim().toUpperCase() : '') || window.curpDetectadaSesion || '',
+    usuarioOperador: (window.USUARIO_ACTUAL && window.USUARIO_ACTUAL.correo) ? window.USUARIO_ACTUAL.correo : ''
+  };
+  window.cambiarStepUI(2);
+};
+
+window.ejecutarPaso2 = function() {
+  var p2Inputs = document.querySelectorAll('#stepPanel2 input[required]');
+  for (var i = 0; i < p2Inputs.length; i++) { if (!p2Inputs[i].checkValidity()) { p2Inputs[i].reportValidity(); return; } }
+
+  var foTitEspArr = [document.getElementById('aprobUniEsp1').value.trim().toUpperCase()];
+  var titEspArr = [document.getElementById('aprobTituloEsp1').value.trim().toUpperCase()];
+  var cedEspArr = [document.getElementById('aprobCedEsp1').value.trim()];
+  document.querySelectorAll('.item-esp-adicional').forEach(function(f) {
+    var t = f.querySelector('.input-esp-titulo').value.trim().toUpperCase();
+    var u = f.querySelector('.input-esp-uni').value.trim().toUpperCase();
+    var c = f.querySelector('.input-esp-ced').value.trim();
+    if (t) { titEspArr.push(t); foTitEspArr.push(u || 'PTE'); cedEspArr.push(c || 'PTE'); }
+  });
+
+  estadoWizard.paso2 = {
+    folioOficial: estadoWizard.folioOficial,
+    cedMcp: document.getElementById('aprobCedMcp').value.trim(),
+    foTitEsp: foTitEspArr.join(', '),
+    tituloEsp: titEspArr.join(', '),
+    cedEsp: cedEspArr.join(', '),
+    usuarioOperador: (window.USUARIO_ACTUAL && window.USUARIO_ACTUAL.correo) ? window.USUARIO_ACTUAL.correo : ''
+  };
+  window.cambiarStepUI(3);
+};
+
+window.ejecutarPaso3 = function() {
+  var p3Inputs = document.querySelectorAll('#stepPanel3 input[required]');
+  for (var i = 0; i < p3Inputs.length; i++) { if (!p3Inputs[i].checkValidity()) { p3Inputs[i].reportValidity(); return; } }
+  var formatFechaInput = function(val) { if (!val) return ''; var p = val.split('-'); return p.length === 3 ? (p[2] + '/' + p[1] + '/' + p[0]) : val; };
+
+  var titConsArr = [document.getElementById('aprobEmiCon1').value.trim().toUpperCase()];
+  var titCertArr = [document.getElementById('aprobTitCon1').value.trim().toUpperCase()];
+  var inicioCertArr = [formatFechaInput(document.getElementById('aprobIniCon1').value)];
+  var finCertArr = [formatFechaInput(document.getElementById('aprobFinCon1').value)];
+  var folioCertArr = [document.getElementById('aprobFolCon1').value.trim().toUpperCase()];
+  document.querySelectorAll('.item-con-adicional').forEach(function(f) {
+    var tc = f.querySelector('.input-con-tit').value.trim().toUpperCase();
+    var ec = f.querySelector('.input-con-emi').value.trim().toUpperCase();
+    var fc = f.querySelector('.input-con-fol').value.trim().toUpperCase();
+    var ic = formatFechaInput(f.querySelector('.input-con-ini').value);
+    var vc = formatFechaInput(f.querySelector('.input-con-fin').value);
+    if (tc) { titConsArr.push(ec); titCertArr.push(tc); inicioCertArr.push(ic); finCertArr.push(vc); folioCertArr.push(fc); }
+  });
+
+  estadoWizard.paso3 = {
+    folioOficial: estadoWizard.folioOficial,
+    titCons: titConsArr.join(', '),
+    titCert: titCertArr.join(', '),
+    inicioCert: inicioCertArr.join(', '),
+    finCert: finCertArr.join(', '),
+    folioCert: folioCertArr.join(', '),
+    usuarioOperador: (window.USUARIO_ACTUAL && window.USUARIO_ACTUAL.correo) ? window.USUARIO_ACTUAL.correo : ''
+  };
+
+  var rel = document.getElementById('aprobRelacionSelect').value;
+  if (rel === 'EXTERNO' || rel === 'SMUANL' || rel === 'PROFESOR_INVITADO') { window.cambiarStepUI(4); }
+  else { estadoWizard.paso4 = null; window.cambiarStepUI(5); }
+};
+
+window.ejecutarPaso4 = function() {
+  var p4Inputs = document.querySelectorAll('#stepPanel4 input[required]');
+  for (var i = 0; i < p4Inputs.length; i++) { if (!p4Inputs[i].checkValidity()) { p4Inputs[i].reportValidity(); return; } }
+  var formatFechaInput = function(val) { if (!val) return ''; var p = val.split('-'); return p.length === 3 ? (p[2] + '/' + p[1] + '/' + p[0]) : val; };
+
+  estadoWizard.paso4 = {
+    folioOficial: estadoWizard.folioOficial,
+    expRc: document.getElementById('aprobInstRc').value.trim().toUpperCase(),
+    numCont: document.getElementById('aprobFolRc').value.trim().toUpperCase(),
+    inicioRc: formatFechaInput(document.getElementById('aprobIniRc').value),
+    finRc: formatFechaInput(document.getElementById('aprobFinRc').value),
+    usuarioOperador: (window.USUARIO_ACTUAL && window.USUARIO_ACTUAL.correo) ? window.USUARIO_ACTUAL.correo : ''
+  };
+  window.cambiarStepUI(5);
+};
+
+window.confirmarFinalizacionExpediente = function() {
+  var p5Inputs = document.querySelectorAll('#stepPanel5 input[required]');
+  for (var i = 0; i < p5Inputs.length; i++) { if (!p5Inputs[i].checkValidity()) { p5Inputs[i].reportValidity(); return; } }
+  var folioOficial = escapeHTML(estadoWizard.folioOficial || document.getElementById('aprobFolioDefinitivo').value.trim().toUpperCase());
+  var nombreMedico = escapeHTML(document.getElementById('lblNombreCandidato').textContent);
+  var fFormato = escapeHTML(document.getElementById('aprobFechaFormatoPriv').value);
+  var prof1 = escapeHTML(document.getElementById('aprobProfesor1').value.trim().toUpperCase());
+  var prof2 = escapeHTML(document.getElementById('aprobProfesor2').value.trim().toUpperCase());
+  var resumenHTML = `<div class="text-start small"><p class="mb-1"><strong>Folio Asignado:</strong> <span class="text-primary fw-bold">${folioOficial}</span></p><p class="mb-1"><strong>Médico:</strong> ${nombreMedico}</p><p class="mb-1"><strong>Fecha de Solicitud:</strong> ${fFormato}</p><p class="mb-3"><strong>Recomendadores:</strong> ${prof1} y ${prof2}</p><div class="alert alert-warning p-2 border-warning shadow-sm"><div class="form-check form-switch fs-6 mb-0 d-flex align-items-center"><input class="form-check-input me-2" type="checkbox" id="chkEnviarCorreoEtapa2" checked style="cursor:pointer; transform: scale(1.2);"><label class="form-check-label fw-bold ms-1" for="chkEnviarCorreoEtapa2" style="cursor:pointer;">📩 Enviar Notificación de Apertura por Correo al Médico</label></div></div></div>`;
+
+  if (typeof Swal !== 'undefined') {
+    Swal.fire({ title: 'Verificación de Datos', html: resumenHTML, icon: 'warning', showCancelButton: true, confirmButtonColor: '#198754', cancelButtonColor: '#6c757d', confirmButtonText: '<i class="bi bi-check-circle me-1"></i> Sí, confirmar y finalizar', cancelButtonText: 'Revisar datos', allowOutsideClick: false }).then((result) => { if (result.isConfirmed) window.ejecutarPaso5(document.getElementById('chkEnviarCorreoEtapa2').checked); });
+  } else { if (confirm("¿Confirmar y finalizar creación de expediente?")) window.ejecutarPaso5(true); }
+};
+
+window.ejecutarPaso5 = function(notificarEmail) {
+  var btn = document.querySelector('#stepPanel5 button.btn-success');
+  var resetBtn = function() { if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-check-circle-fill me-1"></i> Verificar y Finalizar Expediente'; } };
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span> Creando expediente y guardando datos...'; }
+
+  var privilegiosFinales = [];
+  document.querySelectorAll('.sel-estatus-priv').forEach(function(sel) {
+    privilegiosFinales.push({ codigo: sel.getAttribute('data-codigo'), estatus: sel.value });
+  });
+  var fFormato = document.getElementById('aprobFechaFormatoPriv').value;
+  if (fFormato) { var p1 = fFormato.split('-'); fFormato = p1[2] + '/' + p1[1] + '/' + p1[0]; }
+
+  // 1. Crear registro base del Paso 1 ahora que el usuario confirmó
+  google.script.run.withSuccessHandler(function(res1) {
+    if (!res1 || !res1.exito) {
+      resetBtn();
+      if (typeof Swal !== 'undefined') Swal.fire('Error', escapeHTML(res1 ? res1.mensaje : 'Error creando registro inicial'), 'error');
+      else alert('Error: ' + (res1 ? res1.mensaje : 'Error'));
+      return;
+    }
+    estadoWizard.folderId = res1.folderId;
+    estadoWizard.folioOficial = res1.folioOficial;
+    estadoWizard.folderUrl = res1.folderUrl;
+
+    var dataPaso2 = Object.assign({}, estadoWizard.paso2 || {}, { folioOficial: res1.folioOficial });
+    var dataPaso3 = Object.assign({}, estadoWizard.paso3 || {}, { folioOficial: res1.folioOficial });
+    var dataPaso4 = estadoWizard.paso4 ? Object.assign({}, estadoWizard.paso4, { folioOficial: res1.folioOficial }) : null;
+    var dataPaso5 = {
+      folioTemporal: document.getElementById('aprobFolioTemporal').value,
+      folioOficial: res1.folioOficial,
+      usuarioOperador: (window.USUARIO_ACTUAL && window.USUARIO_ACTUAL.correo) ? window.USUARIO_ACTUAL.correo : '',
+      fechaFormatoPriv: fFormato,
+      profesor1: document.getElementById('aprobProfesor1').value.trim().toUpperCase(),
+      profesor2: document.getElementById('aprobProfesor2').value.trim().toUpperCase(),
+      cartaDirector: document.getElementById('aprobCartaDirector') ? document.getElementById('aprobCartaDirector').value.trim().toUpperCase() : '',
+      privilegiosDictamen: privilegiosFinales,
+      notificarEmail: notificarEmail
+    };
+
+    var ejecutarCierreFinal = function() {
+      google.script.run.withSuccessHandler(function(res5) {
+        if (!res5 || !res5.exito) {
+          resetBtn();
+          if (typeof Swal !== 'undefined') Swal.fire('Error', escapeHTML(res5 ? res5.mensaje : 'Error al finalizar'), 'error');
+          else alert('Error: ' + (res5 ? res5.mensaje : 'Error'));
+          return;
+        }
+        var todosLosArchivos = document.querySelectorAll('.step1-file, .step2-file, .step3-file, .step4-file, .step5-file');
+        subirArchivosGrupo(todosLosArchivos, btn, function() {
+          resetBtn();
+          if (modalAprobacionRH) modalAprobacionRH.hide();
+          window.cargarBandejaCandidatos();
+          if (typeof Swal !== 'undefined') Swal.fire({ title: '¡Expediente Creado!', text: 'Folio #' + res1.folioOficial + ' registrado correctamente.', icon: 'success' });
+          else alert('¡Expediente creado correctamente!');
+        });
+      }).withFailureHandler(function(err) {
+        resetBtn();
+        if (typeof Swal !== 'undefined') Swal.fire('Error de servidor', escapeHTML(err.message), 'error');
+        else alert('Error de servidor: ' + err.message);
+      }).finalizarExpedienteBackend(dataPaso5);
+    };
+
+    var guardarPaso4YFinalizar = function() {
+      if (!dataPaso4) return ejecutarCierreFinal();
+      google.script.run.withSuccessHandler(ejecutarCierreFinal).withFailureHandler(ejecutarCierreFinal).actualizarPolizaBackend(dataPaso4);
+    };
+
+    var guardarPaso3YContinuar = function() {
+      google.script.run.withSuccessHandler(guardarPaso4YFinalizar).withFailureHandler(guardarPaso4YFinalizar).actualizarConsejosBackend(dataPaso3);
+    };
+
+    google.script.run.withSuccessHandler(guardarPaso3YContinuar).withFailureHandler(guardarPaso3YContinuar).actualizarAcademicaBackend(dataPaso2);
+  }).withFailureHandler(function(err) {
+    resetBtn();
+    if (typeof Swal !== 'undefined') Swal.fire('Error de servidor', escapeHTML(err.message), 'error');
+    else alert('Error de servidor: ' + err.message);
+  }).crearEstructuraInicialBackend(estadoWizard.paso1);
+};
+
+function subirArchivosGrupo(fileNodes, btnUI, callbackFinal) {
+  var arr = []; fileNodes.forEach(function(inp) { if (inp.files && inp.files.length > 0) arr.push({ file: inp.files[0], suffix: inp.getAttribute('data-suffix') }); });
+  if (arr.length === 0) { callbackFinal(); return; }
+  var usuarioOp = (window.USUARIO_ACTUAL && window.USUARIO_ACTUAL.correo) ? window.USUARIO_ACTUAL.correo : '';
+  var procesarSiguiente = function(indice) {
+    if (indice >= arr.length) { callbackFinal(); return; }
+    var actual = arr[indice]; if (btnUI) btnUI.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span> Subiendo ' + (indice + 1) + '/' + arr.length + ': ' + actual.suffix + '...';
+    var reader = new FileReader();
+    reader.onload = function(e) {
+      var ext = actual.file.name.split('.').pop();
+      var archivoObj = { name: estadoWizard.folioOficial + " - " + actual.suffix + "." + ext, mimeType: actual.file.type, data: e.target.result.split(',')[1] };
+      google.script.run.withSuccessHandler(function() { procesarSiguiente(indice + 1); }).withFailureHandler(function() { procesarSiguiente(indice + 1); }).subirArchivoIndividualBackend(estadoWizard.folderId, archivoObj, estadoWizard.folioOficial, actual.suffix, usuarioOp);
+    };
+    reader.readAsDataURL(actual.file);
+  };
+  procesarSiguiente(0);
+}
+
+// 🔴 IMPRESIÓN OFICIAL: VENTANA LIMPIA MULTI-SECCIÓN (SIN BORRADO POR TIMEOUT)
+window.imprimirFormatoOficialAdmin = function(folio, btnElement) {
+  if (!folio) return Swal.fire("Atención", "No se identificó el folio.", "warning");
+  var originalHtml = btnElement ? btnElement.innerHTML : "";
+  if (btnElement) { btnElement.disabled = true; btnElement.innerHTML = "<span class=\"spinner-border spinner-border-sm\"></span>"; }
+
+  google.script.run.withSuccessHandler(function(res) {
+    if (btnElement) { btnElement.disabled = false; btnElement.innerHTML = originalHtml; }
+    if (!res || !res.exito) return Swal.fire("Error", "Error al generar documento: " + (res ? res.mensaje : "Desconocido"), "error");
+
+    var cand = res.candidato || {};
+    var med = res.medico || {};
+
+    var nombreMed = [med.nombre, med.a_paterno, med.a_materno].filter(Boolean).join(" ").trim();
+    var nombreCand = [cand.nombres, cand.a_paterno, cand.a_materno].filter(Boolean).join(" ").trim();
+    var nombreCompleto = nombreMed || nombreCand || "SIN NOMBRE REGISTRADO";
+    var folioMostrar = med.folio || cand.folio_candidato || folio;
+
+    var hoy = new Date().toLocaleDateString("es-MX", { year: "numeric", month: "long", day: "numeric" });
+    var fechaNacRaw = med.fecha_nac || cand.fecha_nac || "";
+    var fechaNacPdf = "";
+    if (fechaNacRaw) {
+      var strF = String(fechaNacRaw).trim();
+      var isoPart = strF.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      fechaNacPdf = isoPart ? (isoPart[3] + "/" + isoPart[2] + "/" + isoPart[1]) : strF;
+    }
+
+    var dirCons = med.dir_consultorio || cand.dir_consultorio || "NO APLICA";
+    var telCons = med.tel_consultorio || cand.tel_consultorio || "NO APLICA";
+    var dirPart = med.dir_particular || cand.dir_particular || "NO PROPORCIONADA";
+    var telPart = med.tel_particular || cand.tel_particular || "NO PROPORCIONADO";
+    var estCivil = med.estado_civil || cand.estado_civil || "NO PROPORCIONADO";
+    var telCel = med.t_celular || cand.telefono || "NO PROPORCIONADO";
+    var correoUser = med.correo || cand.correo || "NO PROPORCIONADO";
+    var privSol = med.priv_sol || cand.priv_sol || "";
+    var depTexto = res.dep || med.area_priv || med.dpm_esp || cand.dpm_solicitados || "SERVICIO MÉDICO";
+    var relTexto = med.rel_hosp || cand.relacion || "HU";
+
+    var deptos = (res.departamentos && res.departamentos.length > 0)
+      ? res.departamentos
+      : [{ depNombre: depTexto, jefeNombre: res.jefe || "Jefe de Servicio", privilegios: res.privilegios || [] }];
+
+    var anchoColSec1 = Math.floor(100 / (deptos.length + 1));
+    var htmlFirmasSec1 = "";
+    deptos.forEach(function(d) {
+      htmlFirmasSec1 += `<td style="width:${anchoColSec1}%; vertical-align:bottom; padding:10px;">________________________________________<br><strong>${d.jefeNombre}</strong><br>Jefe del ${d.depNombre}</td>`;
+    });
+    htmlFirmasSec1 += `<td style="width:${anchoColSec1}%; vertical-align:bottom; padding:10px;">________________________________________<br><strong>Firma del solicitante</strong><br>${nombreCompleto}</td>`;
+
+    var htmlCedulasPorServicio = "";
+    deptos.forEach(function(deptoObj) {
+      var depNom = deptoObj.depNombre;
+      var jfNom = deptoObj.jefeNombre;
+      var listaPrivs = deptoObj.privilegios || [];
+      var agSub = {};
+      listaPrivs.forEach(function(item) {
+        var sub = item.subcategoria || "GENERAL";
+        if (!agSub[sub]) agSub[sub] = [];
+        agSub[sub].push(item);
+      });
+      var htmlFilasDepto = "";
+      var numFila = 1;
+
+      for (var sub in agSub) {
+        htmlFilasDepto += `<tbody style="page-break-inside: avoid;"><tr><td colspan="5" style="background-color:#e9ecef; font-weight:bold; padding:5px 8px; font-size:10px; text-transform:uppercase;">SUBCATEGORÍA: ${sub}</td></tr></tbody>`;
+        agSub[sub].forEach(function(item) {
+          htmlFilasDepto += `<tbody style="page-break-inside: avoid;"><tr><td style="border:1px solid #000; padding:4px; text-align:center;">${numFila++}</td><td style="border:1px solid #000; padding:4px; font-family:monospace;">${item.codigo_priv || item.codigo_p || ""}</td><td style="border:1px solid #000; padding:4px;">${item.privilegio || ""}</td><td style="border:1px solid #000; padding:4px; text-align:center; font-size:9px;">[ &nbsp; ] Sí &nbsp; [ &nbsp; ] No</td><td style="border:1px solid #000; padding:4px; text-align:center; font-size:9px;">[ &nbsp; ] Sí &nbsp; [ &nbsp; ] No</td></tr></tbody>`;
+        });
+      }
+
+      htmlFilasDepto += `
+        <tbody style="page-break-inside: avoid;">
+          <tr><td colspan="5" style="background-color:#ccc; font-weight:bold; text-align:center; padding:6px; font-size:10px; border:1px solid #000;">--- ÚLTIMA LÍNEA - FIN DE PRIVILEGIOS DE ${depNom} ---</td></tr>
+          <tr>
+            <td colspan="5" style="border:none; padding-top:20px; padding-bottom:10px;">
+              <div style="font-size:11px; margin-bottom:10px; text-align:left;"><strong>VALIDACIÓN DE SOLICITUD:</strong></div>
+              <table style="width:100%; margin-top:35px; font-size:11px; text-align:center; border:none;">
+                <tr><td style="width:50%; vertical-align:bottom; border:none;">________________________________________<br><strong>${jfNom}</strong><br>Jefe del ${depNom}</td><td style="width:50%; vertical-align:bottom; border:none;">________________________________________<br><strong>Firma del solicitante</strong><br>${nombreCompleto}</td></tr>
+              </table>
+            </td>
+          </tr>
+        </tbody>`;
+
+      var totalLineas = listaPrivs.length + Object.keys(agSub).length;
+      var htmlTfoot = "";
+      if (totalLineas > 30) {
+        htmlTfoot = `
+          <tfoot style="display: table-footer-group;">
+            <tr>
+              <td colspan="5" style="border:none; padding-top: 25px;">
+                <div style="display:flex; justify-content:space-between; font-size:9px; border-top:1px dashed #999; padding-top:5px; color:#444;">
+                  <span><strong>FOLIO:</strong> ${folioMostrar} &nbsp;|&nbsp; <strong>FECHA:</strong> ${hoy}</span>
+                  <span><strong>Media Firma Solicitante:</strong> ______________ <span style="margin-left:15px;"><strong>Media Firma Jefe (${depNom}):</strong> ______________</span></span>
+                </div>
+              </td>
+            </tr>
+          </tfoot>`;
+      }
+
+      htmlCedulasPorServicio += `
+        <div class="salto-pagina"></div>
+        <!-- SGC-TAG-START --><div style="text-align:right; font-family:monospace; font-size:9.5px; color:#334155; border-bottom:1px solid #cbd5e1; padding-bottom:3px; margin-bottom:8px;"><strong>CÓDIGO:</strong> MOP-HU-536-SQE-RC-07 &nbsp;|&nbsp; <strong>PROCEDIMIENTO:</strong> MOP-HU-536-SQE-PR-03 (Rev. 4)</div><!-- SGC-TAG-END -->
+    <div style="text-align:center; border-bottom:2px solid #000; padding-bottom:5px; margin-bottom:12px;">
+          <h4 style="margin:0; font-size:13px; font-weight:bold; text-transform:uppercase;">Para uso exclusivo de la Institución</h4>
+          <div style="font-size:11px; margin-top:3px;"><strong>SOLICITANTE:</strong> ${nombreCompleto} | <strong>FOLIO:</strong> ${folioMostrar} | <strong>FECHA:</strong> ${hoy}</div>
+        </div>
+        <div style="font-size:12px; font-weight:bold; margin-bottom:10px; background-color:#eee; padding:5px; display:flex; justify-content:space-between;"><span>2) CÉDULA DE REVISIÓN DE PRIVILEGIOS SOLICITADOS</span><span style="color:#0d6efd;">${depNom}</span></div>
+        <div style="font-size:11px; margin-bottom:10px;"><strong>Título de Privilegios Solicitados:</strong> <span style="font-family:monospace; text-transform:uppercase; font-weight:bold;">${privSol}</span></div>
+        <table style="width:100%; font-size:10px; border-collapse:collapse; margin-bottom:20px;" class="tabla-privilegios">
+          <thead style="background-color:#eee; display: table-header-group;"><tr><th style="border:1px solid #000; padding:5px; width:4%;">#</th><th style="border:1px solid #000; padding:5px; width:16%;">CÓDIGO</th><th style="border:1px solid #000; padding:5px;">PROCEDIMIENTO</th><th style="border:1px solid #000; padding:5px; width:20%;">${depNom}</th><th style="border:1px solid #000; padding:5px; width:20%;">COMITÉ CREDENCIALES</th></tr></thead>
+          ${htmlFilasDepto}
+          ${htmlTfoot}
+        </table>`;
+    });
+
+    var paginaCompleta = `<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Formato Oficial de Privilegios - Folio ${folioMostrar}</title>
+  <style>
+    @page { size: letter; margin: 1.5cm; }
+    body { font-family: Arial, sans-serif; color: #000; line-height: 1.35; background: #f3f4f6; margin: 0; padding: 20px; font-size: 11px; }
+    .hoja { max-width: 820px; margin: 0 auto; background: #fff; padding: 28px 34px; box-shadow: 0 2px 10px rgba(0,0,0,.1); }
+    .no-print { display: flex; justify-content: space-between; align-items: center; background: #fff3cd; border: 1px solid #ffe69c; padding: 10px 14px; border-radius: 6px; margin-bottom: 16px; font-size: 12px; }
+    .btn-print { background: #0d6efd; color: #fff; border: none; padding: 8px 16px; border-radius: 5px; font-weight: bold; cursor: pointer; font-size: 13px; }
+    .salto-pagina { page-break-before: always; border-top: 2px dashed #ccc; margin-top: 28px; padding-top: 20px; }
+    .tabla-privilegios tr { page-break-inside: avoid; }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .hoja { box-shadow: none; padding: 0; max-width: 100%; }
+      .no-print { display: none !important; }
+      .salto-pagina { border-top: none; margin-top: 0; padding-top: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="hoja">
+    <div class="no-print">
+      <span><strong>Sugerencia:</strong> Para ver los números de página (ej. <em>Página 1 de 4</em>), activa <strong>Encabezados y pies de página</strong> en la ventana de impresión.</span>
+      <button class="btn-print" onclick="window.print()">🖨️ Imprimir / Guardar PDF</button>
+    </div>
+
+    <!-- ================= SECCIÓN 1 ================= -->
+    <!-- SGC-TAG-START --><div style="text-align:right; font-family:monospace; font-size:9.5px; color:#334155; border-bottom:1px solid #cbd5e1; padding-bottom:3px; margin-bottom:8px;"><strong>CÓDIGO:</strong> MOP-HU-536-SQE-RC-05 &nbsp;|&nbsp; <strong>PROCEDIMIENTO:</strong> MOP-HU-536-SQE-PR-03 (Rev. 4)</div><!-- SGC-TAG-END -->
+    
+    <div style="text-align:center; border-bottom:2px solid #000; padding-bottom:5px; margin-bottom:15px;">
+      <h3 style="margin:0; font-size:16px; font-weight:bold; text-transform:uppercase;">Hospital Universitario "Dr. José Eleuterio González"</h3>
+      <h4 style="margin:2px 0; font-size:14px; font-weight:bold; color:#333;">Universidad Autónoma de Nuevo León</h4>
+      <h5 style="margin:5px 0 0 0; font-size:13px; font-weight:bold; text-decoration:underline;">SOLICITUD DE PRIVILEGIOS MÉDICOS - FOLIO: ${folioMostrar}</h5>
+    </div>
+    <div style="font-size:12px; font-weight:bold; margin-bottom:10px; background-color:#eee; padding:5px;">1) DATOS DE IDENTIFICACIÓN DEL SOLICITANTE</div>
+    <table style="width:100%; border-collapse:collapse; margin-bottom:15px;">
+      <tr><td style="padding:4px; font-weight:bold; width:15%;">Nombre:</td><td style="padding:4px; border-bottom:1px solid #000;" colspan="3">${nombreCompleto}</td></tr>
+      <tr><td style="padding:4px; font-weight:bold;">Nacimiento:</td><td style="padding:4px; border-bottom:1px solid #000;">${fechaNacPdf}</td><td style="padding:4px; font-weight:bold; width:15%;">Estado Civil:</td><td style="padding:4px; border-bottom:1px solid #000;">${estCivil}</td></tr>
+      <tr><td style="padding:4px; font-weight:bold;">Dir. Consultorio:</td><td style="padding:4px; border-bottom:1px solid #000;">${dirCons}</td><td style="padding:4px; font-weight:bold;">Tel. Consultorio:</td><td style="padding:4px; border-bottom:1px solid #000;">${telCons}</td></tr>
+      <tr><td style="padding:4px; font-weight:bold;">Dir. Particular:</td><td style="padding:4px; border-bottom:1px solid #000;">${dirPart}</td><td style="padding:4px; font-weight:bold;">Tel. Particular:</td><td style="padding:4px; border-bottom:1px solid #000;">${telPart}</td></tr>
+      <tr><td style="padding:4px; font-weight:bold;">Tel. Celular:</td><td style="padding:4px; border-bottom:1px solid #000;">${telCel}</td><td style="padding:4px; font-weight:bold;">Correo:</td><td style="padding:4px; border-bottom:1px solid #000;">${correoUser}</td></tr>
+      <tr><td style="padding:4px; font-weight:bold;">Servicio/DPM:</td><td style="padding:4px; border-bottom:1px solid #000;" colspan="3">${depTexto}</td></tr>
+      <tr><td style="padding:4px; font-weight:bold;">Relación Hospital:</td><td style="padding:4px; border-bottom:1px solid #000;" colspan="3">${relTexto}</td></tr>
+      <tr><td style="padding:4px; font-weight:bold;">Fecha Solicitud:</td><td style="padding:4px; border-bottom:1px solid #000;" colspan="3">${hoy}</td></tr>
+    </table>
+    <div style="font-size:10px; text-align:justify; border:1px solid #999; padding:8px; margin-bottom:20px; background-color:#f9f9f9;">
+      <p style="margin:0 0 5px 0;">Expreso que toda información que aquí proporciono es verdadera, autorizo a la institución que se verifique autenticidad de la documentación que estoy proporcionando. Acepto que cualquier omisión intencional o dolosa, automáticamente me priva de los privilegios aquí otorgados.</p>
+      <p style="margin:0;">Al llenar esta solicitud lo hago bajo el entendimiento y convencimiento de que estoy calificado para llevar acabo todos los procedimientos que he señalado.</p>
+    </div>
+    <table style="width:100%; margin-top:60px; font-size:11px; text-align:center;"><tr>${htmlFirmasSec1}</tr></table>
+
+    <!-- ================= SECCIÓN 2 ================= -->
+    ${htmlCedulasPorServicio}
+
+    <!-- ================= SECCIÓN 3: DICTAMEN ================= -->
+    <div class="salto-pagina"></div>
+    <!-- SGC-TAG-START --><div style="text-align:right; font-family:monospace; font-size:9.5px; color:#334155; border-bottom:1px solid #cbd5e1; padding-bottom:3px; margin-bottom:8px;"><strong>CÓDIGO:</strong> MOP-HU-536-SQE-RC-06 &nbsp;|&nbsp; <strong>PROCEDIMIENTO:</strong> MOP-HU-536-SQE-PR-03 (Rev. 4)</div><!-- SGC-TAG-END -->
+    
+    <div style="font-size:12px; font-weight:bold; margin-bottom:15px; background-color:#eee; padding:5px;">3) DICTAMEN DEL COMITÉ DE CREDENCIALES</div>
+    <div style="border:1px solid #000; padding:10px; margin-bottom:20px; font-size:11px; background-color:#fff;">
+      <table style="width:100%; border-collapse:collapse;">
+        <tr>
+          <td style="padding:4px; width:22%;"><strong>NOMBRE DE ESPECIALISTA:</strong></td>
+          <td style="padding:4px; width:43%; border-bottom:1px solid #ccc;">${nombreCompleto}</td>
+          <td style="padding:4px; width:10%; text-align:right;"><strong>FOLIO:</strong> &nbsp;</td>
+          <td style="padding:4px; width:25%; border-bottom:1px solid #ccc; text-align:center; font-family:monospace; font-weight:bold; font-size:12px;">${folioMostrar}</td>
+        </tr>
+        <tr>
+          <td style="padding:4px; padding-top:8px;"><strong>ÁREA(S):</strong></td>
+          <td colspan="3" style="padding:4px; padding-top:8px; border-bottom:1px solid #ccc;">${depTexto}</td>
+        </tr>
+        <tr>
+          <td style="padding:4px; padding-top:8px;"><strong>PRIVILEGIOS:</strong></td>
+          <td colspan="3" style="padding:4px; padding-top:8px; border-bottom:1px solid #ccc; font-family:monospace; font-weight:bold;">${privSol}</td>
+        </tr>
+      </table>
+    </div>
+    <div style="font-size:12px; margin-bottom:20px; line-height: 1.8;">
+      <strong>Dictamen del comité de credenciales a solicitud para ejercer privilegios médico-quirúrgicos en el hospital:</strong><br>
+      AUTORIZADO POR COMITÉ PARA EJERCER FUNCIONES EN LA INSTITUCIÓN [ &nbsp; ]<br>
+      NO AUTORIZADO POR COMITÉ PARA EJERCER FUNCIONES EN LA INSTITUCIÓN [ &nbsp; ]<br><br>
+      <strong>Relación con la institución:</strong><br>
+      a) Miembro del cuerpo médico (docencia, asistencia e investigación) [ &nbsp; ]<br>
+      b) Solo práctica privada [ &nbsp; ]
+    </div>
+    <div style="font-size:12px; margin-bottom:100px;">
+      <strong>Fecha de sesión de comité:</strong> __________________________________________________
+    </div>
+    <table style="width:100%; font-size:12px; text-align:center;">
+      <tr>
+        <td style="width:50%; vertical-align:bottom;">________________________________________________<br><strong>Dr. med. Oscar Vidal Gutiérrez</strong><br>Presidente del Comité de Credenciales</td>
+        <td style="width:50%; vertical-align:bottom;">_______________________________________________<br><strong>Dra. Ilia García Espinosa</strong><br>Coordinadora del Comité de Credenciales</td>
+      </tr>
+    </table>
+
+    <!-- ================= SECCIÓN 4 ================= -->
+    <div class="salto-pagina"></div>
+    <!-- SGC-TAG-START --><div style="text-align:right; font-family:monospace; font-size:9.5px; color:#334155; border-bottom:1px solid #cbd5e1; padding-bottom:3px; margin-bottom:8px;"><strong>CÓDIGO:</strong> MOP-HU-536-SQE-RC-04 &nbsp;|&nbsp; <strong>PROCEDIMIENTO:</strong> MOP-HU-536-SQE-PR-03 (Rev. 4)</div><!-- SGC-TAG-END -->
+    
+    <div style="font-family: Arial, sans-serif; font-size: 14px; padding: 20px; line-height: 1.6;">
+      <div style="text-align: right; margin-bottom: 40px;">FECHA: ${hoy}</div>
+      <div style="margin-bottom: 30px;"><strong>DR. med. OSCAR VIDAL GUTIERREZ</strong><br>Director de la Facultad de Medicina y Hospital<br>Universitario “Dr. José Eleuterio González” y<br>Presidente del Comité de Credenciales<br>P r e s e n t e.-</div>
+      <div style="text-align: justify; margin-bottom: 40px;">El que suscribe Dr.(a) <strong><u>&nbsp;&nbsp;${nombreCompleto}&nbsp;&nbsp;</u></strong><br><br>Solicita la autorización para ejercer en la especialidad (es) / privilegios:<br><strong><u>&nbsp;&nbsp;${privSol}&nbsp;&nbsp;</u></strong><br><br>Me comprometo a cumplir con los reglamentos, Leyes y Estatutos del Hospital Universitario, en lo que se relaciona con el servicio médico de asistencia, investigación y enseñanza, además colaboraré en el cumplimiento de los reglamentos de los pacientes, familiares y visitantes.</div>
+      <div style="text-align: center; margin-top: 120px;">A T E N T A M E N T E<br><br><br><br>_________________________________________<br><strong>${nombreCompleto}</strong><br>Firma</div>
+    </div>
+  </div>
+  <script>window.onload = function() { setTimeout(function() { window.print(); }, 350); };<\/script>
+</body>
+</html>`;
+
+    var winPrint = window.open("", "_blank");
+    if (!winPrint) {
+      Swal.fire("Ventana bloqueada", "Por favor permite las ventanas emergentes (pop-ups) en tu navegador para imprimir el formato.", "warning");
+      return;
+    }
+    winPrint.document.open();
+    winPrint.document.write(paginaCompleta);
+    winPrint.document.close();
+  }).withFailureHandler(function(err) {
+    if (btnElement) { btnElement.disabled = false; btnElement.innerHTML = originalHtml; }
+    Swal.fire("Error del Servidor", err.message, "error");
+  }).obtenerDatosImpresionFormato(folio);
+};
+setTimeout(function() { window.cargarBandejaCandidatos(); }, 200);
+
+// ============================================================================
+// AUTOCOMPLETADO INTELIGENTE CON OLLAMA LOCAL (Servidor HP t740 · qwen2.5:3b)
+// ============================================================================
+window.iaLocalDisponible = false;
+
+window.verificarEstadoIALocal = function() {
+  var txt = document.getElementById('txtEstadoIALocal');
+  if (txt) txt.innerHTML = '<span class="spinner-border spinner-border-sm text-primary me-2"></span>Conectando con IA local (Servidor HP t740)...';
+  fetch('/api/ia/estado', { credentials: 'same-origin' })
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      window.iaLocalDisponible = Boolean(d && d.disponible);
+      if (!txt) return;
+      if (window.iaLocalDisponible) {
+        txt.innerHTML = '<i class="bi bi-stars text-success me-1"></i><strong class="text-success">IA Local Conectada (Servidor HP t740):</strong> Adjunta un PDF o fotocopia en cualquier paso para rellenar los campos automáticamente.';
+      } else {
+        txt.innerHTML = '<i class="bi bi-pc-display text-muted me-1"></i><span class="text-muted"><strong>IA Local Offline (Modo Manual):</strong> Enciende Ollama en <code>Servidor HP t740</code> y pulsa recargar si deseas autocompletar.</span>';
+      }
+    })
+    .catch(function() {
+      window.iaLocalDisponible = false;
+      if (txt) txt.innerHTML = '<i class="bi bi-pc-display text-muted me-1"></i><span class="text-muted">IA Local en espera (Modo Manual activo).</span>';
+    });
+};
+
+window.marcarCampoIA = function(el, valor) {
+  if (!el || valor === undefined || valor === null) return false;
+  var v = String(valor).trim();
+  if (!v || v === 'N/A' || v === 'NO ENCONTRADO' || v === 'null' || v === 'undefined') return false;
+  if (el.tagName === 'INPUT' && el.type !== 'date') v = v.toUpperCase();
+  el.value = v;
+  el.classList.add('border-success', 'bg-success', 'bg-opacity-10');
+  return true;
+};
+
+window.aplicarDatosExtraidosIA = function(suffix, datos) {
+  if (!datos) return 0;
+  var llenados = 0;
+  var set = function(id, val) {
+    if (window.marcarCampoIA(document.getElementById(id), val)) llenados++;
+  };
+
+  if (suffix === 'CURP') {
+    var curpExtraida = datos.curp || datos.curpDocumento || '';
+    if (curpExtraida && /^[A-Z]{4}\d{6}[HM][A-Z]{5}[0-9A-Z]\d$/i.test(String(curpExtraida).trim())) {
+      var curpEl = document.getElementById('aprobCurp');
+      if (curpEl && (!curpEl.value || suffix === 'CURP')) {
+        set('aprobCurp', curpExtraida);
+        window.curpDetectadaSesion = String(curpExtraida).trim().toUpperCase();
+      }
+    }
+    if (datos.nacionalidad) set('aprobNacion', datos.nacionalidad);
+    if (datos.idEmpleadoUanl) {
+      var curId = document.getElementById('aprobIdEmpl');
+      if (curId && (!curId.value || curId.value === 'PENDIENTE' || curId.value === 'N/A')) {
+        set('aprobIdEmpl', datos.idEmpleadoUanl);
+      }
+    }
+    if (datos.fechaNacimiento && /^\d{4}-\d{2}-\d{2}$/.test(datos.fechaNacimiento)) {
+      var fnEl = document.getElementById('aprobFechaNac');
+      if (fnEl && (!fnEl.value || fnEl.value === 'NO PROPORCIONADA')) {
+        var p = datos.fechaNacimiento.split('-');
+        set('aprobFechaNac', p[2] + '/' + p[1] + '/' + p[0]);
+      }
+    }
+  }
+
+  if (suffix === 'TITULOS CEDULAS Y VFO') {
+    set('aprobCedMcp', datos.cedulaMcp);
+    set('aprobInstMcp', datos.institucionMcp);
+    var esps = Array.isArray(datos.especialidades) ? datos.especialidades.filter(function(e) { return e && (e.titulo || e.cedula); }) : [];
+    if (esps.length > 0) {
+      set('aprobTituloEsp1', esps[0].titulo);
+      set('aprobUniEsp1', esps[0].institucion);
+      set('aprobCedEsp1', esps[0].cedula);
+      var contEsp = document.getElementById('contenedorEspecialidadesDinamico');
+      if (contEsp) contEsp.innerHTML = '';
+      for (var i = 1; i < esps.length; i++) {
+        window.fnCrearFilaEspecialidadAdicional();
+        var filas = contEsp.querySelectorAll('.item-esp-adicional');
+        var fila = filas[filas.length - 1];
+        if (fila) {
+          if (window.marcarCampoIA(fila.querySelector('.input-esp-titulo'), esps[i].titulo)) llenados++;
+          if (window.marcarCampoIA(fila.querySelector('.input-esp-uni'), esps[i].institucion)) llenados++;
+          if (window.marcarCampoIA(fila.querySelector('.input-esp-ced'), esps[i].cedula)) llenados++;
+        }
+      }
+    }
+  }
+
+  if (suffix === 'CERTIFICADO Y VFO') {
+    var certs = Array.isArray(datos.certificados) ? datos.certificados.filter(function(c) { return c && (c.tituloCertificado || c.folioCertificado); }) : [];
+    if (certs.length > 0) {
+      set('aprobTitCon1', certs[0].tituloCertificado);
+      set('aprobEmiCon1', certs[0].consejoEmisor);
+      set('aprobIniCon1', certs[0].inicioVigencia);
+      set('aprobFinCon1', certs[0].finVigencia);
+      set('aprobFolCon1', certs[0].folioCertificado);
+      var contCon = document.getElementById('contenedorConsejosDinamico');
+      if (contCon) contCon.querySelectorAll('.item-con-adicional').forEach(function(n) { n.remove(); });
+      for (var j = 1; j < certs.length; j++) {
+        window.fnCrearFilaConsejoAdicional();
+        var filasC = contCon.querySelectorAll('.item-con-adicional');
+        var filaC = filasC[filasC.length - 1];
+        if (filaC) {
+          if (window.marcarCampoIA(filaC.querySelector('.input-con-tit'), certs[j].tituloCertificado)) llenados++;
+          if (window.marcarCampoIA(filaC.querySelector('.input-con-emi'), certs[j].consejoEmisor)) llenados++;
+          if (window.marcarCampoIA(filaC.querySelector('.input-con-ini'), certs[j].inicioVigencia)) llenados++;
+          if (window.marcarCampoIA(filaC.querySelector('.input-con-fin'), certs[j].finVigencia)) llenados++;
+          if (window.marcarCampoIA(filaC.querySelector('.input-con-fol'), certs[j].folioCertificado)) llenados++;
+        }
+      }
+    }
+  }
+
+  if (suffix === 'POLIZA RC') {
+    set('aprobInstRc', datos.aseguradora);
+    set('aprobFolRc', datos.numeroPoliza);
+    set('aprobIniRc', datos.inicioVigencia);
+    set('aprobFinRc', datos.finVigencia);
+  }
+
+  if (suffix === 'FORMATO DE SOLICITUD' || suffix === 'CARTA AL DIRECTOR') {
+    if (datos.fechaSolicitud) {
+      var fActual = document.getElementById('aprobFechaFormatoPriv');
+      if (fActual && (!fActual.value || suffix === 'FORMATO DE SOLICITUD')) {
+        set('aprobFechaFormatoPriv', datos.fechaSolicitud);
+      }
+    }
+  }
+
+  if (suffix === 'CARTAS DE RECOMENDACION') {
+    set('aprobProfesor1', datos.profesor1);
+    set('aprobProfesor2', datos.profesor2);
+  }
+
+  return llenados;
+};
+
+window.renderizarAlertaAuditoriaIA = function(badgeEl, auditoria, n, origen, suffix, datos, fileInput) {
+  if (!badgeEl) return;
+  var aud = auditoria || { nivel: 'ok', bloquearAutorelleno: false, alertas: [] };
+  var alertas = Array.isArray(aud.alertas) ? aud.alertas : [];
+
+  if (aud.curpDetectada && !aud.bloquearAutorelleno) {
+    window.curpDetectadaSesion = aud.curpDetectada;
+  }
+
+  var html = '';
+  if (aud.bloquearAutorelleno) {
+    html += '<div class="alert alert-danger py-2 px-3 mt-1 mb-0 small shadow-sm">' +
+      '<div class="fw-bold mb-1"><i class="bi bi-shield-x me-1"></i>ALERTA DE CONGRUENCIA: Autorrelleno bloqueado</div>';
+    alertas.forEach(function(a) {
+      html += '<div>• ' + escapeHTML(a.mensaje) + '</div>';
+    });
+    html += '<div class="mt-2 d-flex gap-2">' +
+      '<button type="button" class="btn btn-sm btn-danger fw-bold btn-limpiar-archivo-ia">Quitar archivo</button>' +
+      '<button type="button" class="btn btn-sm btn-outline-danger btn-forzar-llenado-ia">Ignorar alerta y rellenar</button>' +
+      '</div></div>';
+    badgeEl.innerHTML = html;
+
+    var btnLimpiar = badgeEl.querySelector('.btn-limpiar-archivo-ia');
+    if (btnLimpiar && fileInput) {
+      btnLimpiar.onclick = function() {
+        fileInput.value = '';
+        badgeEl.innerHTML = '';
+      };
+    }
+    var btnForzar = badgeEl.querySelector('.btn-forzar-llenado-ia');
+    if (btnForzar) {
+      btnForzar.onclick = function() {
+        var aplicados = window.aplicarDatosExtraidosIA(suffix, datos);
+        badgeEl.innerHTML = '<span class="text-warning fw-bold"><i class="bi bi-exclamation-triangle-fill me-1"></i>Autorrellenado bajo supervisión (' + aplicados + ' campo(s)). Verifique manualmente.</span>';
+      };
+    }
+
+    if (typeof Swal !== 'undefined') {
+      Swal.fire({
+        icon: 'error',
+        title: 'Documento no congruente',
+        html: alertas.map(function(a) { return '<p class="mb-1 text-start">• ' + escapeHTML(a.mensaje) + '</p>'; }).join(''),
+        confirmButtonText: 'Revisar documento',
+        confirmButtonColor: '#dc3545'
+      });
+    }
+    return;
+  }
+
+  var etiquetaId = aud.identidadConfirmada
+    ? ' · <span class="text-success"><i class="bi bi-person-check-fill"></i> Identidad verificada' + (aud.curpDetectada ? ' (' + escapeHTML(aud.curpDetectada) + ')' : '') + '</span>'
+    : '';
+
+  if (suffix === 'FORMATO DE PRIVILEGIOS' || suffix === 'IDENTIFICACION' || suffix === 'CV') {
+    html += '<span class="text-success fw-bold"><i class="bi bi-check-circle-fill me-1"></i>Documento auditado (' + origen + ')' + etiquetaId + '</span>';
+  } else {
+    html += '<span class="text-success fw-bold"><i class="bi bi-check-circle-fill me-1"></i>IA completó ' + n + ' campo(s) (' + origen + ')' + etiquetaId + '.</span>';
+  }
+  html += ' <button type="button" class="btn btn-link btn-sm p-0 ms-2 text-decoration-none btn-reanalizar-ia"><i class="bi bi-arrow-clockwise"></i> Re-analizar</button>';
+
+  if (alertas.length > 0) {
+    html += '<div class="alert alert-warning py-1 px-2 mt-1 mb-0 small">';
+    alertas.forEach(function(a) {
+      html += '<div><i class="bi bi-exclamation-triangle-fill me-1"></i>' + escapeHTML(a.mensaje) + '</div>';
+    });
+    html += '</div>';
+  }
+
+  badgeEl.innerHTML = html;
+  var btnRe = badgeEl.querySelector('.btn-reanalizar-ia');
+  if (btnRe && fileInput) {
+    btnRe.onclick = function() { window.procesarArchivoConIA(fileInput); };
+  }
+};
+
+window.procesarArchivoConIA = function(fileInput) {
+  if (!fileInput || !fileInput.files || fileInput.files.length === 0) return;
+  var suffix = fileInput.getAttribute('data-suffix') || '';
+  if (!suffix) return;
+
+  var parentBox = fileInput.parentElement;
+  var badgeId = 'ia_status_' + suffix.replace(/\s+/g, '_');
+  var badgeEl = document.getElementById(badgeId);
+  if (!badgeEl) {
+    badgeEl = document.createElement('div');
+    badgeEl.id = badgeId;
+    badgeEl.className = 'small mt-1';
+    parentBox.appendChild(badgeEl);
+  }
+
+  if (!window.iaLocalDisponible) {
+    badgeEl.innerHTML = '<span class="text-muted"><i class="bi bi-info-circle me-1"></i>IA local offline; complete los campos manualmente.</span>';
+    return;
+  }
+
+  var file = fileInput.files[0];
+  var folioTemp = (document.getElementById('aprobFolioTemporal') && document.getElementById('aprobFolioTemporal').value) || '';
+  badgeEl.innerHTML = '<span class="text-primary fw-semibold"><span class="spinner-border spinner-border-sm me-1"></span>Analizando y auditando ' + escapeHTML(file.name) + ' con qwen2.5:3b...</span>';
+
+  var reader = new FileReader();
+  reader.onload = function(ev) {
+    var base64 = ev.target.result.split(',')[1];
+    fetch('/api/ia/extraer-documento', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tipoDocumento: suffix,
+        fileName: file.name,
+        mimeType: file.type,
+        dataBase64: base64,
+        folioTemporal: folioTemp,
+        curpSesion: (document.getElementById('aprobCurp') && document.getElementById('aprobCurp').value.trim().toUpperCase()) || window.curpDetectadaSesion || ''
+      })
+    })
+      .then(function(r) { return r.json(); })
+      .then(function(res) {
+        if (!res || !res.exito) {
+          badgeEl.innerHTML = '<span class="text-warning fw-semibold"><i class="bi bi-exclamation-triangle me-1"></i>' + escapeHTML(res ? res.mensaje : 'No se pudieron extraer datos') + '</span>';
+          return;
+        }
+        var origen = res.tuvoTextoNativo ? 'VFO texto + visión' : 'visión OCR (' + (res.paginasAnalizadas || 1) + ' pág.)';
+        var n = 0;
+        if (!res.auditoria || !res.auditoria.bloquearAutorelleno) {
+          n = window.aplicarDatosExtraidosIA(suffix, res.datos);
+        }
+        window.renderizarAlertaAuditoriaIA(badgeEl, res.auditoria, n, origen, suffix, res.datos, fileInput);
+      })
+      .catch(function(err) {
+        badgeEl.innerHTML = '<span class="text-danger"><i class="bi bi-x-circle me-1"></i>Error IA: ' + escapeHTML(err.message) + '</span>';
+      });
+  };
+  reader.readAsDataURL(file);
+};
+
+document.addEventListener('click', function(e) {
+  if (e.target && e.target.matches('input[type="file"][data-suffix]')) {
+    e.target.dataset.resetSameFileIA = '1';
+    e.target.value = '';
+  }
+});
+document.addEventListener('change', function(e) {
+  if (e.target && e.target.matches('input[type="file"][data-suffix]') && e.target.getAttribute('data-no-ia') !== '1') {
+    window.procesarArchivoConIA(e.target);
+  }
+});
+
+setTimeout(window.verificarEstadoIALocal, 400);
+
+</script>

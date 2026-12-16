@@ -1,0 +1,419 @@
+<div class="container-fluid py-4" style="max-width: 1050px;">
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+      <h4 class="m-0 fw-bold text-primary"><i class="bi bi-envelope-paper-fill me-2"></i>Envío de Invitaciones Personalizadas</h4>
+      <small class="text-muted">Generación de Enlaces Mágicos con buscador rápido y paquete de privilegios (DPM)</small>
+    </div>
+  </div>
+
+  <div class="card shadow-sm border-0 border-top border-primary border-3 mb-4">
+    <div class="card-body p-4">
+      <div class="alert alert-info border-0 bg-info bg-opacity-10 text-dark small mb-4">
+        <i class="bi bi-info-circle-fill text-info me-2"></i>
+        <strong>Control de Catálogo:</strong> Busca y agrega los paquetes de privilegios (<strong>DPM</strong>) a los que el médico tendrá acceso. El enlace generado habilitará únicamente los privilegios seleccionados en su formulario público.
+      </div>
+
+      <div class="mb-4">
+        <label class="form-label fw-bold text-secondary small">Correo Electrónico del Especialista <span class="text-danger">*</span></label>
+        <div class="input-group input-group-lg shadow-sm">
+          <span class="input-group-text bg-white border-end-0 text-primary"><i class="bi bi-envelope"></i></span>
+          <input type="email" id="inputCorreoInvitacion" class="form-control border-start-0 ps-0 fw-bold text-lowercase" placeholder="ejemplo@uanl.edu.mx">
+        </div>
+      </div>
+
+      <!-- BUSCADOR RÁPIDO DE DPM + PAQUETE DE ÁREAS -->
+      <div class="row g-3 mb-4">
+        <!-- COLUMNA IZQUIERDA: BUSCADOR DE DPM -->
+        <div class="col-lg-7">
+          <div class="card border border-primary border-opacity-25 h-100 shadow-sm">
+            <div class="card-header bg-light py-2 d-flex justify-content-between align-items-center">
+              <span class="fw-bold small text-primary"><i class="bi bi-search me-1"></i>Buscador Rápido de Privilegios (DPM)</span>
+              <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="window.cargarAreasAdmin()">
+                <i class="bi bi-arrow-clockwise"></i> Recargar
+              </button>
+            </div>
+            <div class="card-body p-3">
+              <div class="input-group input-group-sm mb-2">
+                <span class="input-group-text bg-white text-primary"><i class="bi bi-search"></i></span>
+                <input type="text" id="inputBuscadorDpmInv" class="form-control fw-semibold" placeholder="Buscar por código o privilegio (ej: DPM23, obstetricia, ginecología)..." oninput="window.filtrarBuscadorDpmInv()">
+                <button type="button" class="btn btn-outline-secondary" onclick="document.getElementById('inputBuscadorDpmInv').value=''; window.filtrarBuscadorDpmInv();" title="Limpiar búsqueda">
+                  <i class="bi bi-x-lg"></i>
+                </button>
+              </div>
+
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <small class="text-muted" id="lblContadorResultadosDpmInv">Cargando catálogo de privilegios...</small>
+              </div>
+
+              <div id="contenedorResultadosDpmInv" class="border rounded bg-white" style="max-height: 310px; overflow-y: auto;">
+                <p class="text-muted text-center m-0 py-4"><span class="spinner-border spinner-border-sm me-2"></span> Cargando catálogo de privilegios (DPM)...</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- COLUMNA DERECHA: PAQUETE DE DPM A ENVIAR -->
+        <div class="col-lg-5">
+          <div class="card border border-success border-opacity-50 h-100 shadow-sm">
+            <div class="card-header bg-success bg-opacity-10 py-2 d-flex justify-content-between align-items-center">
+              <span class="fw-bold small text-success"><i class="bi bi-box-seam-fill me-1"></i>Paquete de Privilegios (<span id="lblCountPaqueteDpmInv">0</span>)</span>
+              <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="window.vaciarPaqueteDpmInv()">
+                <i class="bi bi-trash"></i> Vaciar
+              </button>
+            </div>
+            <div class="card-body p-3 d-flex flex-column">
+              <div id="contenedorPaqueteDpmInv" class="border rounded bg-light p-2 flex-grow-1" style="max-height: 335px; overflow-y: auto;">
+                <div class="text-center text-muted py-5 small">
+                  <i class="bi bi-inbox fs-3 d-block mb-1 opacity-50"></i>
+                  Busca y agrega los privilegios (DPM) que se habilitarán en el enlace del solicitante.
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <button id="btnEnviarInvitacion" class="btn btn-primary btn-lg w-100 fw-bold shadow-sm" onclick="window.procesarEnvioInvitacionSegmentada()">
+        <i class="bi bi-send-fill me-2"></i> Generar Enlace y Enviar Correo
+      </button>
+
+      <div id="alertaInvitacion" class="alert d-none mt-4 mb-0 small shadow-sm" role="alert"></div>
+    </div>
+  </div>
+
+  <!-- HISTORIAL DE INVITACIONES GENERADAS -->
+  <div class="card shadow-sm border-0">
+    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+      <h6 class="m-0 fw-bold text-dark"><i class="bi bi-clock-history text-primary me-2"></i>Invitaciones Recientes Generadas</h6>
+      <button class="btn btn-sm btn-outline-primary" onclick="window.cargarHistorialInvitaciones()">
+        <i class="bi bi-arrow-clockwise me-1"></i> Actualizar
+      </button>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0" style="font-size: 0.85rem;">
+        <thead class="table-light">
+          <tr>
+            <th>Correo Destino</th>
+            <th>Token</th>
+            <th>Privilegios (DPM)</th>
+            <th class="text-center">Estado</th>
+            <th class="text-center">Acciones</th>
+          </tr>
+        </thead>
+        <tbody id="tbodyHistorialInvitaciones">
+          <tr><td colspan="5" class="text-center text-muted py-3">Cargando historial...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+  window.INV_DPM_STATE = {
+    lista: [],
+    paquete: new Map()
+  };
+
+  window.normalizarTextoDpmInv = function(str) {
+    return String(str || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase()
+      .trim();
+  };
+
+  window.escapeHtmlInv = function(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  };
+
+  window.copiarTextoInvitacion = function(texto, btn) {
+    if (!texto) return;
+    const marcarCopiado = function() {
+      if (!btn) return;
+      const prev = btn.innerHTML;
+      btn.innerHTML = '<i class="bi bi-check2"></i> Copiado';
+      btn.classList.replace('btn-outline-primary', 'btn-success');
+      setTimeout(function() {
+        btn.innerHTML = prev;
+        btn.classList.replace('btn-success', 'btn-outline-primary');
+      }, 1800);
+    };
+
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(texto).then(marcarCopiado).catch(function() {
+        window.copiarFallbackHTTP(texto, marcarCopiado);
+      });
+    } else {
+      window.copiarFallbackHTTP(texto, marcarCopiado);
+    }
+  };
+
+  window.copiarFallbackHTTP = function(texto, cb) {
+    const ta = document.createElement('textarea');
+    ta.value = texto;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      if (cb) cb();
+    } catch (e) {}
+    document.body.removeChild(ta);
+  };
+
+  window.cargarAreasAdmin = function() {
+    const cont = document.getElementById('contenedorResultadosDpmInv');
+    if (cont) cont.innerHTML = '<p class="text-muted text-center m-0 py-4"><span class="spinner-border spinner-border-sm me-2"></span> Obteniendo privilegios (DPM) de catalogo_privilegios...</p>';
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        if (res && res.exito && Array.isArray(res.servicios)) {
+          window.INV_DPM_STATE.lista = res.servicios.map(function(s) {
+            const depId = String(s.depId || '').trim().toUpperCase();
+            const dpmNombre = String(s.dpmNombre || '').trim().toUpperCase();
+            return {
+              depId: depId,
+              dpmNombre: dpmNombre,
+              _searchIndex: window.normalizarTextoDpmInv(depId + ' ' + dpmNombre)
+            };
+          });
+          window.filtrarBuscadorDpmInv();
+          window.renderizarPaqueteDpmInv();
+        } else {
+          if (cont) cont.innerHTML = '<p class="text-danger text-center m-0 py-3">Error al cargar áreas: ' + window.escapeHtmlInv(res ? res.mensaje : 'Catálogo vacío') + '</p>';
+        }
+      })
+      .withFailureHandler(function(err) {
+        if (cont) cont.innerHTML = '<p class="text-danger text-center m-0 py-3">Fallo de red al conectar con BD: ' + window.escapeHtmlInv(err.message) + '</p>';
+      })
+      .cargarAreasParaInvitacionesBackend();
+  };
+
+  window.filtrarBuscadorDpmInv = function() {
+    const cont = document.getElementById('contenedorResultadosDpmInv');
+    const lblCount = document.getElementById('lblContadorResultadosDpmInv');
+    if (!cont) return;
+
+    const qRaw = document.getElementById('inputBuscadorDpmInv') ? document.getElementById('inputBuscadorDpmInv').value : '';
+    const tokens = window.normalizarTextoDpmInv(qRaw).split(/\s+/).filter(Boolean);
+
+    const matches = window.INV_DPM_STATE.lista.filter(function(s) {
+      for (let i = 0; i < tokens.length; i++) {
+        if (s._searchIndex.indexOf(tokens[i]) === -1) return false;
+      }
+      return true;
+    });
+
+    if (lblCount) {
+      lblCount.textContent = matches.length === 0
+        ? 'Sin coincidencias'
+        : 'Mostrando ' + matches.length + ' de ' + window.INV_DPM_STATE.lista.length + ' privilegio(s) DPM';
+    }
+
+    if (matches.length === 0) {
+      cont.innerHTML = '<div class="text-center text-muted py-4 small">No se encontraron privilegios (DPM) con esa búsqueda.</div>';
+      return;
+    }
+
+    let html = '<div class="list-group list-group-flush">';
+    matches.forEach(function(s) {
+      const enPaquete = window.INV_DPM_STATE.paquete.has(s.depId);
+      html +=
+        '<div class="list-group-item py-2 px-3 d-flex justify-content-between align-items-center gap-2 ' + (enPaquete ? 'bg-success bg-opacity-10' : '') + '">' +
+          '<div class="small" style="line-height:1.25;">' +
+            '<span class="badge bg-secondary font-monospace me-2">' + window.escapeHtmlInv(s.depId) + '</span>' +
+            '<span class="fw-semibold text-dark">' + window.escapeHtmlInv(s.dpmNombre) + '</span>' +
+          '</div>' +
+          '<button type="button" class="btn btn-sm ' + (enPaquete ? 'btn-success' : 'btn-outline-primary') + ' fw-bold text-nowrap" onclick="window.toggleDpmPaqueteInv(\'' + window.escapeHtmlInv(s.depId) + '\')">' +
+            (enPaquete ? '<i class="bi bi-check2"></i> Agregado' : '<i class="bi bi-plus-lg"></i> Agregar') +
+          '</button>' +
+        '</div>';
+    });
+    html += '</div>';
+    cont.innerHTML = html;
+  };
+
+  window.toggleDpmPaqueteInv = function(depId) {
+    const id = String(depId || '').trim().toUpperCase();
+    if (!id) return;
+    if (window.INV_DPM_STATE.paquete.has(id)) {
+      window.INV_DPM_STATE.paquete.delete(id);
+    } else {
+      const item = window.INV_DPM_STATE.lista.find(function(s) { return s.depId === id; });
+      window.INV_DPM_STATE.paquete.set(id, item || { depId: id, dpmNombre: id });
+    }
+    window.renderizarPaqueteDpmInv();
+    window.filtrarBuscadorDpmInv();
+  };
+
+  window.vaciarPaqueteDpmInv = function() {
+    window.INV_DPM_STATE.paquete.clear();
+    window.renderizarPaqueteDpmInv();
+    window.filtrarBuscadorDpmInv();
+  };
+
+  window.renderizarPaqueteDpmInv = function() {
+    const cont = document.getElementById('contenedorPaqueteDpmInv');
+    const lblCount = document.getElementById('lblCountPaqueteDpmInv');
+    const items = Array.from(window.INV_DPM_STATE.paquete.values());
+
+    if (lblCount) lblCount.textContent = items.length;
+    if (!cont) return;
+
+    if (items.length === 0) {
+      cont.innerHTML =
+        '<div class="text-center text-muted py-5 small">' +
+          '<i class="bi bi-inbox fs-3 d-block mb-1 opacity-50"></i>' +
+          'Busca y agrega los privilegios (DPM) que se habilitarán en el enlace del solicitante.' +
+        '</div>';
+      return;
+    }
+
+    let html = '<div class="list-group list-group-flush">';
+    items.forEach(function(s) {
+      html +=
+        '<div class="list-group-item bg-white rounded border mb-2 py-2 px-2 d-flex justify-content-between align-items-center gap-2">' +
+          '<div class="small" style="line-height:1.25;">' +
+            '<span class="badge bg-primary font-monospace me-1">' + window.escapeHtmlInv(s.depId) + '</span> ' +
+            '<span class="fw-semibold text-dark">' + window.escapeHtmlInv(s.dpmNombre) + '</span>' +
+          '</div>' +
+          '<button type="button" class="btn btn-sm btn-link text-danger p-0" onclick="window.toggleDpmPaqueteInv(\'' + window.escapeHtmlInv(s.depId) + '\')" title="Quitar área">' +
+            '<i class="bi bi-x-circle-fill fs-6"></i>' +
+          '</button>' +
+        '</div>';
+    });
+    html += '</div>';
+    cont.innerHTML = html;
+  };
+
+  window.cargarDpmDesdeHistorialInv = function(dpmCsv) {
+    const cods = String(dpmCsv || '').split(',').map(function(d) { return d.trim().toUpperCase(); }).filter(Boolean);
+    if (cods.length === 0) return;
+    window.INV_DPM_STATE.paquete.clear();
+    cods.forEach(function(id) {
+      const found = window.INV_DPM_STATE.lista.find(function(s) { return s.depId === id; });
+      window.INV_DPM_STATE.paquete.set(id, found || { depId: id, dpmNombre: id });
+    });
+    window.renderizarPaqueteDpmInv();
+    window.filtrarBuscadorDpmInv();
+    window.mostrarAlertaInv('Paquete cargado con <strong>' + window.INV_DPM_STATE.paquete.size + '</strong> área(s): <strong>' + window.escapeHtmlInv(cods.join(', ')) + '</strong>.', 'info', 'bi-box-seam-fill');
+  };
+
+  window.procesarEnvioInvitacionSegmentada = function() {
+    const correo = document.getElementById('inputCorreoInvitacion').value.trim();
+    const alerta = document.getElementById('alertaInvitacion');
+    const btn = document.getElementById('btnEnviarInvitacion');
+    const dpmSeleccionados = Array.from(window.INV_DPM_STATE.paquete.keys());
+
+    if (!correo || !correo.includes('@')) {
+      window.mostrarAlertaInv('Ingrese un correo válido.', 'warning', 'bi-exclamation-triangle-fill');
+      return;
+    }
+    if (dpmSeleccionados.length === 0) {
+      window.mostrarAlertaInv('Debe agregar al menos un privilegio (DPM) al paquete para el médico.', 'warning', 'bi-exclamation-triangle-fill');
+      return;
+    }
+
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span> Generando enlace y enviando correo...';
+    alerta.classList.add('d-none');
+
+    google.script.run
+      .withSuccessHandler(function(res) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-send-fill me-2"></i> Generar Enlace y Enviar Correo';
+        if (res.exito) {
+          const urlMagica = res.enlace || (window.location.origin + '/preregistro.html?token=' + encodeURIComponent(res.token || ''));
+          const extraHtml = res.token ? `
+            <div class="mt-2 pt-2 border-top border-success border-opacity-25">
+              <div class="mb-1"><strong>Clave de acceso:</strong> <span class="badge bg-dark font-monospace">${res.token}</span> · <span class="badge bg-primary">${window.escapeHtmlInv(dpmSeleccionados.join(', '))}</span></div>
+              <div class="input-group input-group-sm">
+                <input type="text" class="form-control font-monospace bg-white" value="${urlMagica}" readonly>
+                <button type="button" class="btn btn-outline-primary fw-bold" data-url="${urlMagica}" onclick="window.copiarTextoInvitacion(this.getAttribute('data-url'), this)">
+                  <i class="bi bi-clipboard me-1"></i> Copiar Enlace
+                </button>
+              </div>
+            </div>` : '';
+          window.mostrarAlertaInv('<strong>' + res.mensaje + '</strong>' + extraHtml, 'success', 'bi-check-circle-fill');
+          document.getElementById('inputCorreoInvitacion').value = '';
+          window.vaciarPaqueteDpmInv();
+          window.cargarHistorialInvitaciones();
+        } else {
+          window.mostrarAlertaInv(res.mensaje, 'danger', 'bi-x-circle-fill');
+        }
+      })
+      .withFailureHandler(function(err) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-send-fill me-2"></i> Generar Enlace y Enviar Correo';
+        window.mostrarAlertaInv('Error de comunicación: ' + err.message, 'danger', 'bi-x-octagon-fill');
+      })
+      .generarYEnviarInvitacionBackend(correo, dpmSeleccionados.join(','));
+  };
+
+  window.mostrarAlertaInv = function(mensaje, tipo, icono) {
+    const alerta = document.getElementById('alertaInvitacion');
+    alerta.className = `alert alert-${tipo} mt-4 mb-0 small shadow-sm`;
+    alerta.innerHTML = `<i class="bi ${icono} me-2 fs-6"></i> ${mensaje}`;
+    alerta.classList.remove('d-none');
+  };
+
+  window.cargarHistorialInvitaciones = function() {
+    const tbody = document.getElementById('tbodyHistorialInvitaciones');
+    if (!tbody) return;
+    google.script.run
+      .withSuccessHandler(function(res) {
+        const lista = (res && res.invitaciones) ? res.invitaciones : [];
+        if (lista.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-3">No hay invitaciones registradas aún.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = lista.map(function(item) {
+          const url = item.enlace || (window.location.origin + '/preregistro.html?token=' + encodeURIComponent(item.clave));
+          const estadoBadge = item.usado
+            ? '<span class="badge bg-secondary">Utilizado</span>'
+            : '<span class="badge bg-success">Activo / Pendiente</span>';
+          const dpmsRaw = String(item.dpm_asignados || '').trim();
+          const btnReutilizar = dpmsRaw
+            ? `<button class="btn btn-sm btn-outline-success me-1" data-dpms="${window.escapeHtmlInv(dpmsRaw)}" onclick="window.cargarDpmDesdeHistorialInv(this.getAttribute('data-dpms'))" title="Cargar estos privilegios (DPM) en el paquete"><i class="bi bi-box-arrow-in-up"></i></button>`
+            : '';
+          const btnCopiar = !item.usado
+            ? `<button class="btn btn-sm btn-outline-primary me-1" data-url="${url}" onclick="window.copiarTextoInvitacion(this.getAttribute('data-url'), this)" title="Copiar enlace mágico"><i class="bi bi-link-45deg"></i> Enlace</button>`
+            : '';
+          return `<tr>
+            <td class="fw-semibold">${window.escapeHtmlInv(item.correo_asignado || '-')}</td>
+            <td><span class="badge bg-light text-dark border font-monospace">${window.escapeHtmlInv(item.clave)}</span></td>
+            <td class="small text-muted">${window.escapeHtmlInv(dpmsRaw || 'TODOS')}</td>
+            <td class="text-center">${estadoBadge}</td>
+            <td class="text-center text-nowrap">
+              ${btnReutilizar}
+              ${btnCopiar}
+              <button class="btn btn-sm btn-outline-danger" data-id="${item.id !== null && item.id !== undefined ? item.id : item.clave}" onclick="window.eliminarInvitacion(this.getAttribute('data-id'))" title="Eliminar invitación"><i class="bi bi-trash"></i></button>
+            </td>
+          </tr>`;
+        }).join('');
+      })
+      .withFailureHandler(function(err) {
+        const msg = (err && err.message) ? err.message : 'Error desconocido';
+        tbody.innerHTML = '<tr><td colspan="5" class="text-center text-danger py-3">No se pudo cargar el historial: ' + window.escapeHtmlInv(msg) + '</td></tr>';
+      })
+      .obtenerHistorialInvitacionesBackend();
+  };
+
+  window.eliminarInvitacion = function(id) {
+    if (!confirm('¿Eliminar esta invitación?')) return;
+    google.script.run
+      .withSuccessHandler(function() { window.cargarHistorialInvitaciones(); })
+      .revocarInvitacionBackend(id);
+  };
+
+  setTimeout(function() {
+    window.cargarAreasAdmin();
+    window.cargarHistorialInvitaciones();
+  }, 300);
+</script>
