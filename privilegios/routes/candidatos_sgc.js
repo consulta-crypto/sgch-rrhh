@@ -72,29 +72,8 @@ function calcularSimilitudNombre(nombreA, nombreB) {
   return Math.min(99, score);
 }
 
-async function asegurarTablaCuarentena() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS public.importacion_candidatos_sgc (
-      id SERIAL PRIMARY KEY,
-      id_empleado TEXT NOT NULL UNIQUE,
-      persona_id BIGINT,
-      nombre_completo TEXT,
-      codigo_dp TEXT,
-      titulo_puesto TEXT,
-      codigo_area TEXT,
-      titulo_area TEXT,
-      turno TEXT,
-      fecha_ingreso TEXT,
-      decision TEXT NOT NULL DEFAULT 'PENDIENTE',
-      folio_vinculado TEXT,
-      resuelto_por TEXT,
-      resuelto_en TIMESTAMP,
-      creado_en TIMESTAMP NOT NULL DEFAULT NOW()
-    );
-    CREATE INDEX IF NOT EXISTS idx_imp_cand_sgc_decision
-      ON public.importacion_candidatos_sgc (decision);
-  `);
-}
+// La tabla public.importacion_candidatos_sgc (y su índice) se crean en
+// init-db/privilegios-schema.sql; la app solo necesita permisos DML sobre ella.
 
 function separarNombre(nombreCompleto = "") {
   const partes = String(nombreCompleto || "").trim().split(/\s+/).filter(Boolean);
@@ -110,8 +89,6 @@ function separarNombre(nombreCompleto = "") {
 
 router.get("/candidatos", async (req, res) => {
   try {
-    await asegurarTablaCuarentena();
-
     const vistaRes = await poolSgcRo.query(`
       SELECT
         persona_id,
@@ -254,8 +231,6 @@ router.post("/resolver", async (req, res) => {
   }
 
   try {
-    await asegurarTablaCuarentena();
-
     const candRes = await poolSgcRo.query(
       `SELECT persona_id, id_empleado, nombre_completo, codigo_dp, titulo_puesto, codigo_area, titulo_area, turno, fecha_ingreso
        FROM rrhh_maestro.v_candidatos_dpm_privilegios

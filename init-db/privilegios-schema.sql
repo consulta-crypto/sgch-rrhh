@@ -276,6 +276,10 @@ CREATE TABLE IF NOT EXISTS importacion_candidatos_sgc (
 
 CREATE INDEX IF NOT EXISTS idx_imp_cand_sgc_decision ON importacion_candidatos_sgc(decision);
 
+-- La app (casaos) solo necesita DML: no requiere CREATE en el esquema ni ser propietaria.
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.importacion_candidatos_sgc TO casaos;
+GRANT USAGE, SELECT ON SEQUENCE public.importacion_candidatos_sgc_id_seq TO casaos;
+
 -- ----------------------------------------------------------------------------
 -- REGISTROS INICIALES BÁSICOS PARA OPERATIVIDAD EN DESARROLLO
 -- ----------------------------------------------------------------------------
