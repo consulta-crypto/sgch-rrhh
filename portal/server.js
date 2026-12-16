@@ -327,8 +327,9 @@ app.patch('/api/expediente/:idEmpleado/ubicacion', async (req, res) => {
   const usuario = String(req.body.usuario || 'SGC_PORTAL').trim() || 'SGC_PORTAL';
   if (!idEmp) return res.status(400).json({ ok: false, error: 'Matrícula inválida' });
 
-  const client = await pool.connect();
+  let client;
   try {
+    client = await pool.connect();
     await client.query('BEGIN');
     const prevRes = await client.query(
       `SELECT id_empleado, persona_id, ubicacion_expediente FROM rrhh_maestro.empleados WHERE id_empleado = $1`,
@@ -361,11 +362,13 @@ app.patch('/api/expediente/:idEmpleado/ubicacion', async (req, res) => {
     await client.query('COMMIT');
     res.json({ ok: true, empleado: updRes.rows[0] });
   } catch (err) {
-    await client.query('ROLLBACK');
+    if (client) {
+      try { await client.query('ROLLBACK'); } catch (_) {}
+    }
     console.error('Error PATCH ubicacion:', err);
     res.status(500).json({ ok: false, error: err.message });
   } finally {
-    client.release();
+    if (client) client.release();
   }
 });
 
