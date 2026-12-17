@@ -88,19 +88,21 @@ services:
       SGC_USR_PRIV_RO: ${PRIV_SGC_USR_PRIV_RO:-usr_privilegios_ro}
       SGC_USR_PRIV_RO_PASS: ${PRIV_SGC_USR_PRIV_RO_PASS:-dev_password}
       JWT_SECRET: ${PRIV_JWT_SECRET:-dev_jwt_secret_privilegios_sgch_2026}
-      MASTER_KEY_PIN: "${PRIV_MASTER_KEY_PIN:-123456}"
+      MASTER_KEY_PIN: ${PRIV_MASTER_KEY_PIN:-}
       APP_PUBLIC_URL: ${PRIV_APP_PUBLIC_URL:-http://localhost:4102}
       SMTP_USER: ${PRIV_SMTP_USER:-calidad.rh.hu@example.com}
       SMTP_PASS: ${PRIV_SMTP_PASS:-fake_smtp_pass_dev}
       SMTP_REPLY_TO: ${PRIV_SMTP_REPLY_TO:-calidad.rh.hu@example.com}
       SMTP_FROM_NAME: ${PRIV_SMTP_FROM_NAME:-Coordinación de Calidad - Hospital Universitario (DEV)}
-      OLLAMA_URL: ${PRIV_OLLAMA_URL:-http://localhost:11434}
-      OLLAMA_MODEL: ${PRIV_OLLAMA_MODEL:-qwen2.5:3b}
+      OLLAMA_URL: ${PRIV_OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${PRIV_OLLAMA_MODEL:-qwen2.5:1.5b}
     ports:
       - "${PRIV_DEV_PORT:-4102}:${PRIV_INTERNAL_PORT:-3000}"
     volumes:
       - ./privilegios:/app
     command: node --watch index.js
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       sgch-db-dev:
         condition: service_healthy
