@@ -2,7 +2,7 @@ const path = require("path");
 const express = require("express");
 const { Pool } = require("pg");
 require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
-const { pool, registrarCambioExpediente, requireEnv } = require("../db");
+const { pool, requireEnv, obtenerFechaHoraLocal } = require("../db");
 
 const router = express.Router();
 
@@ -220,6 +220,30 @@ router.get("/candidatos", async (req, res) => {
   }
 });
 
+// Auditoría ESTRICTA: a diferencia de db.registrarCambioExpediente (que traga los errores),
+// estas funciones propagan cualquier fallo para que el resolver haga ROLLBACK y responda 500.
+// `cambios` solo admite folios reales de public.medicos (FK fk_medico_cambios); los eventos
+// sin folio real (DESCARTAR, MARCAR_EXISTENTE) van únicamente a bitacora_auditoria.
+async function auditarBitacora(db, tipoEvento, usuario, detalle) {
+  await db.query(
+    "INSERT INTO bitacora_auditoria (fecha_hora, tipo_evento, usuario, detalle) VALUES (NOW(), $1, $2, $3)",
+    [String(tipoEvento), String(usuario || "SISTEMA"), String(detalle || "")]
+  );
+}
+
+async function auditarCambioExpediente(db, folio, tipoCambio, descCambio, responsable) {
+  await db.query(
+    "INSERT INTO cambios (fecha, folio, tipo_cambio, desc_cambio, responsable) VALUES ($1, $2, $3, $4, $5)",
+    [
+      obtenerFechaHoraLocal(),
+      String(folio).trim().toUpperCase(),
+      String(tipoCambio).toUpperCase(),
+      String(descCambio).toUpperCase(),
+      String(responsable || "SISTEMA"),
+    ]
+  );
+}
+
 router.post("/resolver", async (req, res) => {
   const { id_empleado, accion, folio_existente, usuario } = req.body || {};
   const idEmp = String(id_empleado || "").trim();
@@ -230,6 +254,7 @@ router.post("/resolver", async (req, res) => {
     return res.status(400).json({ ok: false, error: "Parámetros inválidos para resolver candidato" });
   }
 
+  let client = null;
   try {
     const candRes = await poolSgcRo.query(
       `SELECT persona_id, id_empleado, nombre_completo, codigo_dp, titulo_puesto, codigo_area, titulo_area, turno, fecha_ingreso
@@ -246,9 +271,12 @@ router.post("/resolver", async (req, res) => {
 
     let folioResultado = null;
 
+    client = await pool.connect();
+    await client.query("BEGIN");
+
     if (act === "APROBAR_NUEVO") {
       folioResultado = `SGC-${idEmp}-${Date.now().toString().slice(-5)}`;
-      await pool.query(
+      await client.query(
         `INSERT INTO public.medicos (
           folio, id_empl, a_paterno, a_materno, nombre,
           area_priv, estatus_medico, estatus_proceso, observaciones
@@ -264,13 +292,16 @@ router.post("/resolver", async (req, res) => {
           `Importado desde rrhh_maestro.v_candidatos_dpm_privilegios (DP: ${c.codigo_dp || "N/D"} - ${c.titulo_puesto || ""})`,
         ]
       );
-      await registrarCambioExpediente(folioResultado, "ALTA_SGC", `Aprobado nuevo desde SGC (${idEmp})`, resp);
+      const detAlta = `Aprobado nuevo desde SGC (${idEmp})`;
+      await auditarCambioExpediente(client, folioResultado, "ALTA_SGC", detAlta, resp);
+      await auditarBitacora(client, "ALTA_SGC", resp, `${folioResultado}: ${detAlta}`);
     } else if (act === "VINCULAR") {
       folioResultado = String(folio_existente || "").trim();
       if (!folioResultado) {
+        await client.query("ROLLBACK");
         return res.status(400).json({ ok: false, error: "Selecciona un médico/folio existente para vincular" });
       }
-      const prevRes = await pool.query(
+      const prevRes = await client.query(
         `SELECT id_empl FROM public.medicos WHERE folio = $1::text LIMIT 1`,
         [folioResultado]
       );
@@ -279,7 +310,7 @@ router.post("/resolver", async (req, res) => {
         ? `ID empleado sustituido de ${matriculaAnterior} a ${idEmp} desde SGC (persona_id ${c.persona_id || "N/D"})`
         : `ID empleado asignado/vinculado ${idEmp} desde SGC (persona_id ${c.persona_id || "N/D"})`;
 
-      await pool.query(
+      await client.query(
         `UPDATE public.medicos
          SET id_empl = $1::text,
              observaciones = CASE
@@ -289,12 +320,15 @@ router.post("/resolver", async (req, res) => {
          WHERE folio = $3::text`,
         [idEmp, notaVinculo, folioResultado]
       );
-      await registrarCambioExpediente(folioResultado, "VINCULO_SGC", notaVinculo, resp);
+      await auditarCambioExpediente(client, folioResultado, "VINCULO_SGC", notaVinculo, resp);
+      await auditarBitacora(client, "VINCULO_SGC", resp, `${folioResultado}: ${notaVinculo}`);
     } else if (act === "DESCARTAR") {
-      await registrarCambioExpediente(`CAND-${idEmp}`, "DESCARTE_SGC", `Candidato ${idEmp} (${c.nombre_completo}) descartado`, resp);
+      await auditarBitacora(client, "DESCARTE_SGC", resp, `Candidato ${idEmp} (${c.nombre_completo}) descartado`);
+    } else if (act === "MARCAR_EXISTENTE") {
+      await auditarBitacora(client, "MARCAR_EXISTENTE_SGC", resp, `Candidato ${idEmp} (${c.nombre_completo}) marcado como existente`);
     }
 
-    await pool.query(
+    await client.query(
       `INSERT INTO public.importacion_candidatos_sgc (
         id_empleado, persona_id, nombre_completo, codigo_dp, titulo_puesto,
         codigo_area, titulo_area, turno, fecha_ingreso,
@@ -321,10 +355,14 @@ router.post("/resolver", async (req, res) => {
       ]
     );
 
+    await client.query("COMMIT");
     res.json({ ok: true, id_empleado: idEmp, decision: act, folio: folioResultado });
   } catch (err) {
+    if (client) await client.query("ROLLBACK").catch(() => {});
     console.error("Error POST /api/migracion-sgc/resolver:", err);
     res.status(500).json({ ok: false, error: err.message });
+  } finally {
+    if (client) client.release();
   }
 });
 
