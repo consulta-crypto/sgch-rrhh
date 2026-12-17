@@ -24,6 +24,33 @@ function crearCarpetaExpediente(nombreCarpeta) {
   }
 }
 
+// Violación de unicidad (23505) => 409 Conflict con mensaje claro; devuelve true si respondió.
+const MENSAJES_DUPLICADO = {
+  ux_medicos_curp_real: "Ya existe un médico registrado con la misma CURP.",
+  ux_medicos_folio_candidato: "Esta pre-solicitud ya fue aprobada: existe un médico asociado a este folio de candidato.",
+  medicos_folio_key: "El folio oficial asignado ya existe en el padrón de médicos.",
+};
+function responderDuplicado(res, err) {
+  if (!err || err.code !== "23505") return false;
+  const valor = (String(err.detail || "").match(/=\((.*)\) already exists/) || [])[1] || null;
+  res.status(409).json({
+    exito: false,
+    duplicado: true,
+    restriccion: err.constraint || null,
+    valor,
+    mensaje: MENSAJES_DUPLICADO[err.constraint] || "Ya existe un registro con datos duplicados; revise el padrón de médicos.",
+  });
+  return true;
+}
+
+// Primer valor no vacío (para aceptar varios nombres de campo en el payload).
+function primerValor(...vals) {
+  for (const v of vals) {
+    if (v !== undefined && v !== null && String(v).trim() !== "") return String(v).trim();
+  }
+  return null;
+}
+
 function normalizarFechaISO(val) {
   if (!val) return null;
   const str = String(val).trim();
@@ -628,9 +655,12 @@ router.post("/ventanilla/alta-manual", async (req, res) => {
       correo: p.correo ? String(p.correo).trim().toLowerCase() : null,
       t_celular: p.telefono ? String(p.telefono).trim() : null,
       nacion: p.nacionalidad ? String(p.nacionalidad).trim().toUpperCase() : "MEXICANA",
-      cedula: p.cedulaMCYP ? String(p.cedulaMCYP).trim() : null,
-      tit_esp: p.especialidad ? String(p.especialidad).trim().toUpperCase() : null,
-      cedula_esp: p.cedulaEsp ? String(p.cedulaEsp).trim() : null,
+      // Columnas reales de medicos. Acepta (en orden): nombre de columna exacto, clave anterior
+      // (cedula / tit_esp / cedula_esp) o campo del formulario de Ventanilla.
+      // titulo_esp NO usa p.especialidad: en el formulario es un código DPM (ya va a dpm_esp).
+      ced_mcp: primerValor(p.ced_mcp, p.cedula, p.cedulaMCYP),
+      titulo_esp: (primerValor(p.titulo_esp, p.tit_esp) || "").toUpperCase() || null,
+      ced_esp: primerValor(p.ced_esp, p.cedula_esp, p.cedulaEsp),
       dpm_esp: p.especialidad ? String(p.especialidad).trim().toUpperCase() : null,
       area_priv: p.areaPrivilegios ? String(p.areaPrivilegios).trim().toUpperCase() : null,
       rel_hosp: p.relacionHospital ? String(p.relacionHospital).trim().toUpperCase() : "HU",
@@ -648,7 +678,7 @@ router.post("/ventanilla/alta-manual", async (req, res) => {
       if (colsSet.has(col)) {
         colsInsert.push(col);
         paramsInsert.push(val);
-        placeholders.push(`${idx++}`);
+        placeholders.push(`$${idx++}`);
       }
     }
 
@@ -660,13 +690,6 @@ router.post("/ventanilla/alta-manual", async (req, res) => {
     await client.query("COMMIT");
     crearCarpetaExpediente(folderName);
 
-    const curpRealPaso1 = curpDetectada && /^[A-Z]{4}\d{6}[HM][A-Z]{5}[0-9A-Z]\d$/i.test(String(curpDetectada).trim())
-      ? String(curpDetectada).trim().toUpperCase()
-      : null;
-    if (curpRealPaso1) {
-      await pool.query("UPDATE candidatos SET curp = $1 WHERE UPPER(TRIM(folio_candidato)) = $2", [curpRealPaso1, String(folioTemporal).trim().toUpperCase()]);
-      await pool.query("UPDATE medicos SET curp = $1 WHERE UPPER(TRIM(folio)) = $2", [curpRealPaso1, folDefClean]);
-    }
     await registrarEventoAuditoria(
       "ALTA_MANUAL_VENTANILLA",
       p.usuarioOperador || "VENTANILLA",
@@ -676,6 +699,7 @@ router.post("/ventanilla/alta-manual", async (req, res) => {
     res.json({ exito: true, folioAsignado: folioFinal, folderUrl });
   } catch (err) {
     await client.query("ROLLBACK");
+    if (responderDuplicado(res, err)) return;
     res.status(500).json({ exito: false, mensaje: err.message });
   } finally {
     client.release();
@@ -770,6 +794,7 @@ router.post("/ventanilla/aprobar", async (req, res) => {
     });
   } catch (err) {
     await client.query("ROLLBACK");
+    if (responderDuplicado(res, err)) return;
     res.status(500).json({ exito: false, mensaje: err.message });
   } finally {
     client.release();
