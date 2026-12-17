@@ -13,6 +13,17 @@ const { enviarCorreoInstitucional } = require("../mailer");
 
 const EXPEDIENTES_DIR = path.join(__dirname, "..", "expedientes");
 
+// La carpeta del expediente se crea SOLO después de confirmar la escritura en BD, para no dejar
+// carpetas huérfanas si el INSERT/UPDATE falla. Un fallo de disco se registra en el log y no
+// revierte una transacción ya confirmada.
+function crearCarpetaExpediente(nombreCarpeta) {
+  try {
+    fs.mkdirSync(path.join(EXPEDIENTES_DIR, nombreCarpeta), { recursive: true });
+  } catch (e) {
+    console.error(`No se pudo crear la carpeta de expediente "${nombreCarpeta}":`, e.message);
+  }
+}
+
 function normalizarFechaISO(val) {
   if (!val) return null;
   const str = String(val).trim();
@@ -600,11 +611,10 @@ router.post("/ventanilla/alta-manual", async (req, res) => {
 
     const nombreComp = `${p.apPaterno || ""} ${p.apMaterno || ""} ${p.nombre || ""}`.replace(/\s+/g, " ").trim().toUpperCase();
     const folderName = `${folioFinal} - ${nombreComp.replace(/[^a-zA-Z0-9 _-]/g, "").substring(0, 45)}`;
-    fs.mkdirSync(path.join(EXPEDIENTES_DIR, folderName), { recursive: true });
     const folderUrl = `/expedientes/${encodeURIComponent(folderName)}`;
 
     // Detectar columnas reales de la tabla medicos para inserción segura
-    const colsRes = await client.query("SELECT column_name FROM information_schema.columns WHERE table_name = medicos");
+    const colsRes = await client.query("SELECT column_name FROM information_schema.columns WHERE table_name = 'medicos'");
     const colsSet = new Set(colsRes.rows.map((c) => c.column_name));
 
     const valoresPosibles = {
@@ -648,6 +658,7 @@ router.post("/ventanilla/alta-manual", async (req, res) => {
     );
 
     await client.query("COMMIT");
+    crearCarpetaExpediente(folderName);
 
     const curpRealPaso1 = curpDetectada && /^[A-Z]{4}\d{6}[HM][A-Z]{5}[0-9A-Z]\d$/i.test(String(curpDetectada).trim())
       ? String(curpDetectada).trim().toUpperCase()
@@ -692,7 +703,6 @@ router.post("/ventanilla/aprobar", async (req, res) => {
     const folioOficial = await calcularSiguienteFolioNumerico(client);
     const nombreComp = `${cand.a_paterno || ""} ${cand.a_materno || ""} ${cand.nombres || ""}`.replace(/\s+/g, " ").trim().toUpperCase();
     const folderName = `${folioOficial} - ${nombreComp.replace(/[^a-zA-Z0-9 _-]/g, "").substring(0, 45)}`;
-    fs.mkdirSync(path.join(EXPEDIENTES_DIR, folderName), { recursive: true });
     const folderUrl = `/expedientes/${encodeURIComponent(folderName)}`;
 
     // Verificar si ya existía fila preliminar en medicos con folio_candidato
@@ -707,9 +717,9 @@ router.post("/ventanilla/aprobar", async (req, res) => {
           folio = $1,
           folio_candidato = $2,
           enlace_exp = $3,
-          est_reg = REGISTRADO,
-          estatus_medico = ACTIVO,
-          estatus_proceso = NUEVO_INGRESO
+          est_reg = 'REGISTRADO',
+          estatus_medico = 'ACTIVO',
+          estatus_proceso = 'NUEVO_INGRESO'
          WHERE UPPER(TRIM(folio)) = $4`,
         [folioOficial, idSol, folderUrl, String(medPrelim.rows[0].folio).trim().toUpperCase()]
       );
@@ -719,7 +729,7 @@ router.post("/ventanilla/aprobar", async (req, res) => {
           folio, folio_candidato, a_paterno, a_materno, nombre, curp, id_empl,
           fecha_nac, t_celular, correo, rel_hosp, dpm_esp, area_priv,
           priv_sol, enlace_exp, est_reg, estatus_medico, estatus_proceso
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,$13,$14,REGISTRADO,ACTIVO,NUEVO_INGRESO)`,
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::text,$12::text,$13,$14,'REGISTRADO','ACTIVO','NUEVO_INGRESO')`,
         [
           folioOficial,
           idSol,
@@ -740,11 +750,12 @@ router.post("/ventanilla/aprobar", async (req, res) => {
     }
 
     await client.query(
-      "UPDATE candidatos SET estatus = FOLIO_ASIGNADO WHERE UPPER(TRIM(folio_candidato)) = $1",
+      "UPDATE candidatos SET estatus = 'FOLIO_ASIGNADO' WHERE UPPER(TRIM(folio_candidato)) = $1",
       [idSol]
     );
 
     await client.query("COMMIT");
+    crearCarpetaExpediente(folderName);
 
     await registrarEventoAuditoria(
       "APROBACION_VENTANILLA",
@@ -933,7 +944,6 @@ router.post("/expediente/paso1", async (req, res) => {
    const folExistente = String(existenteRes.rows[0].folio).trim().toUpperCase();
    const folderExistente = `${folExistente} - ${nombreCompleto.replace(/[^a-zA-Z0-9 _-]/g, "").substring(0, 45)}`;
    const folderUrlExistente = `/expedientes/${encodeURIComponent(folderExistente)}`;
-   fs.mkdirSync(path.join(EXPEDIENTES_DIR, folderExistente), { recursive: true });
    await pool.query(
      `UPDATE medicos
       SET id_empl = $1, nacion = $2, rel_hosp = $3, enlace_exp = $4
@@ -946,6 +956,7 @@ router.post("/expediente/paso1", async (req, res) => {
        folExistente,
      ]
    );
+   crearCarpetaExpediente(folderExistente);
    return res.json({
      exito: true,
      folderId: folderExistente,
@@ -957,7 +968,6 @@ router.post("/expediente/paso1", async (req, res) => {
     const folDefClean = String(folioDefinitivo).trim().toUpperCase();
 
     const folderName = `${folDefClean} - ${nombreCompleto.replace(/[^a-zA-Z0-9 _-]/g, "").substring(0, 45)}`;
-    fs.mkdirSync(path.join(EXPEDIENTES_DIR, folderName), { recursive: true });
     const folderUrl = `/expedientes/${encodeURIComponent(folderName)}`;
 
     await pool.query(
@@ -967,7 +977,7 @@ router.post("/expediente/paso1", async (req, res) => {
         priv_sol, carta_dir, enlace_exp, est_reg, estatus_medico, estatus_proceso,
         estado_civil, dir_particular, tel_particular, dir_consultorio, tel_consultorio
       ) VALUES (
-        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13,$14,$15,$16,
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::text,$13::text,$14,$15,$16,
         'REGISTRADO','ACTIVO','NUEVO_INGRESO',$17,$18,$19,$20,$21
       )`,
       [
@@ -994,6 +1004,8 @@ router.post("/expediente/paso1", async (req, res) => {
         cand.tel_consultorio,
       ]
     );
+
+    crearCarpetaExpediente(folderName);
 
     await registrarEventoAuditoria(
       "CREACION_EXPEDIENTE_PASO1",
