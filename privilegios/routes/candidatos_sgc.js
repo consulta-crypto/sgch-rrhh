@@ -75,15 +75,40 @@ function calcularSimilitudNombre(nombreA, nombreB) {
 // La tabla public.importacion_candidatos_sgc (y su índice) se crean en
 // init-db/privilegios-schema.sql; la app solo necesita permisos DML sobre ella.
 
+// Honoríficos/títulos que la vista SGC antepone al nombre (ej. "DR. ALEJANDRO MORALES GARZA").
+const HONORIFICOS = new Set([
+  "DR", "DRA", "DRES", "MC", "MED", "ESP", "LIC", "ING", "MTRO", "MTRA", "PROF", "QFB", "ENF", "PSIC", "CD", "CP",
+]);
+// Partículas que forman parte de un apellido compuesto ("DE LA CRUZ", "DEL VALLE", "VAN DER ...").
+const PARTICULAS = new Set(["DE", "DEL", "LA", "LAS", "LOS", "Y", "SAN", "SANTA", "VAN", "VON", "DER", "DA", "DI", "MC", "MAC"]);
+
+const claveToken = (t) => t.toUpperCase().replace(/[.,]/g, "");
+
+// v_candidatos_dpm_privilegios.nombre_completo viene como "[HONORÍFICO] NOMBRE(S) APELLIDO_PATERNO APELLIDO_MATERNO"
+// (así lo construye la vista: nombre + apellido_paterno + apellido_materno). Se separa de derecha a izquierda:
+// los dos últimos grupos son apellidos (un grupo = token + partículas que lo preceden); el resto, nombres.
 function separarNombre(nombreCompleto = "") {
-  const partes = String(nombreCompleto || "").trim().split(/\s+/).filter(Boolean);
-  if (partes.length === 0) return { a_paterno: "", a_materno: "", nombres: "" };
-  if (partes.length === 1) return { a_paterno: partes[0], a_materno: "", nombres: "" };
-  if (partes.length === 2) return { a_paterno: partes[0], a_materno: "", nombres: partes[1] };
+  let tokens = String(nombreCompleto || "").trim().split(/\s+/).filter(Boolean);
+  while (tokens.length > 1 && HONORIFICOS.has(claveToken(tokens[0]))) tokens.shift();
+  if (tokens.length === 0) return { a_paterno: "", a_materno: "", nombres: "" };
+
+  const grupos = [];
+  let pendiente = [];
+  for (const t of tokens) {
+    pendiente.push(t);
+    if (!PARTICULAS.has(claveToken(t))) {
+      grupos.push(pendiente.join(" "));
+      pendiente = [];
+    }
+  }
+  if (pendiente.length) grupos.push(pendiente.join(" ")); // termina en partícula: se conserva
+
+  if (grupos.length === 1) return { a_paterno: grupos[0], a_materno: "", nombres: "" };
+  if (grupos.length === 2) return { a_paterno: grupos[1], a_materno: "", nombres: grupos[0] };
   return {
-    a_paterno: partes[0],
-    a_materno: partes[1],
-    nombres: partes.slice(2).join(" "),
+    a_paterno: grupos[grupos.length - 2],
+    a_materno: grupos[grupos.length - 1],
+    nombres: grupos.slice(0, -2).join(" "),
   };
 }
 
