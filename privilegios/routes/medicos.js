@@ -899,11 +899,13 @@ router.post("/auditoria/guardar", async (req, res) => {
           carta_rec_1, folio_carta_priv, priv_sol, priv_en_carta, enlace_exp,
           exp_rc, num_cont, f_inic_rc, f_ter_rc,
           url_cert_esp, url_tit_ced_esp, url_cartas_rec, url_carta_dir, url_cv, url_solicitud, url_formato_priv,
-          estatus_medico, est_reg, estatus_proceso, estatus_auditoria, fecha_auditoria, fecha_entrega_priv, entregado_a_priv
+          estatus_medico, est_reg, estatus_proceso, estatus_auditoria, fecha_auditoria, fecha_entrega_priv, entregado_a_priv,
+          url_poliza_rc
         ) VALUES (
-          $1,$2,$3,$4,$5,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,
+          $1,$2,$3,$4,$5::text,$5::text,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,
           $22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,
-          'ACTIVO', 'REGISTRADO', 'VIGENTE', 'ACTUALIZADO', $38, $39, $40
+          'ACTIVO', 'REGISTRADO', 'VIGENTE', 'ACTUALIZADO', $38, $39, $40,
+          $41
         )`,
         [
           folioClean,
@@ -946,6 +948,7 @@ router.post("/auditoria/guardar", async (req, res) => {
           fechaHoy,
           normalizarFechaISO(datos.fechaEntregaPriv),
           datos.entregadoAPriv || null,
+          urlsDocs.url_poliza_rc || null,
         ]
       );
     } else {
@@ -984,6 +987,7 @@ router.post("/auditoria/guardar", async (req, res) => {
           url_cv = COALESCE($30, url_cv),
           url_solicitud = COALESCE($31, url_solicitud),
           url_formato_priv = COALESCE($32, url_formato_priv),
+          url_poliza_rc = COALESCE($37, url_poliza_rc),
           estatus_auditoria = 'ACTUALIZADO',
           fecha_auditoria = $33,
           fecha_entrega_priv = COALESCE($35, fecha_entrega_priv),
@@ -1026,6 +1030,7 @@ router.post("/auditoria/guardar", async (req, res) => {
           folioClean,
                   normalizarFechaISO(datos.fechaEntregaPriv),
           datos.entregadoAPriv || "",
+          urlsDocs.url_poliza_rc || null,
         ]
       );
     }
