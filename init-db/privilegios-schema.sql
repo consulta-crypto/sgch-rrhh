@@ -24,7 +24,9 @@ CREATE TABLE IF NOT EXISTS catalogo_roles (
     nombre_mostrar VARCHAR(150) NOT NULL,
     modulos_permitidos JSONB NOT NULL DEFAULT '["consulta"]'::jsonb,
     solo_lectura BOOLEAN NOT NULL DEFAULT FALSE,
-    requiere_2fa BOOLEAN NOT NULL DEFAULT TRUE
+    requiere_2fa BOOLEAN NOT NULL DEFAULT TRUE,
+    es_sistema BOOLEAN NOT NULL DEFAULT FALSE,
+    creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE TABLE IF NOT EXISTS usuarios (
@@ -116,6 +118,7 @@ CREATE TABLE IF NOT EXISTS candidatos (
     tel_consultorio VARCHAR(50),
     estatus VARCHAR(50) DEFAULT 'PRE_REGISTRO',
     privilegios_json JSONB,
+    recogio_solicitud TEXT DEFAULT 'NO',
     fecha_recogio_solicitud VARCHAR(50),
     entregado_solicitud_a TEXT,
     creado_en TIMESTAMP DEFAULT NOW()
@@ -177,7 +180,20 @@ CREATE TABLE IF NOT EXISTS medicos (
     fecha_entrega_priv VARCHAR(50),
     entregado_a_priv TEXT,
     observaciones TEXT,
-    creado_en TIMESTAMP DEFAULT NOW()
+    creado_en TIMESTAMP DEFAULT NOW(),
+    -- Columnas alineadas con producción (esquema_ref_prod.sql)
+    folio_candidato TEXT,
+    fecha_nac DATE,
+    nacion TEXT,
+    carta_dir TEXT,
+    fecha_ses_com TEXT,   -- legado: solo medicos.js (auditoria/guardar); comite.js usa f_sesion_com
+    vig_priv TEXT,
+    url_poliza_rc TEXT,
+    dpm_sub TEXT,
+    fo_tit_sub TEXT,
+    ced_sub TEXT,
+    ver_fo TEXT,
+    url_tit_ced_mcp TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_medicos_folio ON medicos(folio);
@@ -197,7 +213,14 @@ CREATE TABLE IF NOT EXISTS registro_privilegios (
     fin_vig_priv VARCHAR(50),
     vig_priv VARCHAR(50) DEFAULT 'AUTORIZADO',
     motivo_denegacion TEXT,
-    priv_carta TEXT
+    priv_carta TEXT,
+    f_sesion_com DATE,
+    extra_15 TEXT,
+    extra_16 TEXT,
+    extra_17 TEXT,
+    extra_18 TEXT,
+    extra_19 TEXT,
+    extra_20 TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_reg_priv_folio ON registro_privilegios(folio);
@@ -276,6 +299,28 @@ CREATE TABLE IF NOT EXISTS importacion_candidatos_sgc (
 
 CREATE INDEX IF NOT EXISTS idx_imp_cand_sgc_decision ON importacion_candidatos_sgc(decision);
 
+-- Índices únicos de producción sobre medicos
+CREATE UNIQUE INDEX IF NOT EXISTS ux_medicos_curp_real ON medicos (upper(btrim(curp)))
+    WHERE curp IS NOT NULL AND btrim(curp) <> '' AND upper(btrim(curp)) !~~ 'PENDIENTE%';
+CREATE UNIQUE INDEX IF NOT EXISTS ux_medicos_folio_candidato ON medicos (upper(btrim(folio_candidato)))
+    WHERE folio_candidato IS NOT NULL AND btrim(folio_candidato) <> '';
+
+-- FKs de producción hacia medicos(folio) (idempotentes)
+DO $$
+DECLARE r RECORD;
+BEGIN
+    FOR r IN SELECT * FROM (VALUES
+        ('cambios', 'fk_medico_cambios'),
+        ('historial', 'fk_medico_historial'),
+        ('registro_privilegios', 'fk_medico_privilegio'),
+        ('tokens_refrendo', 'fk_medico_tokens')
+    ) AS t(tabla, nombre) LOOP
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = r.nombre AND conrelid = r.tabla::regclass) THEN
+            EXECUTE format('ALTER TABLE %I ADD CONSTRAINT %I FOREIGN KEY (folio) REFERENCES medicos(folio) ON DELETE CASCADE', r.tabla, r.nombre);
+        END IF;
+    END LOOP;
+END $$;
+
 -- La app (casaos) solo necesita DML: no requiere CREATE en el esquema ni ser propietaria.
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.importacion_candidatos_sgc TO casaos;
 GRANT USAGE, SELECT ON SEQUENCE public.importacion_candidatos_sgc_id_seq TO casaos;
@@ -288,13 +333,13 @@ INSERT INTO config_app (id, mantenimiento, banner, acceso_externo_activo)
 VALUES (1, FALSE, '', TRUE)
 ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO catalogo_roles (codigo, nombre_mostrar, modulos_permitidos, solo_lectura, requiere_2fa)
+INSERT INTO catalogo_roles (codigo, nombre_mostrar, modulos_permitidos, solo_lectura, requiere_2fa, es_sistema)
 VALUES
-    ('SUPER_ADMIN', 'Super Administrador', '["admin","comite","medicos","consulta","ia","portal"]'::jsonb, FALSE, FALSE),
-    ('ADMINISTRADOR', 'Administrador General', '["admin","comite","medicos","consulta","portal"]'::jsonb, FALSE, FALSE),
-    ('ANALISTA', 'Analista de Privilegios', '["comite","medicos","consulta"]'::jsonb, FALSE, FALSE),
-    ('CONSULTA', 'Solo Consulta', '["consulta"]'::jsonb, TRUE, FALSE)
-ON CONFLICT (codigo) DO NOTHING;
+    ('SUPER_ADMIN', 'Super Administrador', '["admin","comite","medicos","consulta","ia","portal"]'::jsonb, FALSE, FALSE, TRUE),
+    ('ADMINISTRADOR', 'Administrador General', '["admin","comite","medicos","consulta","portal"]'::jsonb, FALSE, FALSE, TRUE),
+    ('ANALISTA', 'Analista de Privilegios', '["comite","medicos","consulta"]'::jsonb, FALSE, FALSE, TRUE),
+    ('CONSULTA', 'Solo Consulta', '["consulta"]'::jsonb, TRUE, FALSE, TRUE)
+ON CONFLICT (codigo) DO UPDATE SET es_sistema = TRUE;
 
 -- Usuario SUPER_ADMIN de prueba: pin 123456 (bcrypt hash: $2a$10$wTqS4hV5n5t4h01/OQpM3u7WJ.vYkE2Y.o0jQ8tX/9E5aJbVv.3G2)
 INSERT INTO usuarios (correo_usuario, pin, nombre_usuario, area, rol, estatus)
