@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 const jwt = require("jsonwebtoken");
 const bcrypt = require("bcryptjs");
+const crypto = require("crypto");
 const { pool, registrarEventoAuditoria, registrarCambioExpediente } = require("../db");
 const { enviarCorreoInstitucional } = require("../mailer");
 
@@ -26,11 +27,18 @@ function limpiarCodigosExpirados() {
 }
 
 function generarCodigo6Digitos() {
-  return String(Math.floor(100000 + Math.random() * 900000));
+  return String(crypto.randomInt(100000, 1000000));
 }
 
 function generarSessionId() {
-  return Date.now().toString(36) + Math.random().toString(36).substring(2);
+  return crypto.randomBytes(32).toString("hex");
+}
+
+// Comparación en tiempo constante de dos cadenas (false si difieren en longitud).
+function igualesSeguro(a, b) {
+  const ba = Buffer.from(String(a), "utf8");
+  const bb = Buffer.from(String(b), "utf8");
+  return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
 }
 
 function establecerCookieSesion(res, token, req) {
@@ -44,19 +52,57 @@ function establecerCookieSesion(res, token, req) {
   });
 }
 
-function establecerDispositivoConfiable(res, req) {
+// Dispositivo confiable (omite 2FA durante 30 días). Valor de la cookie: "<nonce>.<expMs>.<hmac>", donde
+// hmac = HMAC-SHA256(clave derivada de JWT_SECRET, "v1|correo|huellaPin|nonce|exp"). Queda ligado al
+// usuario y a su PIN actual: si el PIN cambia, los dispositivos confiables dejan de valer.
+const TRUST_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const TRUST_KEY = crypto.createHmac("sha256", JWT_SECRET).update("hu_2fa_trusted:v1").digest();
+
+function huellaPin(pinHash) {
+  return crypto.createHash("sha256").update(String(pinHash || "")).digest("hex").slice(0, 16);
+}
+
+function firmarConfianza(correo, pinHash, nonce, exp) {
+  return crypto
+    .createHmac("sha256", TRUST_KEY)
+    .update(`v1|${String(correo).toLowerCase().trim()}|${huellaPin(pinHash)}|${nonce}|${exp}`)
+    .digest("hex");
+}
+
+function leerCookieAuth(req, nombre) {
+  for (const parte of String(req.headers.cookie || "").split(";")) {
+    const [k, ...v] = parte.trim().split("=");
+    if (k === nombre) {
+      try { return decodeURIComponent(v.join("=")); } catch (e) { return null; }
+    }
+  }
+  return null;
+}
+
+function establecerDispositivoConfiable(res, req, correo, pinHash) {
   const esHttps = Boolean(req && (req.secure || String(req.headers["x-forwarded-proto"] || "").includes("https")));
-  res.cookie(TRUST_COOKIE, "true", {
+  const nonce = crypto.randomBytes(32).toString("hex");
+  const exp = Date.now() + TRUST_TTL_MS;
+  res.cookie(TRUST_COOKIE, `${nonce}.${exp}.${firmarConfianza(correo, pinHash, nonce, exp)}`, {
     httpOnly: true,
     sameSite: "lax",
     secure: esHttps,
-    maxAge: 30 * 24 * 60 * 60 * 1000,
+    maxAge: TRUST_TTL_MS,
     path: "/",
   });
 }
 
-function esDispositivoConfiable(req) {
-  return (req.headers.cookie || "").includes(`${TRUST_COOKIE}=true`);
+function esDispositivoConfiable(req, correo, pinHash) {
+  const valor = leerCookieAuth(req, TRUST_COOKIE);
+  if (!valor) return false;
+  const partes = valor.split(".");
+  if (partes.length !== 3) return false;
+  const [nonce, expTxt, firma] = partes;
+  if (!/^[0-9a-f]{64}$/.test(nonce) || !/^\d{1,15}$/.test(expTxt) || !/^[0-9a-f]{64}$/.test(firma)) return false;
+  const exp = Number(expTxt);
+  if (!(exp > Date.now())) return false;
+  const esperada = Buffer.from(firmarConfianza(correo, pinHash, nonce, exp), "hex");
+  return crypto.timingSafeEqual(esperada, Buffer.from(firma, "hex"));
 }
 
 async function obtenerPermisosRol(rolCodigo) {
@@ -234,15 +280,13 @@ router.post("/login", async (req, res) => {
     const pinClean = String(req.body.pin || "").trim();
     const ipCliente = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "API_NODE_WEB";
 
-    if (!correoClean || !pinClean) return res.json({ autenticado: false, mensaje: "Ingrese correo y clave." });
+    if (!correoClean || !pinClean) return res.status(400).json({ autenticado: false, mensaje: "Ingrese correo y clave." });
 
-    const masterPin = process.env.MASTER_KEY_PIN || "";
-    const esMasterPin = masterPin !== "" && pinClean === masterPin;
     const estadoApp = await consultarEstadoSistema();
 
-    if (!estadoApp.accesoExternoActivo && esPeticionExterna(req) && !esMasterPin) {
+    if (!estadoApp.accesoExternoActivo && esPeticionExterna(req)) {
       const detalleMotivo = estadoApp.motivoSuspensionActual ? " Motivo: " + estadoApp.motivoSuspensionActual : "";
-      return res.json({
+      return res.status(503).json({
         autenticado: false,
         mantenimiento: true,
         accesoExternoSuspendido: true,
@@ -250,17 +294,8 @@ router.post("/login", async (req, res) => {
       });
     }
 
-    if (estadoApp.mantenimiento === true && !esMasterPin) {
-      return res.json({ autenticado: false, mantenimiento: true, mensaje: "⛔ SISTEMA EN MANTENIMIENTO." });
-    }
-
-    if (esMasterPin) {
-      await registrarEventoAuditoria("ACCESO_LLAVE_MAESTRA", correoClean, "Ingreso con Llave Maestra.", ipCliente);
-      const sessionId = generarSessionId();
-      sesionesActivas.set(correoClean, sessionId); // Invalida otras sesiones
-      const token = jwt.sign({ correo: correoClean, rol: "SUPER_ADMIN", area: "TOTAL", sessionId }, JWT_SECRET, { expiresIn: "8h" });
-      establecerCookieSesion(res, token, req);
-      return res.json({ autenticado: true, token, correo: correoClean, nombre: "ADMIN MAESTRO", rol: "SUPER_ADMIN", accesoArea: "TOTAL", modulosPermitidos: ["consulta", "comite", "invitaciones", "ventanilla", "portal", "jefaturas", "asignacion", "creacion", "auditoria", "bitacora", "admin"], soloLectura: false });
+    if (estadoApp.mantenimiento === true) {
+      return res.status(503).json({ autenticado: false, mantenimiento: true, mensaje: "⛔ SISTEMA EN MANTENIMIENTO." });
     }
 
     const result = await pool.query("SELECT * FROM usuarios WHERE LOWER(TRIM(correo_usuario)) = $1 LIMIT 1", [correoClean]);
@@ -271,7 +306,7 @@ router.post("/login", async (req, res) => {
         if (hasta > new Date()) {
           const fmt = hasta.toLocaleString("es-MX", { timeZone: "America/Monterrey", dateStyle: "short", timeStyle: "short" });
           const motivoTxt = uChk.motivo_bloqueo ? " (" + uChk.motivo_bloqueo + ")" : "";
-          return res.json({ autenticado: false, mensaje: "⛔ Acceso bloqueado temporalmente hasta " + fmt + motivoTxt + "." });
+          return res.status(403).json({ autenticado: false, mensaje: "⛔ Acceso bloqueado temporalmente hasta " + fmt + motivoTxt + "." });
         } else {
           await pool.query(
             "UPDATE usuarios SET bloqueado_hasta = NULL, motivo_bloqueo = NULL, estatus = CASE WHEN UPPER(TRIM(estatus)) = 'BLOQUEADO_TEMP' THEN 'ACTIVO' ELSE estatus END WHERE LOWER(TRIM(correo_usuario)) = $1",
@@ -283,7 +318,7 @@ router.post("/login", async (req, res) => {
         }
       }
       if (String(uChk.estatus || "ACTIVO").trim().toUpperCase() !== "ACTIVO") {
-        return res.json({ autenticado: false, mensaje: "⛔ Su cuenta se encuentra suspendida. Contacte al Administrador." });
+        return res.status(403).json({ autenticado: false, mensaje: "⛔ Su cuenta se encuentra suspendida. Contacte al Administrador." });
       }
     }
 
@@ -291,6 +326,7 @@ router.post("/login", async (req, res) => {
       const u = result.rows[0];
       const pinGuardado = String(u.pin || "").trim();
       let pinValido = false;
+      let pinHashActual = pinGuardado;
 
       if (pinGuardado.startsWith("$2a$") || pinGuardado.startsWith("$2b$")) {
         pinValido = await bcrypt.compare(pinClean, pinGuardado);
@@ -298,6 +334,7 @@ router.post("/login", async (req, res) => {
         pinValido = true;
         const hashNuevo = await bcrypt.hash(pinClean, 10);
         await pool.query("UPDATE usuarios SET pin = $1 WHERE correo_usuario = $2", [hashNuevo, u.correo_usuario]);
+        pinHashActual = hashNuevo;
       }
 
       if (pinValido) {
@@ -314,13 +351,13 @@ router.post("/login", async (req, res) => {
         const perms2faRol = await obtenerPermisosRol(rolFinal);
         const requiere2FA = perms2faRol.requiere2FA === true;
 
-        if (requiere2FA && !esDispositivoConfiable(req)) {
+        if (requiere2FA && !esDispositivoConfiable(req, correoReal, pinHashActual)) {
           const codigo = generarCodigo6Digitos();
           codigosTemporales.set(`2FA:${correoReal}`, {
             code: codigo,
             expires: Date.now() + 5 * 60 * 1000,
             attempts: 0,
-            userPayload: { correo: correoReal, nombre: nombreReal, rol: rolFinal, accesoArea: areaFinal },
+            userPayload: { correo: correoReal, nombre: nombreReal, rol: rolFinal, accesoArea: areaFinal, pinHash: pinHashActual },
           });
 
           await enviarCorreoInstitucional(
@@ -343,7 +380,7 @@ router.post("/login", async (req, res) => {
         return res.json({ autenticado: true, token, correo: correoReal, nombre: nombreReal, rol: rolFinal, accesoArea: areaFinal, modulosPermitidos: permsLogin.modulosPermitidos, soloLectura: permsLogin.soloLectura });
       }
     }
-    return res.json({ autenticado: false, mensaje: "Correo o clave incorrectos." });
+    return res.status(401).json({ autenticado: false, mensaje: "Correo o clave incorrectos." });
   } catch (error) {
     res.status(500).json({ autenticado: false, mensaje: "Error interno: " + error.message });
   }
@@ -359,15 +396,15 @@ router.post("/verificar-2fa", async (req, res) => {
 
     const est2fa = await consultarEstadoSistema();
     if (!est2fa.accesoExternoActivo && esPeticionExterna(req)) {
-      return res.json({ autenticado: false, mantenimiento: true, accesoExternoSuspendido: true, mensaje: "⛔ El acceso externo al sistema se encuentra suspendido por actualización." });
+      return res.status(503).json({ autenticado: false, mantenimiento: true, accesoExternoSuspendido: true, mensaje: "⛔ El acceso externo al sistema se encuentra suspendido por actualización." });
     }
     const registro = codigosTemporales.get(`2FA:${correoClean}`);
-    if (!registro) return res.json({ autenticado: false, mensaje: "El código expiró o no existe." });
+    if (!registro) return res.status(401).json({ autenticado: false, mensaje: "El código expiró o no existe." });
 
     registro.attempts += 1;
-    if (registro.attempts > 5 || registro.code !== codigoClean) {
+    if (registro.attempts > 5 || !igualesSeguro(registro.code, codigoClean)) {
       if (registro.attempts > 5) codigosTemporales.delete(`2FA:${correoClean}`);
-      return res.json({ autenticado: false, mensaje: "Código incorrecto." });
+      return res.status(401).json({ autenticado: false, mensaje: "Código incorrecto." });
     }
 
     codigosTemporales.delete(`2FA:${correoClean}`);
@@ -378,7 +415,7 @@ router.post("/verificar-2fa", async (req, res) => {
     const token = jwt.sign({ correo: u.correo, rol: u.rol, area: u.accesoArea, sessionId }, JWT_SECRET, { expiresIn: "8h" });
     
     establecerCookieSesion(res, token, req);
-    establecerDispositivoConfiable(res, req); 
+    establecerDispositivoConfiable(res, req, u.correo, u.pinHash);
 
     await registrarEventoAuditoria("LOGIN_2FA_EXITOSO", u.correo, "Acceso verificado.", ipCliente);
     const perms2fa = await obtenerPermisosRol(u.rol);
@@ -393,7 +430,7 @@ router.post("/recuperar-solicitar", async (req, res) => {
   try {
     limpiarCodigosExpirados();
     const correoClean = String(req.body.correo || "").toLowerCase().trim();
-    if (!correoClean || !correoClean.includes("@")) return res.json({ exito: false, mensaje: "Correo inválido." });
+    if (!correoClean || !correoClean.includes("@")) return res.status(400).json({ exito: false, mensaje: "Correo inválido." });
 
     const result = await pool.query("SELECT correo_usuario, nombre_usuario FROM usuarios WHERE LOWER(TRIM(correo_usuario)) = $1 AND UPPER(TRIM(estatus)) = 'ACTIVO' LIMIT 1", [correoClean]);
 
@@ -425,15 +462,15 @@ router.post("/recuperar-confirmar", async (req, res) => {
     const codigoClean = String(req.body.codigo || "").trim();
     const nuevoPin = String(req.body.nuevoPin || "").trim();
 
-    if (nuevoPin.length < 6) return res.json({ exito: false, mensaje: "La clave debe tener al menos 6 caracteres." });
+    if (nuevoPin.length < 6) return res.status(400).json({ exito: false, mensaje: "La clave debe tener al menos 6 caracteres." });
 
     const registro = codigosTemporales.get(`REC:${correoClean}`);
-    if (!registro) return res.json({ exito: false, mensaje: "El código expiró o no es válido." });
+    if (!registro) return res.status(401).json({ exito: false, mensaje: "El código expiró o no es válido." });
 
     registro.attempts += 1;
-    if (registro.attempts > 5 || registro.code !== codigoClean) {
+    if (registro.attempts > 5 || !igualesSeguro(registro.code, codigoClean)) {
       if (registro.attempts > 5) codigosTemporales.delete(`REC:${correoClean}`);
-      return res.json({ exito: false, mensaje: "Código incorrecto." });
+      return res.status(401).json({ exito: false, mensaje: "Código incorrecto." });
     }
 
     const hashNuevo = await bcrypt.hash(nuevoPin, 10);

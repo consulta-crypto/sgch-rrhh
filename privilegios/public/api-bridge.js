@@ -130,7 +130,15 @@ function __normalizarFechasISOObj(val) {
       }
     },
     validarAccesoBackend: async (correo, pin) => {
-      let res = await apiFetch("/api/auth/login", { method: "POST", body: JSON.stringify({ correo, pin }) });
+      // Los fallos de login responden 4xx/503 con JSON ({ autenticado:false, mensaje }); se leen aquí
+      // directamente para mostrar el mensaje en vez de tratarlos como sesión caducada.
+      const respLogin = await fetch("/api/auth/login", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ correo, pin }),
+      });
+      let res = await respLogin.json().catch(() => ({ autenticado: false, mensaje: "Error del servidor (HTTP " + respLogin.status + ")." }));
       if (res.requiere2FA && typeof window.solicitarCodigo2FA === "function") {
         res = await window.solicitarCodigo2FA(res.correo, res.mensaje);
       }

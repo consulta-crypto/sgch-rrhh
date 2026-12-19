@@ -37,6 +37,40 @@ const authLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+// Límites por cuenta (correo), además de por IP: frenan la fuerza bruta distribuida sobre PIN y códigos.
+// Los fallos de login/2FA/recuperación responden 4xx, así que skipSuccessfulRequests solo cuenta fallos.
+const correoDeLaPeticion = (req) => String((req.body && req.body.correo) || "").toLowerCase().trim();
+const cuentaLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => "cuenta:" + correoDeLaPeticion(req),
+  skip: (req) => !correoDeLaPeticion(req),
+  validate: false,
+  message: { autenticado: false, exito: false, mensaje: "Demasiados intentos fallidos para esta cuenta. Intente de nuevo en 15 minutos." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+// recuperar-solicitar siempre responde 200 (no revela si la cuenta existe): se cuentan todas las peticiones.
+const recuperacionIpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  validate: false,
+  message: { exito: false, mensaje: "Demasiadas solicitudes de recuperación. Intente de nuevo en 15 minutos." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+const recuperacionCuentaLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 3,
+  keyGenerator: (req) => "recuperacion:" + correoDeLaPeticion(req),
+  skip: (req) => !correoDeLaPeticion(req),
+  validate: false,
+  message: { exito: false, mensaje: "Ya se enviaron varios códigos a esta cuenta. Intente de nuevo en 15 minutos." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 function leerCookie(req, nombre) {
   const raw = req.headers.cookie;
   if (!raw) return null;
@@ -95,10 +129,10 @@ function verificarJWT(req, res, next) {
 }
 
 app.use(express.static(path.join(__dirname, "public")));
-app.use("/api/auth/login", authLimiter);
-app.use("/api/auth/verificar-2fa", authLimiter);
-app.use("/api/auth/recuperar-solicitar", authLimiter);
-app.use("/api/auth/recuperar-confirmar", authLimiter);
+app.use("/api/auth/login", authLimiter, cuentaLimiter);
+app.use("/api/auth/verificar-2fa", authLimiter, cuentaLimiter);
+app.use("/api/auth/recuperar-solicitar", recuperacionIpLimiter, recuperacionCuentaLimiter);
+app.use("/api/auth/recuperar-confirmar", authLimiter, cuentaLimiter);
 
 function renderizarVistaGAS(nombreArchivo) {
   const candidatos = fs.existsSync(VIEWS_DIR) ? fs.readdirSync(VIEWS_DIR) : [];

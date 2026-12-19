@@ -88,7 +88,6 @@ services:
       SGC_USR_PRIV_RO: ${PRIV_SGC_USR_PRIV_RO:-usr_privilegios_ro}
       SGC_USR_PRIV_RO_PASS: ${PRIV_SGC_USR_PRIV_RO_PASS:-dev_password}
       JWT_SECRET: ${PRIV_JWT_SECRET:-dev_jwt_secret_privilegios_sgch_2026}
-      MASTER_KEY_PIN: ${PRIV_MASTER_KEY_PIN:-}
       APP_PUBLIC_URL: ${PRIV_APP_PUBLIC_URL:-http://localhost:4102}
       SMTP_USER: ${PRIV_SMTP_USER:-calidad.rh.hu@example.com}
       SMTP_PASS: ${PRIV_SMTP_PASS:-fake_smtp_pass_dev}

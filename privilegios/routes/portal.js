@@ -1,4 +1,5 @@
 const express = require("express");
+const crypto = require("crypto");
 const router = express.Router();
 const {
   pool,
@@ -11,6 +12,15 @@ const { enviarCorreoInstitucional } = require("../mailer");
 const { obtenerPermisosRol } = require("./auth");
 
 const CORREO_REMITENTE_CALIDAD = "calidad.rh.hu@gmail.com";
+
+// Token de refrendo: "TK-" + 10 caracteres de un alfabeto sin caracteres ambiguos (0/O, 1/I/L),
+// generado con crypto (≈50 bits). /autenticar lo normaliza a mayúsculas y sin espacios.
+const ALFABETO_TOKEN = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+function generarTokenRefrendo() {
+  let t = "";
+  for (let i = 0; i < 10; i++) t += ALFABETO_TOKEN[crypto.randomInt(ALFABETO_TOKEN.length)];
+  return "TK-" + t;
+}
 
 // Autorización por módulo. El router se monta detrás de verificarJWT (index.js), que deja la sesión
 // en req.usuarioSesion. Basta con tener uno de los módulos indicados; con { escritura: true } además
@@ -177,7 +187,7 @@ router.post("/generar-token", exigirModulos(["consulta", "portal", "jefaturas"],
       [folClean]
     );
 
-    const nuevoToken = "TK-" + Math.random().toString(36).substring(2, 7).toUpperCase();
+    const nuevoToken = generarTokenRefrendo();
 
     await pool.query(
       `INSERT INTO tokens_refrendo (folio, token_acceso, estatus_token, fecha_genera, fecha_consum, creado_por)
@@ -300,7 +310,7 @@ router.post("/tokens-masivos", exigirModulos(["jefaturas"], { escritura: true })
 
     for (const m of medicos) {
       if (m.tokenAcceso === "SIN_TOKEN") {
-        const nuevoToken = "TK-" + Math.random().toString(36).substring(2, 7).toUpperCase();
+        const nuevoToken = generarTokenRefrendo();
         await pool.query(
           `INSERT INTO tokens_refrendo (folio, token_acceso, estatus_token, fecha_genera, fecha_consum, creado_por)
            VALUES ($1, $2, 'ACTIVO', $3, NULL, $4)`,
