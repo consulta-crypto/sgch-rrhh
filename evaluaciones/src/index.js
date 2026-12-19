@@ -882,9 +882,10 @@ app.post(
         const k = normP(e.nombre, e.apellido_paterno, e.apellido_materno, e.nombre_completo);
         if (k) { if (!empPorNom.has(k)) empPorNom.set(k, []); empPorNom.get(k).push(e); }
       }
+      // Resolver empleados por search_path (está en rrhh_maestro, no en current_schema()).
       const empColsRes = await client.query(
-        `SELECT column_name FROM information_schema.columns
-         WHERE table_schema = current_schema() AND table_name = 'empleados'`
+        `SELECT attname AS column_name FROM pg_attribute
+         WHERE attrelid = 'empleados'::regclass AND attnum > 0 AND NOT attisdropped`
       );
 
       const dpsValidos = new Set(['DP_PEND']);
@@ -2132,13 +2133,21 @@ app.post('/api/public/paquete/:token/plan-mejoramiento', async (req, res) => {
 
   try {
     await asegurarTablasSoporte();
-    const pRes = await pool.query('SELECT * FROM paquetes_area_enlaces WHERE token = $1 AND activo = TRUE', [token]);
-    if (!pRes.rows.length) return res.status(403).json({ error: 'Enlace no valido o cerrado.' });
-    const paq = pRes.rows[0];
+    const vig = await obtenerPaquetePublicoVigente(pool, token);
+    if (vig.error) return res.status(403).json({ error: vig.error });
+    const paq = vig.paq;
 
     const empRes = await pool.query('SELECT id_empleado, codigo_dp, codigo_area FROM empleados WHERE id_empleado = $1 AND codigo_area = $2', [idEmp, paq.codigo_area]);
     if (!empRes.rows.length) return res.status(404).json({ error: 'Trabajador no pertenece a esta area.' });
     const emp = empRes.rows[0];
+
+    // Tras la negativa de firma solo se admite el PMID que acompaña a ese acto (el primero); no planes adicionales.
+    if (await folioBloqueadoPorFirma(pool, paq.lote_id, idEmp)) {
+      const pmPrev = await pool.query('SELECT 1 FROM planes_mejoramiento WHERE lote_id = $1 AND id_empleado = $2 LIMIT 1', [paq.lote_id, idEmp]);
+      if (pmPrev.rows.length) {
+        return res.status(409).json({ error: 'La evaluación ya tiene registrada la constancia de firma y su plan de mejoramiento; no puede modificarse.' });
+      }
+    }
 
     const prom = b.promedio_puntos !== undefined && b.promedio_puntos !== null ? Number(b.promedio_puntos) : null;
     const brechasJson = JSON.stringify(Array.isArray(b.brechas) ? b.brechas : []);
@@ -2223,12 +2232,12 @@ app.post('/api/public/paquete/:token/proponer-actividad', async (req, res) => {
   try {
     client = await pool.connect();
     await client.query('BEGIN');
-    const pRes = await client.query('SELECT * FROM paquetes_area_enlaces WHERE token = $1 AND activo = TRUE', [token]);
-    if (!pRes.rows.length) {
+    const vig = await obtenerPaquetePublicoVigente(client, token);
+    if (vig.error) {
       try { await client.query('ROLLBACK'); } catch (_) {}
-      return res.status(403).json({ error: 'Enlace no válido o cerrado.' });
+      return res.status(403).json({ error: vig.error });
     }
-    const paq = pRes.rows[0];
+    const paq = vig.paq;
     const areaLimpia = String(paq.codigo_area || '').trim();
 
     const dpRes = await client.query('SELECT codigo_dp FROM descripciones_puesto WHERE codigo_dp = $1', [codigoDp]);
@@ -2669,6 +2678,8 @@ app.patch('/api/public/paquete/:token/evaluador', async (req, res) => {
   const cargo = String((req.body && req.body.evaluador_cargo) || '').trim() || null;
   if (!nombre) return res.status(400).json({ error: 'Ingresa el nombre completo del evaluador.' });
   try {
+    const vig = await obtenerPaquetePublicoVigente(pool, token);
+    if (vig.error) return res.status(403).json({ error: vig.error });
     const r = await pool.query(
       `UPDATE paquetes_area_enlaces
        SET evaluador_confirmado = $1, evaluador_matricula = $2, evaluador_cargo = $3, ultimo_acceso = NOW()
@@ -4091,9 +4102,9 @@ app.get('/api/public/paquete/:token/empleado/:id_empleado/fea-aprobadas', async 
   const idEmp = String(req.params.id_empleado || '').trim();
   try {
     await asegurarTablaFeaAsignadas();
-    const pRes = await pool.query('SELECT * FROM paquetes_area_enlaces WHERE token = $1 AND activo = TRUE', [token]);
-    if (!pRes.rows.length) return res.status(403).json({ error: 'Enlace no válido o cerrado.' });
-    const paq = pRes.rows[0];
+    const vig = await obtenerPaquetePublicoVigente(pool, token);
+    if (vig.error) return res.status(403).json({ error: vig.error });
+    const paq = vig.paq;
 
     const empRes = await pool.query('SELECT id_empleado, persona_id, codigo_dp, codigo_area FROM empleados WHERE id_empleado = $1 AND codigo_area = $2', [idEmp, paq.codigo_area]);
     if (!empRes.rows.length) return res.status(404).json({ error: 'Trabajador no pertenece a esta área.' });
@@ -4140,13 +4151,16 @@ app.post('/api/public/paquete/:token/empleado/:id_empleado/fea-asignadas', async
 
   try {
     await asegurarTablaFeaAsignadas();
-    const pRes = await pool.query('SELECT * FROM paquetes_area_enlaces WHERE token = $1 AND activo = TRUE', [token]);
-    if (!pRes.rows.length) return res.status(403).json({ error: 'Enlace no válido o cerrado.' });
-    const paq = pRes.rows[0];
+    const vig = await obtenerPaquetePublicoVigente(pool, token);
+    if (vig.error) return res.status(403).json({ error: vig.error });
+    const paq = vig.paq;
 
     const empRes = await pool.query('SELECT id_empleado, persona_id, codigo_dp, codigo_area FROM empleados WHERE id_empleado = $1 AND codigo_area = $2', [idEmp, paq.codigo_area]);
     if (!empRes.rows.length) return res.status(404).json({ error: 'Trabajador no pertenece a esta área.' });
     const emp = empRes.rows[0];
+    if (await folioBloqueadoPorFirma(pool, paq.lote_id, idEmp)) {
+      return res.status(409).json({ error: 'La evaluación ya tiene registrada la constancia de firma y no puede modificarse.' });
+    }
     const empDp = String(emp.codigo_dp || '').trim().toUpperCase();
 
     const feaRes = await pool.query(`
@@ -4454,9 +4468,9 @@ app.get('/api/public/paquete/:token/empleado/:id_empleado/dp-personalizada', asy
   const token = String(req.params.token || '').trim();
   const idEmp = String(req.params.id_empleado || '').trim();
   try {
-    const pRes = await pool.query('SELECT * FROM paquetes_area_enlaces WHERE token = $1 AND activo = TRUE', [token]);
-    if (!pRes.rows.length) return res.status(403).json({ error: 'Enlace no válido o cerrado.' });
-    const paq = pRes.rows[0];
+    const vig = await obtenerPaquetePublicoVigente(pool, token);
+    if (vig.error) return res.status(403).json({ error: vig.error });
+    const paq = vig.paq;
     const dp = await construirDpPersonalizada(pool, idEmp, paq.codigo_area);
     if (!dp) return res.status(404).json({ error: 'Trabajador no encontrado.' });
     res.json(dp);

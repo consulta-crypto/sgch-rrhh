@@ -3103,7 +3103,7 @@ window.renderTablaPaquetes = function() {
       '<td><div>' + escapeHtml(jefeMostrado) + confTag + '</div>' + mailsHtml + btnEditJefe + '</td>' +
       '<td><strong>' + (p.total_evaluados || 0) + ' / ' + (p.total_evaluables || 0) + '</strong> <span class="muted">(' + pct + '%)</span></td>' +
       (p.token
-        ? '<td><div style="display:flex; gap:6px; flex-wrap:wrap;"><button type="button" style="padding:5px 10px; font-size:12px;" onclick="copiarEnlacePaquete(${p.id}, this)">Copiar enlace</button><a href="' + escapeHtml(urlEnlace) + '" target="_blank" style="padding:5px 10px; font-size:12px; background:#0f172a; color:#fff; border-radius:6px; text-decoration:none;">Abrir ↗</a>' + btnMail + '</div></td>'
+        ? '<td><div style="display:flex; gap:6px; flex-wrap:wrap;"><button type="button" style="padding:5px 10px; font-size:12px;" onclick="copiarEnlacePaquete(' + Number(p.id) + ', this)">Copiar enlace</button><a href="' + escapeHtml(urlEnlace) + '" target="_blank" style="padding:5px 10px; font-size:12px; background:#0f172a; color:#fff; border-radius:6px; text-decoration:none;">Abrir ↗</a>' + btnMail + '</div></td>'
         : '<td><span class="muted" style="font-size:12px;">Enlace visible solo para SUPER_ADMIN</span></td>') +
       '<td><div style="margin-bottom:4px;">' + (p.activo ? '<span class="badge aprobada">Activo</span>' : '<span class="badge">Cerrado</span>') + '</div>' + btnToggle + '</td>' +
       '</tr>';
@@ -3227,7 +3227,7 @@ window.renderTablaEmpleadosPublico = function() {
       '<td><span class="codigo">' + escapeHtml(e.codigo_dp || '') + '</span> ' + escapeHtml(e.titulo_puesto || '') + '</td>' +
       '<td>' + escapeHtml(e.turno || 'N/D') + '<div style="margin-top:2px;">' + badgeTipoEvaluacionHtml(e.tipo_evaluacion, e.fecha_ingreso, false) + '</div></td>' +
       '<td>' + evalTag + '</td>' +
-      '<td><button type="button" style="padding:5px 12px; font-size:12px;" data-emp="${escapeHtml(e.id_empleado)}" onclick="abrirEvaluacionPublicaEmpleado(this.dataset.emp)">' + (e.folio ? 'Editar' : 'Evaluar') + '</button></td>' +
+      '<td><button type="button" style="padding:5px 12px; font-size:12px;" data-emp="' + escapeHtml(e.id_empleado) + '" onclick="abrirEvaluacionPublicaEmpleado(this.dataset.emp)">' + (e.folio ? 'Editar' : 'Evaluar') + '</button></td>' +
       '</tr>';
   }).join('') : '<tr><td colspan="7" class="muted">No se encontraron trabajadores en este filtro.</td></tr>';
 };
@@ -3269,7 +3269,7 @@ window.abrirEvaluacionPublicaEmpleado = async function(idEmp) {
         '<button type="button" style="background:#dc2626;" onclick="limpiarEvaluacionPublicaActual()">Limpiar evaluación</button>' +
         '<button type="button" style="background:#64748b;" onclick="cerrarPubEvalForm()">Cancelar</button>' +
         '<button type="button" style="background:#0f172a;" onclick="imprimirEvaluacionPublicaActual()">Imprimir / PDF</button>' +
-        '<button type="button" class="secondary" data-emp="${escapeHtml(emp.id_empleado)}" onclick="guardarEvaluacionPublicaEmpleado(this.dataset.emp)">Guardar evaluación</button>' +
+        '<button type="button" class="secondary" data-emp="' + escapeHtml(emp.id_empleado) + '" onclick="guardarEvaluacionPublicaEmpleado(this.dataset.emp)">Guardar evaluación</button>' +
       '</div>';
   } catch (err) {
     box.innerHTML = '';

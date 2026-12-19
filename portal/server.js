@@ -417,7 +417,7 @@ app.patch('/api/expediente/:idEmpleado/ubicacion', async (req, res) => {
     const prev = prevRes.rows[0];
     const updRes = await client.query(
       `UPDATE rrhh_maestro.empleados
-       SET ubicacion_expediente = $1, updated_at = NOW()
+       SET ubicacion_expediente = $1, actualizado_en = NOW()
        WHERE id_empleado = $2
        RETURNING id_empleado, persona_id, ubicacion_expediente`,
       [ubicacion || null, idEmp]

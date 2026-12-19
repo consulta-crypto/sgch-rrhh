@@ -4,16 +4,16 @@ services:
     container_name: sgch-db-dev
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${DEV_DB_USER:-dev_user}
-      POSTGRES_PASSWORD: ${DEV_DB_PASSWORD:-dev_password}
-      POSTGRES_DB: ${DEV_DB_MAIN:-hu_rrhh_sgc}
+      POSTGRES_USER: ${DEV_DB_USER:?DEV_DB_USER requerida en .env.dev}
+      POSTGRES_PASSWORD: ${DEV_DB_PASSWORD:?DEV_DB_PASSWORD requerida en .env.dev}
+      POSTGRES_DB: ${DEV_DB_MAIN:?DEV_DB_MAIN requerida en .env.dev}
     ports:
-      - "${DEV_DB_PORT:-5434}:5432"
+      - "127.0.0.1:${DEV_DB_PORT:?DEV_DB_PORT requerida en .env.dev}:5432"
     volumes:
       - ./data-dev:/var/lib/postgresql/data
       - ./init-db:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DEV_DB_USER:-dev_user} -d ${DEV_DB_MAIN:-hu_rrhh_sgc}"]
+      test: ["CMD-SHELL", "pg_isready -U ${DEV_DB_USER:?DEV_DB_USER requerida en .env.dev} -d ${DEV_DB_MAIN:?DEV_DB_MAIN requerida en .env.dev}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -27,16 +27,16 @@ services:
     init: true
     working_dir: /app
     environment:
-      PORT: ${PORTAL_INTERNAL_PORT:-4010}
-      PGHOST: ${PORTAL_PGHOST:-sgch-db-dev}
-      PGPORT: ${PORTAL_PGPORT:-5432}
-      PGDATABASE: ${PORTAL_PGDATABASE:-hu_rrhh_sgc}
-      PGUSER: ${PORTAL_PGUSER:-usr_capacitacion}
-      PGPASSWORD: ${PORTAL_PGPASSWORD:-dev_password}
-      JWT_SECRET: ${EVAL_JWT_SECRET:-dev_jwt_secret_evaluaciones_sgch_2026}
-      EVAL_API_URL: ${PORTAL_EVAL_API_URL:-http://sgch-evaluaciones-dev:4001}
+      PORT: ${PORTAL_INTERNAL_PORT:?PORTAL_INTERNAL_PORT requerida en .env.dev}
+      PGHOST: ${PORTAL_PGHOST:?PORTAL_PGHOST requerida en .env.dev}
+      PGPORT: ${PORTAL_PGPORT:?PORTAL_PGPORT requerida en .env.dev}
+      PGDATABASE: ${PORTAL_PGDATABASE:?PORTAL_PGDATABASE requerida en .env.dev}
+      PGUSER: ${PORTAL_PGUSER:?PORTAL_PGUSER requerida en .env.dev}
+      PGPASSWORD: ${PORTAL_PGPASSWORD:?PORTAL_PGPASSWORD requerida en .env.dev}
+      JWT_SECRET: ${EVAL_JWT_SECRET:?EVAL_JWT_SECRET requerida en .env.dev}
+      EVAL_API_URL: ${PORTAL_EVAL_API_URL:?PORTAL_EVAL_API_URL requerida en .env.dev}
     ports:
-      - "${PORTAL_DEV_PORT:-4100}:${PORTAL_INTERNAL_PORT:-4010}"
+      - "127.0.0.1:${PORTAL_DEV_PORT:?PORTAL_DEV_PORT requerida en .env.dev}:${PORTAL_INTERNAL_PORT:?PORTAL_INTERNAL_PORT requerida en .env.dev}"
     volumes:
       - ./portal:/app
     command: node --watch server.js
@@ -53,15 +53,15 @@ services:
     init: true
     working_dir: /app
     environment:
-      PORT: ${EVAL_INTERNAL_PORT:-4001}
-      PGHOST: ${EVAL_PGHOST:-sgch-db-dev}
-      PGPORT: ${EVAL_PGPORT:-5432}
-      PGDATABASE: ${EVAL_PGDATABASE:-hu_rrhh_sgc}
-      PGUSER: ${EVAL_PGUSER:-usr_capacitacion}
-      PGPASSWORD: ${EVAL_PGPASSWORD:-dev_password}
-      JWT_SECRET: ${EVAL_JWT_SECRET:-dev_jwt_secret_evaluaciones_sgch_2026}
+      PORT: ${EVAL_INTERNAL_PORT:?EVAL_INTERNAL_PORT requerida en .env.dev}
+      PGHOST: ${EVAL_PGHOST:?EVAL_PGHOST requerida en .env.dev}
+      PGPORT: ${EVAL_PGPORT:?EVAL_PGPORT requerida en .env.dev}
+      PGDATABASE: ${EVAL_PGDATABASE:?EVAL_PGDATABASE requerida en .env.dev}
+      PGUSER: ${EVAL_PGUSER:?EVAL_PGUSER requerida en .env.dev}
+      PGPASSWORD: ${EVAL_PGPASSWORD:?EVAL_PGPASSWORD requerida en .env.dev}
+      JWT_SECRET: ${EVAL_JWT_SECRET:?EVAL_JWT_SECRET requerida en .env.dev}
     ports:
-      - "${EVAL_DEV_PORT:-4101}:${EVAL_INTERNAL_PORT:-4001}"
+      - "127.0.0.1:${EVAL_DEV_PORT:?EVAL_DEV_PORT requerida en .env.dev}:${EVAL_INTERNAL_PORT:?EVAL_INTERNAL_PORT requerida en .env.dev}"
     volumes:
       - ./evaluaciones:/app
     command: node --watch src/index.js
@@ -78,27 +78,27 @@ services:
     init: true
     working_dir: /app
     environment:
-      PORT: ${PRIV_INTERNAL_PORT:-3000}
-      DB_HOST: ${PRIV_DB_HOST:-sgch-db-dev}
-      DB_PORT: ${PRIV_DB_PORT:-5432}
-      DB_NAME: ${PRIV_DB_NAME:-privilegios}
-      DB_USER: ${PRIV_DB_USER:-casaos}
-      DB_PASSWORD: ${PRIV_DB_PASSWORD:-dev_password}
-      SGC_DB_HOST: ${PRIV_SGC_DB_HOST:-sgch-db-dev}
-      SGC_DB_PORT: ${PRIV_SGC_DB_PORT:-5432}
-      SGC_DB_NAME: ${PRIV_SGC_DB_NAME:-hu_rrhh_sgc}
-      SGC_USR_PRIV_RO: ${PRIV_SGC_USR_PRIV_RO:-usr_privilegios_ro}
-      SGC_USR_PRIV_RO_PASS: ${PRIV_SGC_USR_PRIV_RO_PASS:-dev_password}
-      JWT_SECRET: ${PRIV_JWT_SECRET:-dev_jwt_secret_privilegios_sgch_2026}
-      APP_PUBLIC_URL: ${PRIV_APP_PUBLIC_URL:-http://localhost:4102}
-      SMTP_USER: ${PRIV_SMTP_USER:-calidad.rh.hu@example.com}
-      SMTP_PASS: ${PRIV_SMTP_PASS:-fake_smtp_pass_dev}
-      SMTP_REPLY_TO: ${PRIV_SMTP_REPLY_TO:-calidad.rh.hu@example.com}
-      SMTP_FROM_NAME: ${PRIV_SMTP_FROM_NAME:-Coordinación de Calidad - Hospital Universitario (DEV)}
-      OLLAMA_URL: ${PRIV_OLLAMA_URL:-http://host.docker.internal:11434}
-      OLLAMA_MODEL: ${PRIV_OLLAMA_MODEL:-qwen2.5:1.5b}
+      PORT: ${PRIV_INTERNAL_PORT:?PRIV_INTERNAL_PORT requerida en .env.dev}
+      DB_HOST: ${PRIV_DB_HOST:?PRIV_DB_HOST requerida en .env.dev}
+      DB_PORT: ${PRIV_DB_PORT:?PRIV_DB_PORT requerida en .env.dev}
+      DB_NAME: ${PRIV_DB_NAME:?PRIV_DB_NAME requerida en .env.dev}
+      DB_USER: ${PRIV_DB_USER:?PRIV_DB_USER requerida en .env.dev}
+      DB_PASSWORD: ${PRIV_DB_PASSWORD:?PRIV_DB_PASSWORD requerida en .env.dev}
+      SGC_DB_HOST: ${PRIV_SGC_DB_HOST:?PRIV_SGC_DB_HOST requerida en .env.dev}
+      SGC_DB_PORT: ${PRIV_SGC_DB_PORT:?PRIV_SGC_DB_PORT requerida en .env.dev}
+      SGC_DB_NAME: ${PRIV_SGC_DB_NAME:?PRIV_SGC_DB_NAME requerida en .env.dev}
+      SGC_USR_PRIV_RO: ${PRIV_SGC_USR_PRIV_RO:?PRIV_SGC_USR_PRIV_RO requerida en .env.dev}
+      SGC_USR_PRIV_RO_PASS: ${PRIV_SGC_USR_PRIV_RO_PASS:?PRIV_SGC_USR_PRIV_RO_PASS requerida en .env.dev}
+      JWT_SECRET: ${PRIV_JWT_SECRET:?PRIV_JWT_SECRET requerida en .env.dev}
+      APP_PUBLIC_URL: ${PRIV_APP_PUBLIC_URL:?PRIV_APP_PUBLIC_URL requerida en .env.dev}
+      SMTP_USER: ${PRIV_SMTP_USER:?PRIV_SMTP_USER requerida en .env.dev}
+      SMTP_PASS: ${PRIV_SMTP_PASS:?PRIV_SMTP_PASS requerida en .env.dev}
+      SMTP_REPLY_TO: ${PRIV_SMTP_REPLY_TO:?PRIV_SMTP_REPLY_TO requerida en .env.dev}
+      SMTP_FROM_NAME: ${PRIV_SMTP_FROM_NAME:?PRIV_SMTP_FROM_NAME requerida en .env.dev}
+      OLLAMA_URL: ${PRIV_OLLAMA_URL:?PRIV_OLLAMA_URL requerida en .env.dev}
+      OLLAMA_MODEL: ${PRIV_OLLAMA_MODEL:?PRIV_OLLAMA_MODEL requerida en .env.dev}
     ports:
-      - "${PRIV_DEV_PORT:-4102}:${PRIV_INTERNAL_PORT:-3000}"
+      - "127.0.0.1:${PRIV_DEV_PORT:?PRIV_DEV_PORT requerida en .env.dev}:${PRIV_INTERNAL_PORT:?PRIV_INTERNAL_PORT requerida en .env.dev}"
     volumes:
       - ./privilegios:/app
     command: node --watch index.js
