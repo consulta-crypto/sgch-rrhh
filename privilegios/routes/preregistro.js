@@ -1089,13 +1089,25 @@ router.post("/expediente/subir-archivo", async (req, res) => {
     if (!folderId || !archivoObj || !archivoObj.data) {
       return res.json({ exito: false, mensaje: "Archivo o carpeta inválida." });
     }
+    // folderId debe ser un único nombre de carpeta de expediente (p. ej. "101 - APELLIDO NOMBRE" o
+    // "19_NOMBRE_APELLIDO"): sin separadores de ruta ni puntos, para impedir path traversal.
+    const folderRaw = String(folderId);
+    const folderSeguro = path.basename(folderRaw);
+    if (folderSeguro !== folderRaw || !/^[A-Za-z0-9][A-Za-z0-9 _\-ÑñÁÉÍÓÚáéíóúÜü]{0,119}$/.test(folderSeguro)) {
+      return res.status(400).json({ exito: false, mensaje: "Identificador de carpeta de expediente inválido." });
+    }
     const cleanB64 = archivoObj.data.includes(",") ? archivoObj.data.split(",")[1] : archivoObj.data;
     const safeFile = String(archivoObj.name || "documento.pdf").replace(/[^a-zA-Z0-9._-]/g, "_");
-    const targetDir = path.join(EXPEDIENTES_DIR, folderId);
+    const raizExpedientes = path.resolve(EXPEDIENTES_DIR) + path.sep;
+    const targetDir = path.resolve(EXPEDIENTES_DIR, folderSeguro);
+    const targetFile = path.resolve(targetDir, safeFile);
+    if (!targetDir.startsWith(raizExpedientes) || !targetFile.startsWith(targetDir + path.sep)) {
+      return res.status(400).json({ exito: false, mensaje: "Ruta de archivo fuera del directorio de expedientes." });
+    }
     fs.mkdirSync(targetDir, { recursive: true });
-    fs.writeFileSync(path.join(targetDir, safeFile), Buffer.from(cleanB64, "base64"));
+    fs.writeFileSync(targetFile, Buffer.from(cleanB64, "base64"));
 
-    res.json({ exito: true, url: `/expedientes/${encodeURIComponent(folderId)}/${encodeURIComponent(safeFile)}` });
+    res.json({ exito: true, url: `/expedientes/${encodeURIComponent(folderSeguro)}/${encodeURIComponent(safeFile)}` });
   } catch (err) {
     res.status(500).json({ exito: false, mensaje: err.message });
   }

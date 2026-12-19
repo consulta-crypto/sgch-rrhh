@@ -238,7 +238,9 @@ app.use(
   },
   preregistroRouter
 );
-app.use("/api/portal", portalRouter);
+// Todas las rutas del portal se usan desde la app autenticada (pestañas Portal del Médico,
+// Consulta y Jefaturas); el permiso por módulo se valida en cada ruta de routes/portal.js.
+app.use("/api/portal", verificarJWT, portalRouter);
 app.use("/api/admin", verificarJWT, adminRouter);
 
 app.post("/api/robot/ejecutar", verificarJWT, exigirModuloRol("admin"), async (req, res) => {

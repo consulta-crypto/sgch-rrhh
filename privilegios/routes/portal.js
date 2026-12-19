@@ -8,13 +8,38 @@ const {
   registrarHistorialVigencia,
 } = require("../db");
 const { enviarCorreoInstitucional } = require("../mailer");
+const { obtenerPermisosRol } = require("./auth");
 
 const CORREO_REMITENTE_CALIDAD = "calidad.rh.hu@gmail.com";
+
+// Autorización por módulo. El router se monta detrás de verificarJWT (index.js), que deja la sesión
+// en req.usuarioSesion. Basta con tener uno de los módulos indicados; con { escritura: true } además
+// se rechazan los roles de solo lectura.
+function exigirModulos(modulos, { escritura = false } = {}) {
+  return async (req, res, next) => {
+    try {
+      const rol = String((req.usuarioSesion && req.usuarioSesion.rol) || "").trim().toUpperCase();
+      if (!rol) return res.status(401).json({ exito: false, mensaje: "Acceso denegado: Sesión no iniciada." });
+      if (rol === "SUPER_ADMIN") return next();
+      const perms = await obtenerPermisosRol(rol);
+      const permitidos = Array.isArray(perms.modulosPermitidos) ? perms.modulosPermitidos : [];
+      if (!modulos.some((m) => permitidos.includes(m))) {
+        return res.status(403).json({ exito: false, mensaje: "Acceso denegado: Su rol (" + rol + ") no tiene permiso en este módulo." });
+      }
+      if (escritura && perms.soloLectura) {
+        return res.status(403).json({ exito: false, mensaje: "Acceso denegado: Su rol es de solo lectura." });
+      }
+      next();
+    } catch (e) {
+      return res.status(403).json({ exito: false, mensaje: "Acceso denegado." });
+    }
+  };
+}
 
 // ============================================================================
 // 1. AUTENTICAR MÉDICO POR FOLIO Y TOKEN DE REFRENDO
 // ============================================================================
-router.post("/autenticar", async (req, res) => {
+router.post("/autenticar", exigirModulos(["portal", "consulta"]), async (req, res) => {
   try {
     const folClean = String(req.body.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
     const tokenClean = String(req.body.token || "").trim().toUpperCase().replace(/\s+/g, "");
@@ -78,7 +103,7 @@ router.post("/autenticar", async (req, res) => {
 // ============================================================================
 // 2. PROCESAR REFRENDO Y CONSUMIR TOKEN
 // ============================================================================
-router.post("/refrendo", async (req, res) => {
+router.post("/refrendo", exigirModulos(["portal"], { escritura: true }), async (req, res) => {
   const client = await pool.connect();
   try {
     const folClean = String(req.body.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
@@ -139,7 +164,7 @@ router.post("/refrendo", async (req, res) => {
 // ============================================================================
 // 3. GENERAR TOKEN INDIVIDUAL PARA MÉDICO
 // ============================================================================
-router.post("/generar-token", async (req, res) => {
+router.post("/generar-token", exigirModulos(["consulta", "portal", "jefaturas"], { escritura: true }), async (req, res) => {
   try {
     const folClean = String(req.body.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
     const creador = req.body.usuarioCreador || CORREO_REMITENTE_CALIDAD;
@@ -227,7 +252,7 @@ async function obtenerMedicosDeServicio(codigoTarget) {
   return medicosFiltrados;
 }
 
-router.get("/servicios-jefaturas", async (req, res) => {
+router.get("/servicios-jefaturas", exigirModulos(["jefaturas"]), async (req, res) => {
   try {
     const dirRes = await pool.query("SELECT * FROM directorio_jefaturas ORDER BY servicio_departamento ASC");
     const listaServicios = [];
@@ -256,7 +281,7 @@ router.get("/servicios-jefaturas", async (req, res) => {
   }
 });
 
-router.get("/medicos-servicio/:codigo", async (req, res) => {
+router.get("/medicos-servicio/:codigo", exigirModulos(["jefaturas"]), async (req, res) => {
   try {
     const medicos = await obtenerMedicosDeServicio(req.params.codigo);
     res.json({ exito: true, total: medicos.length, medicos });
@@ -265,7 +290,7 @@ router.get("/medicos-servicio/:codigo", async (req, res) => {
   }
 });
 
-router.post("/tokens-masivos", async (req, res) => {
+router.post("/tokens-masivos", exigirModulos(["jefaturas"], { escritura: true }), async (req, res) => {
   try {
     const { codigoTarget, usuarioCreador } = req.body;
     const medicos = await obtenerMedicosDeServicio(codigoTarget);
@@ -291,7 +316,7 @@ router.post("/tokens-masivos", async (req, res) => {
   }
 });
 
-router.post("/enviar-reporte-jefatura", async (req, res) => {
+router.post("/enviar-reporte-jefatura", exigirModulos(["jefaturas"], { escritura: true }), async (req, res) => {
   try {
     const { codigoDep, nombreServicio, correoJefeTarget, mensajePersonalizado } = req.body;
     const medicos = await obtenerMedicosDeServicio(codigoDep);

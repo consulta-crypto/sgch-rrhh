@@ -5,7 +5,12 @@ const bcrypt = require("bcryptjs");
 const { pool, registrarEventoAuditoria, registrarCambioExpediente } = require("../db");
 const { enviarCorreoInstitucional } = require("../mailer");
 
-const JWT_SECRET = process.env.JWT_SECRET || "HU_PRIVILEGIOS_SUPER_SECRET_KEY_2026";
+// Sin valor por defecto: un secreto ausente o corto permitiría forjar tokens de sesión.
+const JWT_SECRET = String(process.env.JWT_SECRET || "");
+if (JWT_SECRET.length < 32) {
+  console.error("[auth] FATAL: JWT_SECRET no está definido o tiene menos de 32 caracteres. Defínalo en docker-compose / .env.");
+  process.exit(1);
+}
 const COOKIE_NAME = "hu_priv_token";
 const TRUST_COOKIE = "hu_2fa_trusted";
 
@@ -84,6 +89,15 @@ async function obtenerPermisosRol(rolCodigo) {
   if (r === "COMITE") return { modulosPermitidos: ["consulta", "comite"], soloLectura: false, requiere2FA: true };
   if (r === "CONSULTA_PRO") return { modulosPermitidos: ["consulta", "comite", "invitaciones", "ventanilla", "portal", "jefaturas"], soloLectura: false, requiere2FA: true };
   return { modulosPermitidos: ["consulta", "comite"], soloLectura: r === "CONSULTA", requiere2FA: false };
+}
+
+// Rol válido: registrado en catalogo_roles, o rol departamental DEP-/DEP_ (ver obtenerPermisosRol).
+async function esRolValido(rolCodigo) {
+  const r = String(rolCodigo || "").trim().toUpperCase();
+  if (!r) return false;
+  if (r.startsWith("DEP-") || r.startsWith("DEP_")) return true;
+  const q = await pool.query("SELECT 1 FROM catalogo_roles WHERE UPPER(TRIM(codigo)) = $1 LIMIT 1", [r]);
+  return q.rows.length > 0;
 }
 
 let _cacheEstadoApp = { ts: 0, data: null };
@@ -287,7 +301,12 @@ router.post("/login", async (req, res) => {
       }
 
       if (pinValido) {
-        const rolFinal = String(u.rol || u.area || "SUPER_ADMIN").trim().toUpperCase();
+        // Sin rol válido asignado no hay acceso (nunca se asume SUPER_ADMIN ni se usa el área como rol).
+        const rolFinal = String(u.rol || "").trim().toUpperCase();
+        if (!(await esRolValido(rolFinal))) {
+          await registrarEventoAuditoria("LOGIN_DENEGADO_SIN_ROL", String(u.correo_usuario || correoClean), `Rol no válido: "${rolFinal || "(vacío)"}"`, ipCliente);
+          return res.status(403).json({ autenticado: false, mensaje: "⛔ Su cuenta no tiene un rol válido asignado. Contacte al Administrador." });
+        }
         const areaFinal = String(u.area || "TOTAL").trim().toUpperCase();
         const correoReal = String(u.correo_usuario).toLowerCase().trim();
         const nombreReal = u.nombre_usuario || "Usuario Registrado";
