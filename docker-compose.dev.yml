@@ -33,6 +33,8 @@ services:
       PGDATABASE: ${PORTAL_PGDATABASE:-hu_rrhh_sgc}
       PGUSER: ${PORTAL_PGUSER:-usr_capacitacion}
       PGPASSWORD: ${PORTAL_PGPASSWORD:-dev_password}
+      JWT_SECRET: ${EVAL_JWT_SECRET:-dev_jwt_secret_evaluaciones_sgch_2026}
+      EVAL_API_URL: ${PORTAL_EVAL_API_URL:-http://sgch-evaluaciones-dev:4001}
     ports:
       - "${PORTAL_DEV_PORT:-4100}:${PORTAL_INTERNAL_PORT:-4010}"
     volumes:

@@ -2562,7 +2562,12 @@ app.get('/api/cortes/:lote_id/paquetes', verificarToken, requerirRol('SUPER_ADMI
       ORDER BY p.codigo_area
     `, [loteId]);
 
-    res.json({ corte: lRes.rows[0], paquetes: pRes.rows });
+    // A1: el token del paquete da acceso público a la evaluación del área; solo SUPER_ADMIN lo ve.
+    const esSuperAdmin = req.usuario && req.usuario.rol === 'SUPER_ADMIN';
+    const corte = { ...lRes.rows[0] };
+    const paquetes = pRes.rows.map((p) => (esSuperAdmin ? p : { ...p, token: null }));
+    if (!esSuperAdmin) corte.token = null;
+    res.json({ corte, paquetes });
   } catch (err) {
     console.error('[GET /api/cortes/:lote_id/paquetes]', err);
     res.status(500).json({ error: err.message });
@@ -2606,7 +2611,7 @@ app.get('/api/public/paquete/:token', async (req, res) => {
   try {
     await asegurarTablasSoporte();
     const pRes = await pool.query(`
-      SELECT p.*, l.titulo AS lote_titulo, l.periodo AS lote_periodo, l.activo AS lote_activo,
+      SELECT p.*, l.titulo AS lote_titulo, l.periodo AS lote_periodo, l.activo AS lote_activo, l.estatus AS lote_estatus,
         a.titulo_area, a.jefe_nombre
       FROM paquetes_area_enlaces p
       JOIN lotes_evaluacion l ON l.id = p.lote_id
@@ -2615,7 +2620,7 @@ app.get('/api/public/paquete/:token', async (req, res) => {
     `, [token]);
     if (!pRes.rows.length) return res.status(404).json({ error: 'Enlace de evaluación no válido o inexistente.' });
     const paq = pRes.rows[0];
-    if (!paq.activo || !paq.lote_activo) {
+    if (!paq.activo || !paq.lote_activo || String(paq.lote_estatus || '').trim().toUpperCase() !== 'ABIERTO') {
       return res.status(403).json({ error: 'Este enlace de evaluación se encuentra cerrado o desactivado por Recursos Humanos.' });
     }
 
@@ -2678,13 +2683,69 @@ app.patch('/api/public/paquete/:token/evaluador', async (req, res) => {
   }
 });
 
+// A10: un enlace público solo es utilizable si el paquete y su corte están activos y el corte sigue ABIERTO.
+async function obtenerPaquetePublicoVigente(db, token) {
+  const r = await db.query(
+    `SELECT p.*, l.activo AS lote_activo, l.estatus AS lote_estatus
+     FROM paquetes_area_enlaces p
+     JOIN lotes_evaluacion l ON l.id = p.lote_id
+     WHERE p.token = $1`,
+    [token]
+  );
+  if (!r.rows.length) return { error: 'Enlace no válido o inactivo.' };
+  const paq = r.rows[0];
+  if (!paq.activo || !paq.lote_activo) return { error: 'Enlace no válido o inactivo.' };
+  if (String(paq.lote_estatus || '').trim().toUpperCase() !== 'ABIERTO') {
+    return { error: 'El corte de evaluación está cerrado o expirado.' };
+  }
+  return { paq };
+}
+
+// A10: tras registrar la negativa de firma ante testigos (Política 5.7) el folio queda bloqueado.
+async function folioBloqueadoPorFirma(db, loteId, idEmp) {
+  const r = await db.query(
+    'SELECT negativa_firma FROM evaluaciones_folios WHERE lote_id = $1::text AND id_empleado = $2',
+    [String(loteId), idEmp]
+  );
+  return r.rows.some((f) => f.negativa_firma === true);
+}
+
+// A11: catálogo de actividades evaluables del trabajador (mismas reglas que se muestran al evaluador).
+async function obtenerActividadesPublicas(db, codigoArea, codigoDp) {
+  const actGen = await db.query(
+    `SELECT a.codigo_actividad, a.descripcion, a.estatus_aprobacion, f.codigo_funcion, f.descripcion AS funcion_clave_desc, 'GENERAL' AS alcance
+     FROM dp_actividades a
+     LEFT JOIN dp_funciones f ON f.id = a.funcion_id
+     WHERE a.codigo_dp = $1 AND a.activa = TRUE AND a.estatus_aprobacion = 'APROBADA'
+     ORDER BY a.codigo_actividad, a.id`,
+    [codigoDp]
+  );
+  let actAreaRows = [];
+  try {
+    const actArea = await db.query(
+      `SELECT aa.codigo_actividad, aa.descripcion, aa.estatus_aprobacion,
+              COALESCE(aa.codigo_funcion, f.codigo_funcion) AS codigo_funcion,
+              f.descripcion AS funcion_clave_desc, 'AREA' AS alcance
+       FROM area_dp_actividades aa
+       LEFT JOIN dp_funciones f ON f.id = aa.funcion_id
+       WHERE aa.codigo_area = $1 AND aa.codigo_dp = $2 AND aa.activa = TRUE AND aa.estatus_aprobacion IN ('APROBADA', 'PENDIENTE')
+       ORDER BY aa.codigo_actividad, aa.id`,
+      [codigoArea, codigoDp]
+    );
+    actAreaRows = actArea.rows;
+  } catch (_) {}
+  return [...actGen.rows, ...actAreaRows];
+}
+
+const CALIFICACIONES_VALIDAS = new Set(['S', 'A', 'B', 'C', 'D']);
+
 app.get('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) => {
   const token = String(req.params.token || '').trim();
   const idEmp = String(req.params.id_empleado || '').trim();
   try {
-    const pRes = await pool.query('SELECT * FROM paquetes_area_enlaces WHERE token = $1 AND activo = TRUE', [token]);
-    if (!pRes.rows.length) return res.status(403).json({ error: 'Enlace no válido o inactivo.' });
-    const paq = pRes.rows[0];
+    const vig = await obtenerPaquetePublicoVigente(pool, token);
+    if (vig.error) return res.status(403).json({ error: vig.error });
+    const paq = vig.paq;
 
     const empRes = await pool.query(`
       SELECT e.*, d.titulo_puesto, a.titulo_area
@@ -2700,29 +2761,7 @@ app.get('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) => 
       `SELECT id, codigo_funcion, descripcion FROM dp_funciones WHERE codigo_dp = $1 ORDER BY codigo_funcion, id`,
       [emp.codigo_dp]
     );
-    const actGen = await pool.query(
-      `SELECT a.codigo_actividad, a.descripcion, a.estatus_aprobacion, f.codigo_funcion, f.descripcion AS funcion_clave_desc, 'GENERAL' AS alcance
-       FROM dp_actividades a
-       LEFT JOIN dp_funciones f ON f.id = a.funcion_id
-       WHERE a.codigo_dp = $1 AND a.activa = TRUE AND a.estatus_aprobacion = 'APROBADA'
-       ORDER BY a.codigo_actividad, a.id`,
-      [emp.codigo_dp]
-    );
-    let actAreaRows = [];
-    try {
-      const actArea = await pool.query(
-        `SELECT aa.codigo_actividad, aa.descripcion, aa.estatus_aprobacion,
-                COALESCE(aa.codigo_funcion, f.codigo_funcion) AS codigo_funcion,
-                f.descripcion AS funcion_clave_desc, 'AREA' AS alcance
-         FROM area_dp_actividades aa
-         LEFT JOIN dp_funciones f ON f.id = aa.funcion_id
-         WHERE aa.codigo_area = $1 AND aa.codigo_dp = $2 AND aa.activa = TRUE AND aa.estatus_aprobacion IN ('APROBADA', 'PENDIENTE')
-         ORDER BY aa.codigo_actividad, aa.id`,
-        [paq.codigo_area, emp.codigo_dp]
-      );
-      actAreaRows = actArea.rows;
-    } catch (_) {}
-    const actividades = [...actGen.rows, ...actAreaRows];
+    const actividades = await obtenerActividadesPublicas(pool, paq.codigo_area, emp.codigo_dp);
 
     const detRes = await pool.query(
       `SELECT codigo_actividad, calificacion_habilidades, calificacion_conocimientos, calificacion_resultados, observaciones
@@ -2739,8 +2778,10 @@ app.get('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) => 
       if (fRes.rows.length) folio_actual = fRes.rows[0];
     } catch (_) {}
     const perfilMem = await obtenerPerfilMemoriaEmpleado(pool, emp, paq.codigo_area);
+    const bloqueadoFirma = await folioBloqueadoPorFirma(pool, paq.lote_id, idEmp);
     res.json({
       empleado: emp,
+      bloqueado_firma: bloqueadoFirma,
       folio: folRes.rows[0] || null,
       funciones_clave: funcRes.rows,
       actividades: actividades.map((a) => ({
@@ -2770,12 +2811,12 @@ app.post('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) =>
   try {
     client = await pool.connect();
     await client.query('BEGIN');
-    const pRes = await client.query('SELECT * FROM paquetes_area_enlaces WHERE token = $1 AND activo = TRUE', [token]);
-    if (!pRes.rows.length) {
+    const vig = await obtenerPaquetePublicoVigente(client, token);
+    if (vig.error) {
       try { await client.query('ROLLBACK'); } catch (_) {}
-      return res.status(403).json({ error: 'Enlace no válido o cerrado.' });
+      return res.status(403).json({ error: vig.error });
     }
-    const paq = pRes.rows[0];
+    const paq = vig.paq;
 
     const empRes = await client.query('SELECT id_empleado, persona_id, codigo_dp, codigo_area FROM empleados WHERE id_empleado = $1 AND codigo_area = $2', [idEmp, paq.codigo_area]);
     if (!empRes.rows.length) {
@@ -2784,13 +2825,73 @@ app.post('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) =>
     }
     const emp = empRes.rows[0];
 
+    if (await folioBloqueadoPorFirma(client, paq.lote_id, idEmp)) {
+      try { await client.query('ROLLBACK'); } catch (_) {}
+      return res.status(409).json({ error: 'La evaluación ya tiene registrada la constancia de firma y no puede modificarse.' });
+    }
+
+    // A11: solo actividades asignadas al trabajador, sin duplicados, con calificaciones del catálogo S/A/B/C/D,
+    // y sin omitir ninguna actividad indispensable (evita esquivar el candado de seguridad).
+    const actividadesPermitidas = await obtenerActividadesPublicas(client, paq.codigo_area, emp.codigo_dp);
+    const codigosPermitidos = new Set(actividadesPermitidas.map((a) => String(a.codigo_actividad)));
+    const excluidas = new Set();
+    const perfilBody = req.body && req.body.perfil_actividades;
+    if (Array.isArray(perfilBody) && perfilBody.length) {
+      for (const p of perfilBody) {
+        const cod = String((p && p.codigo_actividad) || '').trim();
+        if (codigosPermitidos.has(cod) && p.incluida === false) excluidas.add(cod);
+      }
+    } else {
+      const perfilMem = await obtenerPerfilMemoriaEmpleado(client, emp, paq.codigo_area);
+      for (const [cod, inc] of Object.entries(perfilMem.mapa)) {
+        if (codigosPermitidos.has(cod) && !inc) excluidas.add(cod);
+      }
+    }
+
+    const evaluacionesLimpias = [];
+    const vistos = new Set();
+    for (const item of evaluaciones) {
+      const cod = String((item && item.codigo_actividad) || '').trim();
+      if (!codigosPermitidos.has(cod)) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        return res.status(400).json({ error: `La actividad "${cod}" no está asignada a este trabajador.` });
+      }
+      if (excluidas.has(cod)) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        return res.status(400).json({ error: `La actividad "${cod}" está marcada como no indispensable y no debe calificarse.` });
+      }
+      if (vistos.has(cod)) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        return res.status(400).json({ error: `La actividad "${cod}" viene duplicada.` });
+      }
+      vistos.add(cod);
+      const cals = ['calificacion_habilidades', 'calificacion_conocimientos', 'calificacion_resultados']
+        .map((k) => String((item && item[k]) || '').trim().toUpperCase());
+      if (!cals.every((c) => CALIFICACIONES_VALIDAS.has(c))) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        return res.status(400).json({ error: `Calificación inválida en "${cod}": solo se admiten S, A, B, C o D.` });
+      }
+      evaluacionesLimpias.push({
+        codigo_actividad: cod,
+        calificacion_habilidades: cals[0],
+        calificacion_conocimientos: cals[1],
+        calificacion_resultados: cals[2],
+        observaciones: String((item && item.observaciones) || '').trim() || null
+      });
+    }
+    const faltantes = [...codigosPermitidos].filter((c) => !excluidas.has(c) && !vistos.has(c));
+    if (faltantes.length) {
+      try { await client.query('ROLLBACK'); } catch (_) {}
+      return res.status(400).json({ error: `Faltan calificar actividades asignadas: ${faltantes.join(', ')}` });
+    }
+
     const nombreEval = String(evaluador_nombre || paq.evaluador_confirmado || paq.jefe_asignado || 'Jefe de Servicio').trim();
     if (evaluador_nombre && !paq.evaluador_confirmado) {
       await client.query('UPDATE paquetes_area_enlaces SET evaluador_confirmado = $1 WHERE id = $2', [nombreEval, paq.id]);
     }
 
     await client.query('DELETE FROM evaluaciones_detalle WHERE lote_id = $1 AND id_empleado = $2', [paq.lote_id, idEmp]);
-    for (const item of evaluaciones) {
+    for (const item of evaluacionesLimpias) {
       await client.query(
         `INSERT INTO evaluaciones_detalle (lote_id, id_empleado, codigo_dp, codigo_actividad, calificacion_habilidades, calificacion_conocimientos, calificacion_resultados, observaciones)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
@@ -2798,18 +2899,18 @@ app.post('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) =>
           paq.lote_id,
           idEmp,
           emp.codigo_dp,
-          String(item.codigo_actividad || '').trim(),
-          String(item.calificacion_habilidades || 'B').trim().toUpperCase(),
-          String(item.calificacion_conocimientos || 'B').trim().toUpperCase(),
-          String(item.calificacion_resultados || 'B').trim().toUpperCase(),
-          String(item.observaciones || '').trim() || null
+          item.codigo_actividad,
+          item.calificacion_habilidades,
+          item.calificacion_conocimientos,
+          item.calificacion_resultados,
+          item.observaciones
         ]
       );
     }
 
     const folExist = await client.query('SELECT folio FROM evaluaciones_folios WHERE lote_id = $1 AND id_empleado = $2', [paq.lote_id, idEmp]);
     let folio = folExist.rows[0] ? folExist.rows[0].folio : `EV-${paq.lote_id}-${paq.codigo_area}-${idEmp}`;
-    const res8020 = calcularResumen8020Backend(evaluaciones, ahv);
+    const res8020 = calcularResumen8020Backend(evaluacionesLimpias, ahv);
     const negFlag = Boolean(negativa_firma);
     const fRetro = fecha_retroalimentacion ? String(fecha_retroalimentacion).slice(0, 10) : null;
     const t1 = testigo1_nombre ? String(testigo1_nombre).trim() : null;
@@ -3254,9 +3355,11 @@ app.get(
           }
 
           const actual = empRes.rows[0];
+          // M1: resolver la tabla igual que el resto de consultas (search_path); current_schema() no es
+          // el esquema de empleados (rrhh_maestro), lo que dejaba empCols vacío y "sets" sin columnas.
           const colsRes = await client.query(
-            `SELECT column_name FROM information_schema.columns
-             WHERE table_schema = current_schema() AND table_name = 'empleados'`
+            `SELECT attname AS column_name FROM pg_attribute
+             WHERE attrelid = 'empleados'::regclass AND attnum > 0 AND NOT attisdropped`
           );
           const empCols = new Set(colsRes.rows.map((r) => r.column_name));
 
@@ -3358,11 +3461,14 @@ app.get(
             return res.json({ ok: true, sin_cambios: true });
           }
 
-          vals.push(idEmp);
-          await client.query(
-            `UPDATE empleados SET ${sets.join(', ')} WHERE id_empleado = $${vals.length}`,
-            vals
-          );
+          // M1: si solo cambia la matrícula no hay columnas que actualizar; evitar "UPDATE ... SET  WHERE".
+          if (sets.length) {
+            vals.push(idEmp);
+            await client.query(
+              `UPDATE empleados SET ${sets.join(', ')} WHERE id_empleado = $${vals.length}`,
+              vals
+            );
+          }
 
           if (nuevoIdLimpio && nuevoIdLimpio !== idEmp) {
             const actUpd = (await client.query('SELECT * FROM empleados WHERE id_empleado = $1', [idEmp])).rows[0];

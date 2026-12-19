@@ -1,5 +1,6 @@
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
+const crypto = require('crypto');
 const express = require('express');
 const { Pool } = require('pg');
 
@@ -16,6 +17,79 @@ const pool = new Pool({
 
 app.use(express.json({ limit: '1mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
+
+// --- C5: autenticación JWT compartida con el módulo de Evaluaciones ---
+// El token lo emite Evaluaciones (/api/auth/login) firmado con el mismo JWT_SECRET (HS256).
+const JWT_SECRET = process.env.JWT_SECRET || '';
+const EVAL_API_URL = String(process.env.EVAL_API_URL || '').replace(/\/+$/, '');
+const ROLES_PORTAL = new Set(['SUPER_ADMIN', 'CONSULTA_RRHH']);
+
+function verificarJwtHS256(token, secret) {
+  const partes = String(token || '').split('.');
+  if (partes.length !== 3) throw new Error('Formato de token inválido');
+  const [h, p, firma] = partes;
+  const header = JSON.parse(Buffer.from(h, 'base64url').toString('utf8'));
+  if (!header || header.alg !== 'HS256') throw new Error('Algoritmo no permitido');
+  const esperada = crypto.createHmac('sha256', secret).update(`${h}.${p}`).digest();
+  const recibida = Buffer.from(firma, 'base64url');
+  if (recibida.length !== esperada.length || !crypto.timingSafeEqual(recibida, esperada)) {
+    throw new Error('Firma inválida');
+  }
+  const payload = JSON.parse(Buffer.from(p, 'base64url').toString('utf8'));
+  const ahora = Math.floor(Date.now() / 1000);
+  if (typeof payload.exp !== 'number' || payload.exp <= ahora) throw new Error('Token expirado');
+  if (typeof payload.nbf === 'number' && payload.nbf > ahora) throw new Error('Token aún no válido');
+  return payload;
+}
+
+function requerirSesion(req, res, next) {
+  if (!JWT_SECRET) {
+    return res.status(503).json({ ok: false, error: 'Portal sin JWT_SECRET configurado' });
+  }
+  const m = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || '');
+  if (!m) return res.status(401).json({ ok: false, error: 'Sesión requerida' });
+  let payload;
+  try {
+    payload = verificarJwtHS256(m[1], JWT_SECRET);
+  } catch (_) {
+    return res.status(401).json({ ok: false, error: 'Token inválido o expirado' });
+  }
+  if (!payload.username || !ROLES_PORTAL.has(payload.rol)) {
+    return res.status(403).json({ ok: false, error: 'No tienes permisos para consultar expedientes' });
+  }
+  req.usuario = { id: payload.id, username: String(payload.username), rol: payload.rol };
+  next();
+}
+
+app.post('/api/auth/login', async (req, res) => {
+  if (!EVAL_API_URL || !JWT_SECRET) {
+    return res.status(503).json({ ok: false, error: 'Inicio de sesión no configurado en el portal' });
+  }
+  const body = req.body || {};
+  try {
+    const r = await fetch(`${EVAL_API_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: String(body.username || ''), password: String(body.password || '') }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const status = (r.status === 400 || r.status === 401) ? r.status : 502;
+      return res.status(status).json({ ok: false, error: d.error || 'No se pudo iniciar sesión' });
+    }
+    if (!d.token || !d.usuario || !ROLES_PORTAL.has(d.usuario.rol)) {
+      return res.status(403).json({ ok: false, error: 'Tu rol no tiene acceso al portal de expedientes' });
+    }
+    res.json({ ok: true, token: d.token, usuario: d.usuario });
+  } catch (err) {
+    console.error('Error /api/auth/login:', err);
+    res.status(502).json({ ok: false, error: 'Servicio de autenticación no disponible' });
+  }
+});
+
+// Todo /api (salvo el login anterior) exige sesión válida.
+app.use('/api', requerirSesion);
 
 function normalizarTermino(raw) {
   return String(raw || '').trim().replace(/^#/, '');
@@ -323,8 +397,9 @@ app.get('/api/expediente/:identificador', async (req, res) => {
 
 app.patch('/api/expediente/:idEmpleado/ubicacion', async (req, res) => {
   const idEmp = normalizarTermino(req.params.idEmpleado);
-  const ubicacion = String(req.body.ubicacion_expediente || '').trim();
-  const usuario = String(req.body.usuario || 'SGC_PORTAL').trim() || 'SGC_PORTAL';
+  const ubicacion = String((req.body && req.body.ubicacion_expediente) || '').trim();
+  // C5: el usuario de auditoría sale del JWT autenticado, nunca del body.
+  const usuario = req.usuario.username;
   if (!idEmp) return res.status(400).json({ ok: false, error: 'Matrícula inválida' });
 
   let client;
