@@ -1101,7 +1101,8 @@
     const btn = document.getElementById(id);
     if (btn) btn.classList.toggle('active', tab === k);
   });
-  if (tab === 'evaluacion' && getToken()) { cargarLotes(); cargarEvaluacionEmpleado(); cargarCorteFirmas(); }
+  // cargarLotes/cargarCorteFirmas nunca existieron: el lote lo elige el backend en /api/empleados/:id/evaluacion.
+  if (tab === 'evaluacion' && getToken()) { cargarEvaluacionEmpleado(); }
   if (tab === 'directorio' && getToken()) { cargarDirectorioArea(true); }
   if (tab === 'servicios' && getToken()) { cargarDirectorioServicios(); }
   if (tab === 'paquetes' && getToken()) { cargarListaCortes(); }
