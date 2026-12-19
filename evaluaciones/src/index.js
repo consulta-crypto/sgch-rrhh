@@ -2623,7 +2623,7 @@ app.get('/api/public/paquete/:token', async (req, res) => {
       SELECT p.*, l.titulo AS lote_titulo, l.periodo AS lote_periodo, l.activo AS lote_activo, l.estatus AS lote_estatus,
         a.titulo_area, a.jefe_nombre
       FROM paquetes_area_enlaces p
-      JOIN lotes_evaluacion l ON l.id = p.lote_id
+      JOIN lotes_evaluacion l ON l.id::text = p.lote_id::text
       LEFT JOIN areas a ON a.codigo_area = p.codigo_area
       WHERE p.token = $1
     `, [token]);
@@ -2699,7 +2699,7 @@ async function obtenerPaquetePublicoVigente(db, token) {
   const r = await db.query(
     `SELECT p.*, l.activo AS lote_activo, l.estatus AS lote_estatus
      FROM paquetes_area_enlaces p
-     JOIN lotes_evaluacion l ON l.id = p.lote_id
+     JOIN lotes_evaluacion l ON l.id::text = p.lote_id::text
      WHERE p.token = $1`,
     [token]
   );
