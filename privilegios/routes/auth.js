@@ -5,6 +5,7 @@ const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
 const { pool, registrarEventoAuditoria, registrarCambioExpediente } = require("../db");
 const { enviarCorreoInstitucional } = require("../mailer");
+const { escaparHtml } = require("../lib/html");
 const { esCorreoValido } = require("../lib/validacion");
 const sesiones = require("../lib/sesiones");
 
@@ -198,7 +199,7 @@ async function autenticarPeticion(req) {
 // Aviso por correo de cambio/restablecimiento de PIN (nunca incluye el PIN). No interrumpe la operación.
 async function notificarCambioPin(correo, nombre, origen) {
   const fecha = new Date().toLocaleString("es-MX", { timeZone: "America/Monterrey", dateStyle: "long", timeStyle: "short" });
-  const esc = (t) => String(t || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const esc = escaparHtml;
   try {
     await enviarCorreoInstitucional(
       correo,
@@ -558,7 +559,7 @@ router.post("/recuperar-solicitar", async (req, res) => {
         correoClean,
         "Recuperación de clave de acceso - Sistema de Privilegios",
         `<h3 style="color:#0d6efd;">Restablecimiento de Clave</h3>
-         <p>Hola <strong>${u.nombre_usuario}</strong>,</p>
+         <p>Hola <strong>${escaparHtml(u.nombre_usuario)}</strong>,</p>
          <p>CÓDIGO DE RECUPERACIÓN (Válido por 10 min):</p>
          <h2 style="letter-spacing:6px;color:#664d03;font-family:monospace;">${codigo}</h2>`
       );

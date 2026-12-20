@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const { enviarCorreoInstitucional } = require("../mailer");
+const { escaparHtml } = require("../lib/html");
 const express = require("express");
 const router = express.Router();
 const { pool, registrarCambioExpediente, registrarEventoAuditoria: registrarEventoAcceso } = require("../db");
@@ -750,12 +751,12 @@ router.post("/:folio/renovar-certificado", permEscrituraExpedientes, validarCuer
         const asuntoConfirmacion = "Confirmación de Actualización de Certificado - Hospital Universitario";
         const htmlConfirmacion = `
           <h3 style="color: #198754; margin-top: 0;">Actualización Exitosa</h3>
-          <p>Estimado(a) Dr(a). <strong>${nombreMed}</strong>,</p>
+          <p>Estimado(a) Dr(a). <strong>${escaparHtml(nombreMed)}</strong>,</p>
           <p>Le informamos que su Certificado de Especialidad ha sido actualizado correctamente en nuestro sistema institucional.</p>
           <div style="background-color: #f8f9fa; border-left: 4px solid #198754; padding: 15px; margin: 20px 0;">
             <strong style="color: #198754;">Nuevas fechas de vigencia registradas:</strong><br>
-            Inicio: <strong>${inicioClean || "N/A"}</strong><br>
-            Vencimiento: <strong>${finClean || "N/A"}</strong>
+            Inicio: <strong>${escaparHtml(inicioClean || "N/A")}</strong><br>
+            Vencimiento: <strong>${escaparHtml(finClean || "N/A")}</strong>
           </div>
           <div style="background-color: #fff3cd; border-left: 4px solid #ffc107; padding: 15px; margin: 20px 0; color: #664d03;">
             <strong>Recordatorio Importante:</strong><br>
@@ -817,7 +818,7 @@ router.post("/:folio/recordatorio-certificado", permEscrituraExpedientes, valida
 
     const htmlBody = `
       <div style="border-top: 5px solid ${colorAlerta}; padding-top: 10px;">
-        <p>Estimado(a) Dr(a). <strong>${nombre}</strong>,</p>
+        <p>Estimado(a) Dr(a). <strong>${escaparHtml(nombre)}</strong>,</p>
         <p>${mensajePrincipal}</p>
         <p>Con el propósito de mantener actualizado su expediente médico y dar cumplimiento a la normatividad institucional, le agradecemos enviar su certificación renovada en formato <strong>PDF legible</strong> al correo <strong>calidad.rh.hu@gmail.com</strong>.</p>
         <div style="background-color: #f8f9fa; border-left: 4px solid ${colorAlerta}; padding: 15px; margin: 20px 0;">
@@ -1231,13 +1232,8 @@ router.get("/historial/correos", permAuditoria, async (req, res) => {
 // ============================================================================
 const cacheFichasPDF = new Map();
 
-function escaparHtmlPDF(str) {
-  return str == null ? "" : String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
+// Escape completo (incluye comilla simple) compartido con el resto del servidor (lib/html.js).
+const escaparHtmlPDF = escaparHtml;
 
 router.post("/pdf/ficha-individual", async (req, res) => {
   try {

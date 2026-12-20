@@ -1,8 +1,6 @@
 const express = require("express");
-const cors = require("cors");
 const fs = require("fs");
 const path = require("path");
-const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
 require("dotenv").config();
 
@@ -10,6 +8,8 @@ const { pool } = require("./db");
 const { router: authRouter, autenticarPeticion, limpiarCookieSesion, consultarEstadoSistema, esPeticionExterna } = require("./routes/auth");
 const { revocarSesion } = require("./lib/sesiones");
 const { exigirPermiso, operadorDe, registrarBitacoraAuditoria, registrarEventoSeguridad } = require("./lib/autorizacion");
+const { corsListaBlanca, crearProteccionCsrf, cabecerasSeguridad } = require("./lib/seguridadWeb");
+const { escaparHtml } = require("./lib/html");
 const medicosRouter = require("./routes/medicos");
 const comiteRouter = require("./routes/comite");
 const preregistroRouter = require("./routes/preregistro");
@@ -33,8 +33,33 @@ function resolverTrustProxy(valor) {
   return v.split(",").map((s) => s.trim()).filter(Boolean);
 }
 app.set("trust proxy", resolverTrustProxy(process.env.TRUST_PROXY));
-app.use(helmet({ contentSecurityPolicy: false, crossOriginOpenerPolicy: false }));
-app.use(cors());
+app.disable("x-powered-by");
+// Cabeceras de seguridad + CSP Report-Only, CORS con lista blanca (ALLOWED_ORIGINS) y CSRF por
+// Origin/Referer en POST/PUT/PATCH/DELETE (lib/seguridadWeb.js). El CSRF va antes de los parsers de cuerpo,
+// del rate limiting y de las rutas: una petición de origen ajeno no llega a procesarse.
+app.use(cabecerasSeguridad);
+app.use(corsListaBlanca);
+app.use(crearProteccionCsrf(registrarEventoSeguridad));
+
+// Informes de la CSP Report-Only. Solo se registran en el log del contenedor (no en bitácora) y con límite
+// por IP, para que nadie pueda inundar nada con informes falsos.
+app.post(
+  "/api/csp-report",
+  rateLimit({ windowMs: 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false, handler: (req, res) => res.status(204).end() }),
+  express.json({ type: ["application/csp-report", "application/reports+json", "application/json"], limit: "16kb" }),
+  (req, res) => {
+    const cuerpo = req.body || {};
+    const informes = Array.isArray(cuerpo) ? cuerpo.map((r) => r && r.body) : [cuerpo["csp-report"] || cuerpo];
+    for (const r of informes.filter(Boolean).slice(0, 5)) {
+      const campo = (a, b) => String(r[a] || r[b] || "").slice(0, 200);
+      console.warn(
+        `[csp-report] directiva=${campo("violated-directive", "effectiveDirective")} bloqueado=${campo("blocked-uri", "blockedURL")} ` +
+          `documento=${campo("document-uri", "documentURL")} origen=${campo("source-file", "sourceFile")}:${campo("line-number", "lineNumber")}`
+      );
+    }
+    res.status(204).end();
+  }
+);
 // Límite del cuerpo (Controles 6 y 18): 1 MB por defecto. Solo las rutas que reciben archivos en Base64
 // tienen un límite mayor (Base64 ocupa ~4/3 del binario):
 //   - un archivo de hasta 20 MB (lib/subidas.js) -> 30 MB de cuerpo
@@ -51,7 +76,6 @@ const LIMITES_CUERPO_POR_RUTA = [
   { re: /^\/api\/medicos\/pdf\/listado$/, limite: "5mb" },
 ];
 const parsersJson = new Map();
-const parsersUrlencoded = new Map();
 function parserPara(mapa, crear, limite) {
   if (!mapa.has(limite)) mapa.set(limite, crear(limite));
   return mapa.get(limite);
@@ -61,10 +85,9 @@ function limiteCuerpoDe(req) {
   const regla = LIMITES_CUERPO_POR_RUTA.find((r) => r.re.test(ruta));
   return regla ? regla.limite : LIMITE_CUERPO_DEFECTO;
 }
+// Solo JSON: ninguna vista envía formularios application/x-www-form-urlencoded (todos usan fetch con JSON),
+// así que express.urlencoded se retiró para no aceptar cuerpos de un <form> HTML simple de otro sitio.
 app.use((req, res, next) => parserPara(parsersJson, (limit) => express.json({ limit }), limiteCuerpoDe(req))(req, res, next));
-app.use((req, res, next) =>
-  parserPara(parsersUrlencoded, (limit) => express.urlencoded({ extended: true, limit }), limiteCuerpoDe(req))(req, res, next)
-);
 
 // Respuesta 429 del rate limiter: se registra en bitacora_accesos solo la PRIMERA petición rechazada de
 // cada ventana (req.rateLimit.used === limit + 1), para no inundar la bitácora durante un ataque.
@@ -180,7 +203,9 @@ function renderizarVistaGAS(nombreArchivo) {
     iteraciones++;
   }
 
-  const scriptsInyectados = '  <script src="/api-bridge.js"></script>\n  <script src="/auth-2fa-ui.js"></script>\n</head>';
+  // acciones-ui.js primero: define escHTML/attrAccion que usan los scripts de las vistas.
+  const scriptsInyectados =
+    '  <script src="/acciones-ui.js"></script>\n  <script src="/api-bridge.js"></script>\n  <script src="/auth-2fa-ui.js"></script>\n</head>';
   if (html.includes("</head>")) {
     html = html.replace("</head>", scriptsInyectados);
   }
@@ -235,12 +260,16 @@ app.get("/expedientes/:carpeta", verificarJWT, exigirLecturaExpedientes, (req, r
   const archivos = listarArchivos(rutaCarpeta);
   registrarBitacoraAuditoria("LISTADO_EXPEDIENTE", operadorDe(req), `Carpeta: ${carpetaSeguro} (${archivos.length} archivos)`);
   const filas = archivos.length
-    ? archivos.map((a) => `<li><a href="${a.url}" target="_blank">📄 ${a.nombre}</a></li>`).join("")
+    ? archivos
+        .map((a) => `<li><a href="${escaparHtml(a.url)}" target="_blank" rel="noopener">📄 ${escaparHtml(a.nombre)}</a></li>`)
+        .join("")
     : "<li><em>Esta carpeta aún no contiene documentos PDF.</em></li>";
 
-  res.send(`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>${carpetaSeguro}</title>
+  // Nombres de carpeta y archivo escapados: pueden venir de datos del médico (nombre con caracteres especiales).
+  const carpetaHtml = escaparHtml(carpetaSeguro);
+  res.send(`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>${carpetaHtml}</title>
     <style>body{font-family:sans-serif;background:#f4f6f9;padding:30px;} .box{max-width:750px;margin:auto;background:#fff;padding:25px;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.08);} li{padding:8px 0;border-bottom:1px solid #eee;} a{text-decoration:none;color:#0d6efd;font-weight:bold;}</style>
-    </head><body><div class="box"><h3>📂 Expediente Digital: ${carpetaSeguro}</h3><ul>${filas}</ul></div></body></html>`);
+    </head><body><div class="box"><h3>📂 Expediente Digital: ${carpetaHtml}</h3><ul>${filas}</ul></div></body></html>`);
 });
 
 function registrarDescargaExpediente(req, res, next) {

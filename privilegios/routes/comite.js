@@ -8,6 +8,7 @@ const {
   registrarHistorialVigencia,
 } = require("../db");
 const { operadorDe } = require("../lib/autorizacion");
+const { escaparHtml } = require("../lib/html");
 const { validarCuerpo, LIMITES } = require("../lib/validacion");
 
 const R_FECHA = (etiqueta, requerido = false) => ({ tipo: "fechaFlexible", etiqueta, requerido });
@@ -543,7 +544,8 @@ router.get("/orden-dia", async (req, res) => {
 
     const generarTabla = (titulo, lista) => {
       if (!lista || lista.length === 0) return "";
-      let t = `<div class="sec-title">${titulo} (${lista.length} especialistas)</div>`;
+      const e = escaparHtml;
+      let t = `<div class="sec-title">${e(titulo)} (${lista.length} especialistas)</div>`;
       t += `<table><thead><tr>
         <th style="width:7%; text-align:center;">FOLIO</th>
         <th style="width:23%">NOMBRE DE ESPECIALISTA</th>
@@ -554,13 +556,13 @@ router.get("/orden-dia", async (req, res) => {
       lista.forEach((m) => {
         const esEsp = m.observaciones.includes("CASO ESPECIAL");
         const nota = esEsp ? (m.observaciones.match(/\[⭐\s*CASO ESPECIAL:(.*?)\]/) || [])[1] || "" : "";
-        const tag = esEsp ? `<br><span class="badge-es">★ ${nota}</span>` : "";
+        const tag = esEsp ? `<br><span class="badge-es">★ ${e(nota)}</span>` : "";
         t += `<tr>
-          <td style="text-align:center;"><strong>${m.folio}</strong></td>
-          <td><strong>${m.nombreCompleto}</strong>${tag}</td>
-          <td>${m.dpmListText || "N/A"}</td>
-          <td>${m.depListText || ""}</td>
-          <td>${m.especialidadSolicitada || "N/A"}</td>
+          <td style="text-align:center;"><strong>${e(m.folio)}</strong></td>
+          <td><strong>${e(m.nombreCompleto)}</strong>${tag}</td>
+          <td>${e(m.dpmListText || "N/A")}</td>
+          <td>${e(m.depListText || "")}</td>
+          <td>${e(m.especialidadSolicitada || "N/A")}</td>
         </tr>`;
       });
       t += "</tbody></table>";
@@ -568,7 +570,7 @@ router.get("/orden-dia", async (req, res) => {
     };
 
     const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
-      <title>Orden del Día - Sesión ${data.fechaSesion}</title>
+      <title>Orden del Día - Sesión ${escaparHtml(data.fechaSesion)}</title>
       <style>
         body { font-family: Helvetica, Arial, sans-serif; font-size: 11px; color: #000; margin: 20px; }
         h2 { color: #0d6efd; margin: 0 0 4px 0; }
@@ -584,7 +586,7 @@ router.get("/orden-dia", async (req, res) => {
         <button onclick="window.print()" style="padding: 8px 16px; background: #0d6efd; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-weight: bold;">🖨️ Imprimir / Guardar PDF</button>
       </div>
       <h2>Comité de Credenciales y Privilegios</h2>
-      <h3>Orden del Día — Sesión Programada: ${data.fechaSesion}</h3>
+      <h3>Orden del Día — Sesión Programada: ${escaparHtml(data.fechaSesion)}</h3>
       <div style="border-bottom: 2px solid #000; margin-bottom: 15px;"></div>
       ${generarTabla("1. Cuerpo Médico (Internos) — Nuevo Ingreso", L.intNuevos)}
       ${generarTabla("2. Especialistas Externos — Nuevo Ingreso", L.extNuevos)}

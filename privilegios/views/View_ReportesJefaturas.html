@@ -172,11 +172,11 @@
           tbody.innerHTML = html;
         } else {
           badgeTotal.textContent = '0 Especialistas';
-          tbody.innerHTML = '<tr><td colspan="5" class="text-center py-5 text-muted">No se encontraron médicos vinculados al código ' + codDpm + ' en el Padrón.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="5" class="text-center py-5 text-muted">No se encontraron médicos vinculados al código ' + escapeHTML(codDpm) + ' en el Padrón.</td></tr>';
         }
       })
       .withFailureHandler(function(err) {
-        tbody.innerHTML = '<tr><td colspan="5" class="text-center py-5 text-danger">Error de lectura: ' + err.message + '</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="5" class="text-center py-5 text-danger">Error de lectura: ' + escapeHTML(err.message) + '</td></tr>';
       })
       .obtenerMedicosPorServicioConTokens(codDpm);
   };
@@ -223,7 +223,7 @@
 
     Swal.fire({
       title: '¿Enviar Padrón y Claves Oficiales?',
-      html: 'Se enviará el informe masivo del <strong>' + nomServicio + '</strong> al Titular mediante el correo:<br><strong class="text-primary fs-5 mt-2 d-block">' + correoJefe + '</strong>',
+      html: 'Se enviará el informe masivo del <strong>' + escapeHTML(nomServicio) + '</strong> al Titular mediante el correo:<br><strong class="text-primary fs-5 mt-2 d-block">' + escapeHTML(correoJefe) + '</strong>',
       icon: 'mail',
       showCancelButton: true,
       confirmButtonColor: '#198754',

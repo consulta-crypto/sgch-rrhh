@@ -230,7 +230,7 @@
             '<span class="badge bg-secondary font-monospace me-2">' + window.escapeHtmlInv(s.depId) + '</span>' +
             '<span class="fw-semibold text-dark">' + window.escapeHtmlInv(s.dpmNombre) + '</span>' +
           '</div>' +
-          '<button type="button" class="btn btn-sm ' + (enPaquete ? 'btn-success' : 'btn-outline-primary') + ' fw-bold text-nowrap" onclick="window.toggleDpmPaqueteInv(\'' + window.escapeHtmlInv(s.depId) + '\')">' +
+          '<button type="button" class="btn btn-sm ' + (enPaquete ? 'btn-success' : 'btn-outline-primary') + ' fw-bold text-nowrap" ' + window.attrAccion('toggleDpmPaqueteInv', s.depId) + '>' +
             (enPaquete ? '<i class="bi bi-check2"></i> Agregado' : '<i class="bi bi-plus-lg"></i> Agregar') +
           '</button>' +
         '</div>';
@@ -283,7 +283,7 @@
             '<span class="badge bg-primary font-monospace me-1">' + window.escapeHtmlInv(s.depId) + '</span> ' +
             '<span class="fw-semibold text-dark">' + window.escapeHtmlInv(s.dpmNombre) + '</span>' +
           '</div>' +
-          '<button type="button" class="btn btn-sm btn-link text-danger p-0" onclick="window.toggleDpmPaqueteInv(\'' + window.escapeHtmlInv(s.depId) + '\')" title="Quitar área">' +
+          '<button type="button" class="btn btn-sm btn-link text-danger p-0" ' + window.attrAccion('toggleDpmPaqueteInv', s.depId) + ' title="Quitar área">' +
             '<i class="bi bi-x-circle-fill fs-6"></i>' +
           '</button>' +
         '</div>';
@@ -334,13 +334,13 @@
             <div class="mt-2 pt-2 border-top border-success border-opacity-25">
               <div class="mb-1"><strong>Clave de acceso:</strong> <span class="badge bg-dark font-monospace">${res.token}</span> · <span class="badge bg-primary">${window.escapeHtmlInv(dpmSeleccionados.join(', '))}</span></div>
               <div class="input-group input-group-sm">
-                <input type="text" class="form-control font-monospace bg-white" value="${urlMagica}" readonly>
-                <button type="button" class="btn btn-outline-primary fw-bold" data-url="${urlMagica}" onclick="window.copiarTextoInvitacion(this.getAttribute('data-url'), this)">
+                <input type="text" class="form-control font-monospace bg-white" value="${window.escapeHtmlInv(urlMagica)}" readonly>
+                <button type="button" class="btn btn-outline-primary fw-bold" data-url="${window.escapeHtmlInv(urlMagica)}" onclick="window.copiarTextoInvitacion(this.getAttribute('data-url'), this)">
                   <i class="bi bi-clipboard me-1"></i> Copiar Enlace
                 </button>
               </div>
             </div>` : '';
-          window.mostrarAlertaInv('<strong>' + res.mensaje + '</strong>' + extraHtml, 'success', 'bi-check-circle-fill');
+          window.mostrarAlertaInv('<strong>' + window.escapeHtmlInv(res.mensaje) + '</strong>' + extraHtml, 'success', 'bi-check-circle-fill');
           document.getElementById('inputCorreoInvitacion').value = '';
           window.vaciarPaqueteDpmInv();
           window.cargarHistorialInvitaciones();
@@ -383,7 +383,7 @@
             ? `<button class="btn btn-sm btn-outline-success me-1" data-dpms="${window.escapeHtmlInv(dpmsRaw)}" onclick="window.cargarDpmDesdeHistorialInv(this.getAttribute('data-dpms'))" title="Cargar estos privilegios (DPM) en el paquete"><i class="bi bi-box-arrow-in-up"></i></button>`
             : '';
           const btnCopiar = !item.usado
-            ? `<button class="btn btn-sm btn-outline-primary me-1" data-url="${url}" onclick="window.copiarTextoInvitacion(this.getAttribute('data-url'), this)" title="Copiar enlace mágico"><i class="bi bi-link-45deg"></i> Enlace</button>`
+            ? `<button class="btn btn-sm btn-outline-primary me-1" data-url="${window.escapeHtmlInv(url)}" onclick="window.copiarTextoInvitacion(this.getAttribute('data-url'), this)" title="Copiar enlace mágico"><i class="bi bi-link-45deg"></i> Enlace</button>`
             : '';
           return `<tr>
             <td class="fw-semibold">${window.escapeHtmlInv(item.correo_asignado || '-')}</td>
@@ -393,7 +393,7 @@
             <td class="text-center text-nowrap">
               ${btnReutilizar}
               ${btnCopiar}
-              <button class="btn btn-sm btn-outline-danger" data-id="${item.id !== null && item.id !== undefined ? item.id : item.clave}" onclick="window.eliminarInvitacion(this.getAttribute('data-id'))" title="Eliminar invitación"><i class="bi bi-trash"></i></button>
+              <button class="btn btn-sm btn-outline-danger" data-id="${window.escapeHtmlInv(item.id !== null && item.id !== undefined ? item.id : item.clave)}" onclick="window.eliminarInvitacion(this.getAttribute('data-id'))" title="Eliminar invitación"><i class="bi bi-trash"></i></button>
             </td>
           </tr>`;
         }).join('');

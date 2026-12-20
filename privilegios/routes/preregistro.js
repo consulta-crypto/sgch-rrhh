@@ -10,6 +10,7 @@ const {
   registrarEventoAuditoria,
 } = require("../db");
 const { enviarCorreoInstitucional } = require("../mailer");
+const { escaparHtml } = require("../lib/html");
 const {
   validarFolio,
   sanitizarNombreBase,
@@ -244,15 +245,15 @@ router.post("/invitaciones", validarCuerpo({
     const cuerpoHtml = `
       <p>Estimado/a Especialista,</p>
       <p>Se ha generado una invitación para que inicie su proceso de solicitud de privilegios médicos en nuestra institución.</p>
-      <p>Se le ha habilitado el acceso exclusivamente a los departamentos correspondientes a su perfil. Haga clic en el siguiente enlace seguro para acceder a su formulario personalizado (o ingrese la clave <strong>${tokenGenerado}</strong>):</p>
+      <p>Se le ha habilitado el acceso exclusivamente a los departamentos correspondientes a su perfil. Haga clic en el siguiente enlace seguro para acceder a su formulario personalizado (o ingrese la clave <strong>${escaparHtml(tokenGenerado)}</strong>):</p>
       <div style="text-align: center; margin: 28px 0;">
-        <a href="${enlaceMagico}" style="background-color: #198754; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; font-weight: bold; font-size: 15px;">Acceder al Portal de Registro</a>
+        <a href="${escaparHtml(enlaceMagico)}" style="background-color: #198754; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; font-weight: bold; font-size: 15px;">Acceder al Portal de Registro</a>
       </div>
       <div style="text-align: center; margin: 16px 0 24px 0;">
         <p style="font-size: 13px; color: #555; margin-bottom: 10px;">Antes de comenzar, puede consultar la guía paso a paso para completar su solicitud:</p>
         <a href="https://drive.google.com/file/d/1BgCLw-18qlf7wh1kF77mgSrbs_R8lML0/view?usp=drive_link" target="_blank" style="background-color: #0d6efd; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px; font-weight: bold; font-size: 14px;">Ver Instructivo de Pre-Registro</a>
       </div>
-      <p style="font-size: 12px; color: #777;">* Este enlace es de un solo uso y está vinculado exclusivamente a la cuenta: ${correoDoctor}</p>
+      <p style="font-size: 12px; color: #777;">* Este enlace es de un solo uso y está vinculado exclusivamente a la cuenta: ${escaparHtml(correoDoctor)}</p>
     `;
 
     await enviarCorreoInstitucional(correoDoctor, asunto, cuerpoHtml);
@@ -405,13 +406,13 @@ router.post("/guardar", validarPreregistroPublico, async (req, res) => {
 
         if (!agrupacionDeptos[deptoNom]) agrupacionDeptos[deptoNom] = {};
         if (!agrupacionDeptos[deptoNom][subCatNom]) agrupacionDeptos[deptoNom][subCatNom] = [];
-        agrupacionDeptos[deptoNom][subCatNom].push(`<strong>${codPriv}</strong> - ${nomP}`);
+        agrupacionDeptos[deptoNom][subCatNom].push(`<strong>${escaparHtml(codPriv)}</strong> - ${escaparHtml(nomP)}`);
       });
 
       for (const depKey in agrupacionDeptos) {
-        htmlListaPrivilegios += `<div style="margin-top: 15px; margin-bottom: 8px; background-color: #0d6efd; color: white; padding: 6px 10px; border-radius: 4px; font-weight: bold; font-size: 13px; text-transform: uppercase;">${depKey}</div>`;
+        htmlListaPrivilegios += `<div style="margin-top: 15px; margin-bottom: 8px; background-color: #0d6efd; color: white; padding: 6px 10px; border-radius: 4px; font-weight: bold; font-size: 13px; text-transform: uppercase;">${escaparHtml(depKey)}</div>`;
         for (const subKey in agrupacionDeptos[depKey]) {
-          htmlListaPrivilegios += `<h4 style="margin: 10px 0 4px 10px; color: #495057; font-size: 12px; border-bottom: 1px dashed #bbb; padding-bottom: 2px;">${subKey}</h4><ul style="margin: 0 0 10px 10px; padding-left: 20px; font-size: 12px; color: #444;">`;
+          htmlListaPrivilegios += `<h4 style="margin: 10px 0 4px 10px; color: #495057; font-size: 12px; border-bottom: 1px dashed #bbb; padding-bottom: 2px;">${escaparHtml(subKey)}</h4><ul style="margin: 0 0 10px 10px; padding-left: 20px; font-size: 12px; color: #444;">`;
           agrupacionDeptos[depKey][subKey].forEach((item) => {
             htmlListaPrivilegios += `<li style="margin-bottom: 3px;">${item}</li>`;
           });
@@ -544,12 +545,12 @@ router.post("/guardar", validarPreregistroPublico, async (req, res) => {
       try {
         const htmlMedico = `
           <h3 style="color: #198754; margin-top: 0;">¡Pre-Registro Exitoso!</h3>
-          <p>Estimado(a) Dr(a). <strong>${p.nombres} ${p.apePat}</strong>,</p>
+          <p>Estimado(a) Dr(a). <strong>${escaparHtml(p.nombres)} ${escaparHtml(p.apePat)}</strong>,</p>
           <p>Su solicitud como candidato a privilegios médicos ha sido registrada correctamente en el sistema.</p>
-          <p><strong>Folio Asignado:</strong> <span style="font-size: 16px; font-weight: bold; color: #0d6efd;">${folioGenerado}</span></p>
+          <p><strong>Folio Asignado:</strong> <span style="font-size: 16px; font-weight: bold; color: #0d6efd;">${escaparHtml(folioGenerado)}</span></p>
           <div style="background-color: #f8f9fa; border-left: 4px solid #0d6efd; padding: 15px; margin: 20px 0;">
             <strong style="color: #0d6efd;">Título de Privilegios Solicitados:</strong><br>
-            <span style="font-weight: bold; text-transform: uppercase;">${p.privSolicitadosCarta}</span><br><br>
+            <span style="font-weight: bold; text-transform: uppercase;">${escaparHtml(p.privSolicitadosCarta)}</span><br><br>
             <strong style="color: #0d6efd;">Detalle de Procedimientos por Servicio Clínico:</strong>
             ${htmlListaPrivilegios}
           </div>
@@ -567,14 +568,14 @@ router.post("/guardar", validarPreregistroPublico, async (req, res) => {
       const htmlAdmin = `
         <h3 style="color: #0d6efd; margin-top: 0;">Aviso de Nuevo Pre-Registro</h3>
         <ul style="line-height: 1.6;">
-          <li><strong>Folio:</strong> ${folioGenerado}</li>
-          <li><strong>Médico:</strong> ${p.nombres} ${p.apePat} ${p.apeMat || ""}</li>
-          <li><strong>Relación/Estatus:</strong> ${String(p.relHosp || p.tipoRelacion || "No Definida").replace(/_/g, " ")}</li>
-          <li><strong>Correo:</strong> ${p.correo}</li>
-          <li><strong>Teléfono:</strong> ${p.telefono}</li>
+          <li><strong>Folio:</strong> ${escaparHtml(folioGenerado)}</li>
+          <li><strong>Médico:</strong> ${escaparHtml(p.nombres)} ${escaparHtml(p.apePat)} ${escaparHtml(p.apeMat || "")}</li>
+          <li><strong>Relación/Estatus:</strong> ${escaparHtml(String(p.relHosp || p.tipoRelacion || "No Definida").replace(/_/g, " "))}</li>
+          <li><strong>Correo:</strong> ${escaparHtml(p.correo)}</li>
+          <li><strong>Teléfono:</strong> ${escaparHtml(p.telefono)}</li>
         </ul>
         <div style="background-color: #f8f9fa; padding: 15px; border-radius: 6px; border: 1px solid #dee2e6;">
-          <strong>Título Solicitado:</strong> ${p.privSolicitadosCarta}
+          <strong>Título Solicitado:</strong> ${escaparHtml(p.privSolicitadosCarta)}
           ${htmlListaPrivilegios}
         </div>
       `;
@@ -1312,10 +1313,10 @@ router.post("/expediente/finalizar", validarCuerpo({
               <p style="margin: 4px 0 0; font-size: 13px; opacity: 0.9;">Sistema de Privilegios Médicos — Jefatura de Recursos Humanos</p>
             </div>
             <div style="padding: 24px;">
-              <p>Estimado(a) <strong>Dr(a). ${nombreCompleto}</strong>,</p>
+              <p>Estimado(a) <strong>Dr(a). ${escaparHtml(nombreCompleto)}</strong>,</p>
               <p>Le confirmamos que su documentación ha sido validada y su expediente de credencialización médica ha sido creado exitosamente.</p>
               <div style="background: #f4f7fb; border-left: 4px solid #0d47a1; padding: 12px 16px; margin: 16px 0;">
-                <strong>Folio Oficial Asignado:</strong> ${folDef}<br>
+                <strong>Folio Oficial Asignado:</strong> ${escaparHtml(folDef)}<br>
                 <strong>Estatus Actual:</strong> Integración de Expediente / En turno para Comité de Credenciales
               </div>
               <p style="font-size: 13px; color: #555;">Se le notificará por este mismo medio una vez que el Comité de Credenciales emita el dictamen correspondiente sobre sus privilegios.</p>

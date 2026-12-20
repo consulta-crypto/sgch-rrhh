@@ -357,7 +357,7 @@ function aplicarRestriccionesRol(rol, modulosPermitidosArg, soloLecturaArg) {
       const dropDPM = document.getElementById('dropFiltroDPM');
       if (dropDPM) {
         dropDPM.disabled = true;
-        dropDPM.innerHTML = `<i class="bi bi-lock-fill me-1"></i> Filtrado: ${window.ROL_DEP}`;
+        dropDPM.innerHTML = `<i class="bi bi-lock-fill me-1"></i> Filtrado: ${escapeHTML(window.ROL_DEP)}`;
       }
 
       // Interceptamos la función que renderiza la tabla para inyectar el filtro

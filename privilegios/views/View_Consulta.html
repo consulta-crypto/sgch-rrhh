@@ -602,7 +602,7 @@ window.renderizarTablaPaginadaDirectorio = function() {
         '<button type="button" class="btn btn-sm btn-outline-primary btn-ver-expediente shadow-sm" data-folio="' + escapeHTML(m.folio) + '" title="Ver Expediente Digital">' +
           '<i class="bi bi-eye-fill"></i>' +
         '</button>' +
-        '<button type="button" class="btn btn-sm btn-outline-success shadow-sm ms-1" onclick="window.abrirModalRenovacion(\'' + escapeHTML(m.folio) + '\')" title="Renovación Express de Certificado">' +
+        '<button type="button" class="btn btn-sm btn-outline-success shadow-sm ms-1" ' + window.attrAccion('abrirModalRenovacion', m.folio) + ' title="Renovación Express de Certificado">' +
           '<i class="bi bi-shield-plus"></i>' +
         '</button>' +
       '</td>' +
@@ -721,7 +721,7 @@ window.abrirModalExpediente = function(folio) {
               <h6 class="fw-bold m-0 text-danger"><i class="bi bi-exclamation-triangle-fill me-2"></i>Certificado Vencido (Suspensión)</h6>
               <small class="text-dark">Correo registrado: <strong>${escapeHTML(correoValido)}</strong>. Envíe el aviso urgente de renovación.</small>
             </div>
-            <button type="button" class="btn btn-danger fw-bold shadow-sm text-nowrap" onclick="window.enviarRecordatorioCertificado('${escapeHTML(m.folio)}', '${escapeHTML(correoValido)}', '${escapeHTML(m.nombreCompleto)}')">
+            <button type="button" class="btn btn-danger fw-bold shadow-sm text-nowrap" ${window.attrAccion('enviarRecordatorioCertificado', m.folio, correoValido, m.nombreCompleto)}>
               <i class="bi bi-envelope-exclamation-fill me-1"></i> Enviar Recordatorio
             </button>
           </div>
@@ -734,7 +734,7 @@ window.abrirModalExpediente = function(folio) {
               <h6 class="fw-bold m-0 text-dark"><i class="bi bi-exclamation-circle-fill me-2"></i>Certificado Próximo a Vencer (&lt;60 Días)</h6>
               <small class="text-dark">Correo registrado: <strong>${escapeHTML(correoValido)}</strong>. Envíe un aviso preventivo para evitar la suspensión.</small>
             </div>
-            <button type="button" class="btn btn-warning text-dark fw-bold shadow-sm text-nowrap" onclick="window.enviarRecordatorioCertificado('${escapeHTML(m.folio)}', '${escapeHTML(correoValido)}', '${escapeHTML(m.nombreCompleto)}')">
+            <button type="button" class="btn btn-warning text-dark fw-bold shadow-sm text-nowrap" ${window.attrAccion('enviarRecordatorioCertificado', m.folio, correoValido, m.nombreCompleto)}>
               <i class="bi bi-envelope-paper-fill me-1"></i> Enviar Aviso Preventivo
             </button>
           </div>
@@ -996,7 +996,7 @@ window.generarNuevoTokenModalUI = function() {
             document.getElementById('infoTokenActivoModal').value = res.tokenGenerado + ' (ACTIVO)';
             Swal.fire({
               title: '¡Token Generado!',
-              html: 'Folio: <strong>' + res.folio + '</strong><br>Clave Token: <span class="fs-4 fw-bold font-monospace text-primary d-block mt-2">' + res.tokenGenerado + '</span>',
+              html: 'Folio: <strong>' + escapeHTML(res.folio) + '</strong><br>Clave Token: <span class="fs-4 fw-bold font-monospace text-primary d-block mt-2">' + escapeHTML(res.tokenGenerado) + '</span>',
               icon: 'success'
             });
           } else {

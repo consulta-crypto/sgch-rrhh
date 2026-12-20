@@ -335,7 +335,7 @@
             '<td><span class="badge ' + badgeRel + '">' + relClean + '</span></td>' +
             '<td class="small text-truncate" style="max-width: 200px;">' + areaClean + '</td>' +
             '<td class="text-center pe-3">' +
-              '<button type="button" class="btn btn-sm btn-success fw-bold px-2 py-0" onclick="window.abrirModalEmisionCarta(\'' + folioClean + '\')">' +
+              '<button type="button" class="btn btn-sm btn-success fw-bold px-2 py-0" ' + window.attrAccion('abrirModalEmisionCarta', m.folio || '') + '>' +
                 '<i class="bi bi-file-earmark-plus me-1"></i> Seleccionar' +
               '</button>' +
             '</td>' +

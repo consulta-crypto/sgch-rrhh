@@ -397,7 +397,15 @@ MÓDULO: Digitalización, Auditoría y Actualización de Expedientes
 </div>
 
 <script>
-function esc(s) { return s == null ? '' : String(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+// Escape HTML completo (texto y atributos): & < > " '. Antes solo escapaba comillas.
+function esc(s) { return s == null ? '' : String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+
+// Botón "Editar" del inventario: carga el folio en la pestaña de actualización retroactiva.
+window.editarFolioDesdeInventarioAuditoria = function(folio) {
+  document.getElementById('retFolioBuscar').value = folio;
+  window.buscarFolioParaActualizar();
+  document.getElementById('tab-retroactivo').click();
+};
 
 window.modoAltaDirecta = false;
 
@@ -411,7 +419,7 @@ window.cargarListaAuditoria = function() {
   google.script.run
     .withSuccessHandler(function(res) {
       if (!res || !res.exito) {
-        tbody.innerHTML = '<tr><td colspan="6" class="text-center py-5 text-danger"><i class="bi bi-exclamation-triangle-fill"></i> Error: ' + (res ? res.mensaje : 'Desconocido') + '</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center py-5 text-danger"><i class="bi bi-exclamation-triangle-fill"></i> Error: ' + esc((res ? res.mensaje : 'Desconocido')) + '</td></tr>';
         return;
       }
       
@@ -426,10 +434,9 @@ window.cargarListaAuditoria = function() {
 
       var html = '';
       lista.forEach(function(m) {
-        var fArg = esc(m.folio);
         var badgeRel = m.relacionHospital === 'HU' ? 'bg-primary' : (m.relacionHospital === 'FAC' ? 'bg-success' : 'bg-warning text-dark');
         var dpmStr = (m.areaPrivilegiosRaw && m.areaPrivilegiosRaw.length > 30) ? m.areaPrivilegiosRaw.substring(0,27) + '...' : (m.areaPrivilegiosRaw || '');
-        var badgeAuditoria = m.fechaAuditoria === 'NUNCA' ? '<span class="badge bg-danger">Sin Auditoría</span>' : '<span class="badge border border-success text-success"><i class="bi bi-check-circle-fill me-1"></i>' + m.fechaAuditoria + '</span>';
+        var badgeAuditoria = m.fechaAuditoria === 'NUNCA' ? '<span class="badge bg-danger">Sin Auditoría</span>' : '<span class="badge border border-success text-success"><i class="bi bi-check-circle-fill me-1"></i>' + esc(m.fechaAuditoria) + '</span>';
 
         html += '<tr>';
         html += '  <td class="font-monospace fw-bold ps-3">' + esc(m.folio) + '</td>';
@@ -437,13 +444,13 @@ window.cargarListaAuditoria = function() {
         html += '  <td><span class="badge ' + badgeRel + '">' + esc(m.relacionHospital) + '</span></td>';
         html += '  <td class="small" title="' + esc(m.areaPrivilegiosRaw) + '">' + esc(dpmStr) + '</td>';
         html += '  <td class="text-center">' + badgeAuditoria + '</td>';
-        html += '  <td class="text-center pe-3"><button class="btn btn-sm btn-outline-primary fw-bold px-3 py-1" onclick="document.getElementById(\'retFolioBuscar\').value=\'' + fArg + '\'; window.buscarFolioParaActualizar(); document.getElementById(\'tab-retroactivo\').click();"><i class="bi bi-pencil-square me-1"></i> Editar</button></td>';
+        html += '  <td class="text-center pe-3"><button type="button" class="btn btn-sm btn-outline-primary fw-bold px-3 py-1" ' + window.attrAccion('editarFolioDesdeInventarioAuditoria', m.folio) + '><i class="bi bi-pencil-square me-1"></i> Editar</button></td>';
         html += '</tr>';
       });
       tbody.innerHTML = html;
     })
     .withFailureHandler(function(err) {
-      tbody.innerHTML = '<tr><td colspan="6" class="text-center py-5 text-danger"><i class="bi bi-x-circle-fill"></i> Error de conexión: ' + err.message + '</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" class="text-center py-5 text-danger"><i class="bi bi-x-circle-fill"></i> Error de conexión: ' + esc(err.message) + '</td></tr>';
     })
     .obtenerListaAuditoriaBackend(operador); // <--- Aquí se envía la identidad
 };
@@ -457,7 +464,7 @@ window.cargarHistorialCorreos = function() {
   google.script.run
     .withSuccessHandler(function(res) {
       if (!res || !res.exito) {
-        tbody.innerHTML = '<tr><td colspan="5" class="text-center py-5 text-danger"><i class="bi bi-exclamation-triangle-fill"></i> Error: ' + (res ? res.mensaje : 'Desconocido') + '</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="5" class="text-center py-5 text-danger"><i class="bi bi-exclamation-triangle-fill"></i> Error: ' + esc((res ? res.mensaje : 'Desconocido')) + '</td></tr>';
         return;
       }
       var datos = res.datos || [];
@@ -481,7 +488,7 @@ window.cargarHistorialCorreos = function() {
       tbody.innerHTML = html;
     })
     .withFailureHandler(function(err) {
-      tbody.innerHTML = '<tr><td colspan="5" class="text-center py-5 text-danger"><i class="bi bi-x-circle-fill"></i> Error de conexión: ' + err.message + '</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="5" class="text-center py-5 text-danger"><i class="bi bi-x-circle-fill"></i> Error de conexión: ' + esc(err.message) + '</td></tr>';
     })
     .obtenerHistorialCorreosBackend(null, operador);
 };
@@ -684,13 +691,13 @@ function cargarPrivilegiosActualizacion(folio, dpmsStr) {
           bloqueAct.items.push(p);
         });
         bloques30.forEach(b => {
-          html += `<tr class="table-secondary cat-head-act"><td colspan="3" class="fw-bold"><i class="bi bi-diagram-3-fill me-1"></i> <span class="badge bg-dark me-1">${b.codSub}</span> ${b.cat}</td></tr>`;
+          html += `<tr class="table-secondary cat-head-act"><td colspan="3" class="fw-bold"><i class="bi bi-diagram-3-fill me-1"></i> <span class="badge bg-dark me-1">${esc(b.codSub)}</span> ${esc(b.cat)}</td></tr>`;
           b.items.forEach(p => {
             var chk = privsMed.includes(p.codigo) ? 'checked' : '';
             html += `<tr class="fila-priv-act">
-                      <td class="text-center"><input type="checkbox" class="form-check-input chk-act" data-cod="${p.codigo}" data-nom="${p.nombre}" data-cat="${b.cat}" ${chk}></td>
-                      <td class="font-monospace fw-bold text-muted">${p.codigo}</td>
-                      <td class="fw-semibold">${p.nombre}</td>
+                      <td class="text-center"><input type="checkbox" class="form-check-input chk-act" data-cod="${esc(p.codigo)}" data-nom="${esc(p.nombre)}" data-cat="${esc(b.cat)}" ${chk}></td>
+                      <td class="font-monospace fw-bold text-muted">${esc(p.codigo)}</td>
+                      <td class="fw-semibold">${esc(p.nombre)}</td>
                      </tr>`;
           });
         });
@@ -704,13 +711,13 @@ function cargarPrivilegiosActualizacion(folio, dpmsStr) {
         catsOtros[c].push(p);
       });
       for (let cat in catsOtros) {
-        html += `<tr class="table-secondary cat-head-act"><td colspan="3" class="fw-bold"><i class="bi bi-diagram-3-fill me-1"></i> ${cat}</td></tr>`;
+        html += `<tr class="table-secondary cat-head-act"><td colspan="3" class="fw-bold"><i class="bi bi-diagram-3-fill me-1"></i> ${esc(cat)}</td></tr>`;
         catsOtros[cat].forEach(p => {
           var chk = privsMed.includes(p.codigo) ? 'checked' : '';
           html += `<tr class="fila-priv-act">
-                    <td class="text-center"><input type="checkbox" class="form-check-input chk-act" data-cod="${p.codigo}" data-nom="${p.nombre}" data-cat="${cat}" ${chk}></td>
-                    <td class="font-monospace fw-bold text-muted">${p.codigo}</td>
-                    <td class="fw-semibold">${p.nombre}</td>
+                    <td class="text-center"><input type="checkbox" class="form-check-input chk-act" data-cod="${esc(p.codigo)}" data-nom="${esc(p.nombre)}" data-cat="${esc(cat)}" ${chk}></td>
+                    <td class="font-monospace fw-bold text-muted">${esc(p.codigo)}</td>
+                    <td class="fw-semibold">${esc(p.nombre)}</td>
                    </tr>`;
         });
       }
@@ -846,7 +853,7 @@ window.procesarActualizacionUI = async function() {
     if (entradasDocs.length > 0 && google.script.run.guardarDocumentoAuditoriaBackend) {
       for (let idxDoc = 0; idxDoc < entradasDocs.length; idxDoc++) {
         const [docKey, docObj] = entradasDocs[idxDoc];
-        btn.innerHTML = `<span class="spinner-border spinner-border-sm me-2"></span> Subiendo documento ${idxDoc + 1} de ${entradasDocs.length} (${docObj.titulo || docKey})...`;
+        btn.innerHTML = `<span class="spinner-border spinner-border-sm me-2"></span> Subiendo documento ${idxDoc + 1} de ${entradasDocs.length} (${esc(docObj.titulo || docKey)})...`;
         const resDoc = await new Promise((resolve, reject) => {
           google.script.run
             .withSuccessHandler(resolve)
@@ -953,7 +960,7 @@ setTimeout(window.cargarListaAuditoria, 200);
       const folioOficial = (document.getElementById("retFolioBuscar")?.value || "").trim();
       const curpSesion = (document.getElementById("retCurp")?.value || "").trim();
 
-      if (statusEl) statusEl.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span> Analizando <strong>${tipoDocumento}</strong> (${file.name}) con IA local...`;
+      if (statusEl) statusEl.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span> Analizando <strong>${esc(tipoDocumento)}</strong> (${esc(file.name)}) con IA local...`;
 
       try {
         const dataBase64 = await new Promise((resolve, reject) => {
@@ -978,7 +985,7 @@ setTimeout(window.cargarListaAuditoria, 200);
 
         const json = await resp.json();
         if (!json.exito) {
-          if (statusEl) statusEl.innerHTML = `<span class="text-danger">⚠️ IA no pudo procesar ${tipoDocumento}: ${json.mensaje || "Error"}</span>`;
+          if (statusEl) statusEl.innerHTML = `<span class="text-danger">⚠️ IA no pudo procesar ${esc(tipoDocumento)}: ${esc(json.mensaje || "Error")}</span>`;
           return;
         }
 
@@ -987,7 +994,7 @@ setTimeout(window.cargarListaAuditoria, 200);
 
         if (aud.bloquearAutorelleno) {
           const msgs = (aud.alertas || []).map((a) => "• " + a.mensaje).join("<br>");
-          if (statusEl) statusEl.innerHTML = `<span class="text-danger">❌ Alerta de congruencia en ${tipoDocumento}. Autorrelleno bloqueado.</span>`;
+          if (statusEl) statusEl.innerHTML = `<span class="text-danger">❌ Alerta de congruencia en ${esc(tipoDocumento)}. Autorrelleno bloqueado.</span>`;
           Swal.fire({
             icon: "error",
             title: "Alerta de Congruencia IA",
@@ -1055,9 +1062,9 @@ setTimeout(window.cargarListaAuditoria, 200);
         }
 
         const msgFinal = resumen.length > 0 ? resumen.join(" · ") : "Identidad verificada sin cambios adicionales";
-        if (statusEl) statusEl.innerHTML = `<span class="text-success">✅ ${tipoDocumento}: ${msgFinal}</span>`;
+        if (statusEl) statusEl.innerHTML = `<span class="text-success">✅ ${esc(tipoDocumento)}: ${esc(msgFinal)}</span>`;
       } catch (err) {
-        if (statusEl) statusEl.innerHTML = `<span class="text-danger">⚠️ Error de conexión IA: ${err.message}</span>`;
+        if (statusEl) statusEl.innerHTML = `<span class="text-danger">⚠️ Error de conexión IA: ${esc(err.message)}</span>`;
       }
     };
 
@@ -1140,7 +1147,7 @@ setTimeout(window.cargarListaAuditoria, 200);
 
       const json = await resp.json();
       if (!json.exito) {
-        statusEl.innerHTML = `<span class="text-danger fw-bold">❌ ${json.mensaje || "Error al procesar el PDF."}</span>`;
+        statusEl.innerHTML = `<span class="text-danger fw-bold">❌ ${esc(json.mensaje || "Error al procesar el PDF.")}</span>`;
         return;
       }
 
@@ -1221,7 +1228,7 @@ setTimeout(window.cargarListaAuditoria, 200);
 
       // 6. Renderizar tabla de PDFs separados con código
       const listaSep = Object.values(window._archivosSeparadosIA);
-      statusEl.innerHTML = `<span class="text-success fw-bold">✅ Listo (${json.paginasProcesadas} págs. analizadas): ${notas.join(" · ") || "Documentos separados con éxito"}</span>`;
+      statusEl.innerHTML = `<span class="text-success fw-bold">✅ Listo (${esc(json.paginasProcesadas)} págs. analizadas): ${esc(notas.join(" · ") || "Documentos separados con éxito")}</span>`;
 
       window.renderizarResumenSeparacionIA = function() {
         const listaSep = Object.values(window._archivosSeparadosIA || {});
@@ -1245,11 +1252,11 @@ setTimeout(window.cargarListaAuditoria, 200);
         let htmlTabla = '<div class="table-responsive border rounded mt-2"><table class="table table-sm table-hover align-middle mb-0 small"><thead class="table-light"><tr><th>Documento Detectado</th><th>Archivo Codificado</th><th>Carpeta Destino</th><th>Páginas</th><th class="text-end">Vista Previa</th></tr></thead><tbody>';
         listaSep.forEach((doc) => {
           htmlTabla += `<tr>
-            <td class="fw-bold text-dark">${doc.titulo}</td>
-            <td class="font-monospace text-primary">${doc.fileName}</td>
-            <td><span class="badge bg-secondary">${doc.folder}</span></td>
-            <td>Pág. ${doc.paginas.join(", ")}</td>
-            <td class="text-end"><button type="button" class="btn btn-outline-primary btn-xs py-0 px-2" onclick="window.verPdfSeparadoIA('${doc.key}')"><i class="bi bi-eye"></i> Ver PDF</button></td>
+            <td class="fw-bold text-dark">${esc(doc.titulo)}</td>
+            <td class="font-monospace text-primary">${esc(doc.fileName)}</td>
+            <td><span class="badge bg-secondary">${esc(doc.folder)}</span></td>
+            <td>Pág. ${esc(doc.paginas.join(", "))}</td>
+            <td class="text-end"><button type="button" class="btn btn-outline-primary btn-xs py-0 px-2" ${window.attrAccion('verPdfSeparadoIA', doc.key)}><i class="bi bi-eye"></i> Ver PDF</button></td>
           </tr>`;
         });
         htmlTabla += '</tbody></table></div>';
@@ -1258,7 +1265,7 @@ setTimeout(window.cargarListaAuditoria, 200);
           htmlTabla += '<details class="mt-2"><summary class="small text-primary fw-semibold" style="cursor:pointer;">Ajustar clasificación hoja por hoja (' + window._ultimaClasificacionPaginas.length + ' págs.)</summary><div class="border rounded p-2 mt-1 bg-light"><div class="row g-1">';
           window._ultimaClasificacionPaginas.forEach((p, idx) => {
             const opts = catsOpciones.map(([val, lbl]) => `<option value="${val}" ${p.categoria === val ? "selected" : ""}>${lbl}</option>`).join("");
-            htmlTabla += `<div class="col-md-4 d-flex align-items-center gap-1 small"><span class="badge bg-dark">Pág. ${p.pagina}</span><select class="form-select form-select-sm py-0" onchange="window._ultimaClasificacionPaginas[${idx}].categoria = this.value; window._clasificacionModificadaManualmente = true; if (window.resepararManualmenteIA) window.resepararManualmenteIA();">${opts}</select></div>`;
+            htmlTabla += `<div class="col-md-4 d-flex align-items-center gap-1 small"><span class="badge bg-dark">Pág. ${esc(p.pagina)}</span><select class="form-select form-select-sm py-0" onchange="window._ultimaClasificacionPaginas[${idx}].categoria = this.value; window._clasificacionModificadaManualmente = true; if (window.resepararManualmenteIA) window.resepararManualmenteIA();">${opts}</select></div>`;
           });
           htmlTabla += '</div><button type="button" class="btn btn-outline-secondary btn-sm mt-2" onclick="window.resepararManualmenteIA()"><i class="bi bi-arrow-repeat me-1"></i>Re-armar PDFs separados</button></div></details>';
         }
@@ -1291,7 +1298,7 @@ setTimeout(window.cargarListaAuditoria, 200);
         });
       }
     } catch (err) {
-      statusEl.innerHTML = `<span class="text-danger fw-bold">⚠️ Error de conexión: ${err.message}</span>`;
+      statusEl.innerHTML = `<span class="text-danger fw-bold">⚠️ Error de conexión: ${esc(err.message)}</span>`;
     } finally {
       btn.disabled = false;
       btn.innerHTML = '<i class="bi bi-cpu-fill me-1"></i> Analizar, Autorrellenar y Separar PDF';

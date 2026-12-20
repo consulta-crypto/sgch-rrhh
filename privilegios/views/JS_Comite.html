@@ -157,7 +157,6 @@
         const nombreEsc = escapeHTMLComite(m.nombreCompleto || 'Sin Nombre');
         const dpmEsc = escapeHTMLComite(m.dpm || '');
         
-        const nombreParaAttr = nombreEsc.replace(/'/g, "\\'");
 
         tr.innerHTML = `
           <td><strong class="text-primary font-monospace">${folioEsc}</strong></td>
@@ -165,10 +164,10 @@
           <td><span class="badge bg-secondary font-monospace text-wrap text-start">${dpmEsc}</span></td>
           <td class="text-center">
             <div class="d-flex justify-content-center gap-1">
-              <button class="btn btn-sm btn-primary fw-bold" onclick="abrirModalDictamen('${folioEsc}', '${nombreParaAttr}', '${dpmEsc}')">
+              <button type="button" class="btn btn-sm btn-primary fw-bold" ${window.attrAccion('abrirModalDictamen', m.folio || '', m.nombreCompleto || 'Sin Nombre', m.dpm || '')}>
                 <i class="bi bi-pencil-square"></i> Evaluar
               </button>
-              <button class="btn btn-sm btn-outline-danger fw-bold" onclick="ejecutarQuitarMedico('${folioEsc}')" title="Quitar Médico de esta sesión">
+              <button type="button" class="btn btn-sm btn-outline-danger fw-bold" ${window.attrAccion('ejecutarQuitarMedico', m.folio || '')} title="Quitar Médico de esta sesión">
                 <i class="bi bi-person-x-fill"></i>
               </button>
             </div>

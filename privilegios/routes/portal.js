@@ -9,6 +9,7 @@ const {
   registrarHistorialVigencia,
 } = require("../db");
 const { enviarCorreoInstitucional } = require("../mailer");
+const { escaparHtml } = require("../lib/html");
 const { exigirPermiso, esAdministrador, operadorDe, rolDeSesion } = require("../lib/autorizacion");
 const { validarCuerpo, LIMITES } = require("../lib/validacion");
 const R_FOLIO = { etiqueta: "Folio", max: 50 };
@@ -392,12 +393,12 @@ router.post("/enviar-reporte-jefatura", exigirModulos("jefaturas", { escritura: 
     let html = `<div style="font-family: Arial, sans-serif; color: #333; max-width: 850px; margin: auto;">
       <h2 style="color:#0d6efd; border-bottom: 2px solid #0d6efd; padding-bottom: 5px;">Subdirección de Asistencia Hospitalaria</h2>
       <h4>Reporte Oficial de Privilegios Médicos y Claves Token de Refrendo</h4>
-      <p><strong>Servicio / Departamento:</strong> ${nombreServicio}<br>
+      <p><strong>Servicio / Departamento:</strong> ${escaparHtml(nombreServicio)}<br>
       <strong>Fecha de Emisión:</strong> ${fechaFormat}</p>`;
 
     if (mensajePersonalizado && mensajePersonalizado.trim() !== "") {
       html += `<div style="background-color:#e7f1ff; border-left:4px solid #0d6efd; padding:12px; margin-bottom:20px; font-size:13px;">
-        <strong>Aviso del Departamento de Calidad:</strong><br>${mensajePersonalizado.replace(/\n/g, "<br>")}</div>`;
+        <strong>Aviso del Departamento de Calidad:</strong><br>${escaparHtml(mensajePersonalizado).replace(/\n/g, "<br>")}</div>`;
     }
 
     html += `<p style="font-size:13px;">Estimado(a) Jefe(a) de Servicio:</p>
@@ -418,14 +419,14 @@ router.post("/enviar-reporte-jefatura", exigirModulos("jefaturas", { escritura: 
 
       const txtToken =
         m.tokenAcceso !== "SIN_TOKEN"
-          ? `<span style="font-family:monospace; font-weight:bold; color:#0d6efd; font-size:14px;">${m.tokenAcceso}</span>`
+          ? `<span style="font-family:monospace; font-weight:bold; color:#0d6efd; font-size:14px;">${escaparHtml(m.tokenAcceso)}</span>`
           : `<span style="color:#999; font-style:italic;">Sin Token Activo</span>`;
 
       html += `<tr>
-        <td style="padding:8px; border:1px solid #ccc; text-align:center;"><strong>${m.folio}</strong></td>
-        <td style="padding:8px; border:1px solid #ccc;">${m.nombreCompleto}</td>
-        <td style="padding:8px; border:1px solid #ccc; text-align:center;">${m.relacion}</td>
-        <td style="padding:8px; border:1px solid #ccc; text-align:center; font-weight:bold; color:${colorBadge};">${m.estatusOperativo}</td>
+        <td style="padding:8px; border:1px solid #ccc; text-align:center;"><strong>${escaparHtml(m.folio)}</strong></td>
+        <td style="padding:8px; border:1px solid #ccc;">${escaparHtml(m.nombreCompleto)}</td>
+        <td style="padding:8px; border:1px solid #ccc; text-align:center;">${escaparHtml(m.relacion)}</td>
+        <td style="padding:8px; border:1px solid #ccc; text-align:center; font-weight:bold; color:${colorBadge};">${escaparHtml(m.estatusOperativo)}</td>
         <td style="padding:8px; border:1px solid #ccc; text-align:center;">${txtToken}</td>
       </tr>`;
     });

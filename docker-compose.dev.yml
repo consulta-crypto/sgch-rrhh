@@ -83,6 +83,9 @@ services:
       NODE_ENV: production
       # Sin proxy inverso delante en dev: no confiar en X-Forwarded-For (ver index.js / resolverTrustProxy).
       TRUST_PROXY: ${PRIV_TRUST_PROXY:-false}
+      # Orígenes permitidos para CORS con credenciales y para la validación CSRF (Origin/Referer). El mismo
+      # origen (Host) siempre se acepta. Ver privilegios/lib/seguridadWeb.js.
+      ALLOWED_ORIGINS: ${PRIV_ALLOWED_ORIGINS:-http://localhost:4102,http://localhost:4103,http://100.108.185.116:4102}
       DB_HOST: ${PRIV_DB_HOST:?PRIV_DB_HOST requerida en .env.dev}
       DB_PORT: ${PRIV_DB_PORT:?PRIV_DB_PORT requerida en .env.dev}
       DB_NAME: ${PRIV_DB_NAME:?PRIV_DB_NAME requerida en .env.dev}
