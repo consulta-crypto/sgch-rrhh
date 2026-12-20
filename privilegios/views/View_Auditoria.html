@@ -855,7 +855,8 @@ window.procesarActualizacionUI = async function() {
               folio: datos.folio,
               nombre: datos.nombre,
               key: docKey,
-              archivoObj: docObj
+              archivoObj: docObj,
+              altaDirecta: Boolean(datos.isAltaDirecta)
             });
         });
         if (!resDoc || !resDoc.exito) {

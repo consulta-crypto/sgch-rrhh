@@ -58,7 +58,8 @@ router.get("/sesiones", async (req, res) => {
     }));
     res.json({ exito: true, sesiones });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: "Error DB: " + err.message, sesiones: [] });
+    console.error("[comite] GET /sesiones:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor.", sesiones: [] });
   }
 });
 
@@ -96,7 +97,8 @@ router.post("/sesiones", async (req, res) => {
 
     res.json({ exito: true, idSesion: idGenerado, fecha: fechaDDMM, mensaje: "La agenda para la sesión fue creada exitosamente." });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[comite] POST /sesiones:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -128,7 +130,8 @@ router.post("/reprogramar", async (req, res) => {
     res.json({ exito: true, mensaje: "Sesión reprogramada correctamente." });
   } catch (err) {
     await client.query("ROLLBACK");
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[comite] POST /reprogramar:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   } finally {
     client.release();
   }
@@ -156,7 +159,8 @@ router.post("/cancelar", async (req, res) => {
     res.json({ exito: true, mensaje: "Sesión cancelada y expedientes liberados." });
   } catch (err) {
     await client.query("ROLLBACK");
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[comite] POST /cancelar:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   } finally {
     client.release();
   }
@@ -304,7 +308,8 @@ router.get("/agenda", async (req, res) => {
     const data = await construirAgendaSesion(fechaSesion);
     res.json(data);
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[comite] GET /agenda:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -328,7 +333,8 @@ router.post("/programar", async (req, res) => {
     await registrarEventoAuditoria("PROGRAMAR_COMITE", operador, `Folio #${folClean} programado para sesión ${fDDMM}`);
     res.json({ exito: true, fechaSesion: fDDMM, mensaje: "Médico programado exitosamente." });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[comite] POST /programar:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -341,7 +347,8 @@ router.post("/quitar-medico", async (req, res) => {
     );
     res.json({ exito: true, mensaje: "Médico retirado de la sesión." });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[comite] POST /quitar-medico:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -357,7 +364,8 @@ router.post("/quitar-multiples", async (req, res) => {
     );
     res.json({ exito: true, mensaje: `${limpios.length} médicos retirados de la sesión.` });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[comite] POST /quitar-multiples:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -378,7 +386,8 @@ router.post("/caso-especial", async (req, res) => {
     await pool.query("UPDATE medicos SET observaciones = $1 WHERE UPPER(TRIM(folio)) = $2", [obsLimpia, folClean]);
     res.json({ exito: true, mensaje: marcar ? "Expediente marcado como Caso Especial." : "Etiqueta especial removida." });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[comite] POST /caso-especial:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -405,7 +414,8 @@ router.get("/procedimientos/:folio", async (req, res) => {
 
     res.json({ exito: true, procedimientos });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message, procedimientos: [] });
+    console.error("[comite] GET /procedimientos/:folio:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor.", procedimientos: [] });
   }
 });
 
@@ -483,7 +493,8 @@ router.post("/dictamen", async (req, res) => {
     });
   } catch (err) {
     await client.query("ROLLBACK");
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[comite] POST /dictamen:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   } finally {
     client.release();
   }
@@ -555,7 +566,8 @@ router.get("/orden-dia", async (req, res) => {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.send(html);
   } catch (err) {
-    res.status(500).send("Error generando Orden del Día: " + err.message);
+    console.error("[comite] GET /orden-dia:", err);
+    res.status(500).send("Error generando Orden del Día.");
   }
 });
 

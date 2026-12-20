@@ -633,15 +633,16 @@ window.cargarDirectorioGeneral = function() {
   var tbody = document.getElementById('tablaDirectorioMedicos');
   tbody.innerHTML = '<tr><td colspan="7" class="text-center py-5"><div class="spinner-border spinner-border-sm text-primary me-2"></div>Cargando padrón v5.0...</td></tr>';
 
-  var userMail = window.USUARIO_ACTUAL ? window.USUARIO_ACTUAL.correo : 'admin@hu.uanl.mx';
-  var userPin = window.USUARIO_ACTUAL ? window.USUARIO_ACTUAL.pin : 'HU2026#MASTER';
+  // El backend (/api/medicos/directorio) identifica al usuario por su sesión (cookie/JWT); ya no se
+  // envían correo ni PIN desde el cliente.
+  var userMail = window.USUARIO_ACTUAL ? window.USUARIO_ACTUAL.correo : '';
 
   google.script.run.withSuccessHandler(function(data) {
     cacheMedicos = data || [];
     if (window.poblarFiltrosSelectoresDirectorio) window.poblarFiltrosSelectoresDirectorio(cacheMedicos);
     window.calcularYRenderizarKPIsReactivos(cacheMedicos);
     window.filtrarPorKPI('TODOS'); 
-  }).getDirectorioMedicosV2(userMail, userPin);
+  }).getDirectorioMedicosV2(userMail, '');
 };
 
 window.abrirModalExpediente = function(folio) {

@@ -241,7 +241,7 @@ router.get("/candidatos", async (req, res) => {
     });
   } catch (err) {
     console.error("Error GET /api/migracion-sgc/candidatos:", err);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: "Error interno del servidor." });
   }
 });
 
@@ -385,7 +385,7 @@ router.post("/resolver", async (req, res) => {
   } catch (err) {
     if (client) await client.query("ROLLBACK").catch(() => {});
     console.error("Error POST /api/migracion-sgc/resolver:", err);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: "Error interno del servidor." });
   } finally {
     if (client) client.release();
   }

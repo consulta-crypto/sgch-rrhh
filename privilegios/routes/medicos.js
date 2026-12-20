@@ -4,6 +4,21 @@ const { enviarCorreoInstitucional } = require("../mailer");
 const express = require("express");
 const router = express.Router();
 const { pool, registrarCambioExpediente } = require("../db");
+const {
+  ErrorSubida,
+  validarFolio,
+  validarSubcarpeta,
+  sanitizarNombreBase,
+  rutaDentroDeExpedientes,
+  decodificarArchivo,
+  responderErrorSubida,
+} = require("../lib/subidas");
+
+// Respuesta 500 genérica: el detalle real solo queda en el log del servidor.
+function responderError500(res, contexto, err, extra = {}) {
+  console.error(`[medicos] ${contexto}:`, err);
+  return res.status(500).json({ exito: false, mensaje: "Error interno del servidor.", ...extra });
+}
 
 async function registrarEventoAuditoria(tipoEvento, usuario, detalle) {
   try {
@@ -110,7 +125,7 @@ router.get("/inventario/auditoria", async (req, res) => {
     res.json({ exito: true, expedientes });
   } catch (error) {
     console.error("Error en Inventario SQL:", error.message);
-    res.status(500).json({ exito: false, mensaje: error.message });
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -518,7 +533,8 @@ res.json([{ folio: "ERR-03", nombreCompleto: "Sesión no válida o expirada." }]
 
     res.json(medicosValidos);
   } catch (error) {
-    res.status(500).json([{ folio: "ERR-CODIGO", nombreCompleto: "Fallo interno: " + error.message }]);
+    console.error("[medicos] POST /directorio:", error);
+    res.status(500).json([{ folio: "ERR-CODIGO", nombreCompleto: "Fallo interno del servidor." }]);
   }
 });
 
@@ -541,7 +557,8 @@ router.get("/:folio/privilegios", async (req, res) => {
 
     res.json({ exito: true, datos: privilegios, privilegios });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message, datos: [], privilegios: [] });
+    console.error("[medicos] GET /:folio/privilegios:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor.", datos: [], privilegios: [] });
   }
 });
 
@@ -565,7 +582,8 @@ router.get("/catalogo/completo", async (req, res) => {
 
     res.json({ exito: true, procedimientos });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message, procedimientos: [] });
+    console.error("[medicos] GET /catalogo/completo:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor.", procedimientos: [] });
   }
 });
 
@@ -594,7 +612,8 @@ router.post("/:folio/comentarios", async (req, res) => {
 
     res.json({ exito: true, comentariosActuales: obsFinal });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[medicos] POST /:folio/comentarios:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -614,7 +633,8 @@ router.post("/:folio/ubicacion", async (req, res) => {
 
     res.json({ exito: true, mensaje: `Ubicación actualizada a ${nuevaUbicacion}` });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[medicos] POST /:folio/ubicacion:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -623,7 +643,7 @@ router.post("/:folio/ubicacion", async (req, res) => {
 // ============================================================================
 router.post("/:folio/renovar-certificado", async (req, res) => {
   try {
-    const folClean = String(req.params.folio || "").toUpperCase().trim();
+    const folClean = validarFolio(req.params.folio);
     const { titCons, titCert, folioCert, inicio, fin, archivoB64, usuarioOperador } = req.body;
     const operador = usuarioOperador || "SISTEMA";
 
@@ -697,7 +717,8 @@ router.post("/:folio/renovar-certificado", async (req, res) => {
 
     res.json({ exito: true, mensaje: "Vigencias de especialidad actualizadas correctamente." });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: "Error al renovar: " + err.message });
+    if (responderErrorSubida(res, err)) return;
+    responderError500(res, "renovar-certificado", err);
   }
 });
 
@@ -755,7 +776,8 @@ router.post("/:folio/recordatorio-certificado", async (req, res) => {
     const ahoraFmt = new Date().toLocaleString("es-MX", { timeZone: "America/Monterrey", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).replace(",", "");
     res.json({ exito: true, mensaje: "Correo enviado exitosamente a " + correo , fechaEnvio: ahoraFmt, tipoAviso });
   } catch (err) {
-    res.json({ exito: false, mensaje: "Error al enviar correo: " + err.message });
+    console.error("[medicos] POST /:folio/recordatorio-certificado:", err);
+    res.json({ exito: false, mensaje: "No se pudo enviar el correo. Intente de nuevo más tarde." });
   }
 });
 
@@ -818,7 +840,8 @@ router.get("/:folio/auditoria", async (req, res) => {
       },
     });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[medicos] GET /:folio/auditoria:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -828,9 +851,8 @@ router.post("/auditoria/guardar", async (req, res) => {
     const datos = req.body.datos || req.body;
     const archivosB64 = req.body.archivosB64 || {};
     const usuarioOperador = req.body.usuarioOperador || datos.usuarioOperador || "SISTEMA";
-    const folioClean = String(datos.folio || "").toUpperCase().trim();
-
-    if (!folioClean) return res.json({ exito: false, mensaje: "Folio obligatorio." });
+    if (!String(datos.folio || "").trim()) return res.json({ exito: false, mensaje: "Folio obligatorio." });
+    const folioClean = validarFolio(datos.folio);
 
     const prevRes = await client.query("SELECT * FROM medicos WHERE UPPER(TRIM(folio)) = $1 LIMIT 1", [folioClean]);
     const existeEnBD = prevRes.rows.length > 0;
@@ -863,27 +885,28 @@ router.post("/auditoria/guardar", async (req, res) => {
       { key: "cartaAuthDocs", folder: "01_ENTRADA", titulo: "CARTA DE AUTORIZACION DE DOCUMENTOS", col: null },
     ];
 
+    // Fase 1: validar TODOS los archivos (folio, subcarpeta, tamaño, magic bytes) antes de escribir
+    // ninguno; si uno es inválido se responde 400/413 sin dejar archivos a medias en disco.
+    const tieneContenido = (o) => Boolean(o && (o.base64 || o.data));
+    const planes = [];
     for (const item of mapaDocs) {
-      if (archivosB64[item.key]) {
-        const resFile = guardarArchivoLocal(folioClean, nombreMed, item.folder, item.titulo, archivosB64[item.key]);
-        if (resFile) {
-          urlExpediente = resFile.folderUrl;
-          if (item.col) urlsDocs[item.col] = resFile.fileUrl;
-          archivosSubidosLog.push(item.titulo);
-        }
+      if (tieneContenido(archivosB64[item.key])) {
+        planes.push({ titulo: item.titulo, col: item.col, plan: prepararArchivoLocal(folioClean, nombreMed, item.folder, item.titulo, archivosB64[item.key]) });
       }
     }
     const keysMapeadas = new Set(mapaDocs.map((m) => m.key));
     for (const [extraKey, extraObj] of Object.entries(archivosB64 || {})) {
-      if (!keysMapeadas.has(extraKey) && extraObj && (extraObj.base64 || extraObj.data)) {
-        const carpetaExtra = extraObj.folder || "01_ENTRADA";
+      if (!keysMapeadas.has(extraKey) && tieneContenido(extraObj)) {
         const tituloExtra = extraObj.titulo || extraKey.toUpperCase();
-        const resExtra = guardarArchivoLocal(folioClean, nombreMed, carpetaExtra, tituloExtra, extraObj);
-        if (resExtra) {
-          urlExpediente = resExtra.folderUrl;
-          archivosSubidosLog.push(tituloExtra);
-        }
+        planes.push({ titulo: tituloExtra, col: null, plan: prepararArchivoLocal(folioClean, nombreMed, extraObj.folder, tituloExtra, extraObj) });
       }
+    }
+    // Fase 2: escribir.
+    for (const p of planes) {
+      const resFile = escribirArchivoPreparado(p.plan);
+      urlExpediente = resFile.folderUrl;
+      if (p.col) urlsDocs[p.col] = resFile.fileUrl;
+      archivosSubidosLog.push(p.titulo);
     }
 
     await client.query("BEGIN");
@@ -1086,8 +1109,9 @@ router.post("/auditoria/guardar", async (req, res) => {
       urlExpediente,
     });
   } catch (err) {
-    await client.query("ROLLBACK");
-    res.status(500).json({ exito: false, mensaje: "Error de ejecución: " + err.message });
+    await client.query("ROLLBACK").catch(() => {});
+    if (responderErrorSubida(res, err)) return;
+    responderError500(res, "auditoria/guardar", err);
   } finally {
     client.release();
   }
@@ -1110,7 +1134,8 @@ router.get("/historial/cambios", async (req, res) => {
       }))
     );
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[medicos] GET /historial/cambios:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -1122,7 +1147,8 @@ router.get("/historial/correos", async (req, res) => {
       : await pool.query("SELECT * FROM historial_correos ORDER BY fecha_envio DESC LIMIT 500");
     res.json({ exito: true, datos: result.rows });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[medicos] GET /historial/correos:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -1296,7 +1322,8 @@ router.post("/pdf/ficha-individual", async (req, res) => {
 
     res.json({ exito: true, url: `/api/medicos/pdf/ver/${id}` });
   } catch (err) {
-    res.status(500).json({ exito: false, url: "ERROR: " + err.message });
+    console.error("[medicos] POST /pdf/ficha-individual:", err);
+    res.status(500).json({ exito: false, url: "ERROR: Error interno del servidor." });
   }
 });
 
@@ -1361,7 +1388,8 @@ router.post("/pdf/listado", (req, res) => {
     setTimeout(() => cacheFichasPDF.delete(id), 10 * 60 * 1000);
     res.json({ exito: true, url: `/api/medicos/pdf/ver/${id}` });
   } catch (err) {
-    res.status(500).json({ exito: false, url: "ERROR: " + err.message });
+    console.error("[medicos] POST /pdf/listado:", err);
+    res.status(500).json({ exito: false, url: "ERROR: Error interno del servidor." });
   }
 });
 
@@ -1485,33 +1513,43 @@ function calcularVigenciaRC(finRC, hoy = new Date()) {
   return "VIGENTE";
 }
 
-function guardarArchivoLocal(folio, nombreMed, subcarpeta, tituloDoc, archivoObj) {
-  try {
-    if (!archivoObj) return null;
-    const b64Raw = archivoObj.base64 || archivoObj.data || "";
-    if (!b64Raw) return null;
+// Fase 1: valida todo SIN tocar disco. Lanza ErrorSubida (400/413) si el folio, la subcarpeta,
+// el tamaño o el tipo real (magic bytes) no son válidos, o si la ruta escaparía de expedientes/.
+function prepararArchivoLocal(folio, nombreMed, subcarpeta, tituloDoc, archivoObj) {
+  const folioSeguro = validarFolio(folio);
+  const subSegura = validarSubcarpeta(subcarpeta);
+  const { buffer, ext } = decodificarArchivo(archivoObj);
 
-    const cleanB64 = b64Raw.includes(",") ? b64Raw.split(",")[1] : b64Raw;
-    const nombreLimpio = String(nombreMed || "MEDICO").replace(/[^a-zA-Z0-9]/g, "_").replace(/_+/g, "_").substring(0, 40);
-    const carpetaNombre = `${folio}_${nombreLimpio}`;
-    const baseDir = path.join(__dirname, "..", "expedientes", carpetaNombre, subcarpeta || "01_ENTRADA");
-    fs.mkdirSync(baseDir, { recursive: true });
+  const nombreLimpio = sanitizarNombreBase(nombreMed, "MEDICO", 40);
+  const carpetaNombre = `${folioSeguro}_${nombreLimpio}`;
+  const tituloSeguro = sanitizarNombreBase(tituloDoc, "DOCUMENTO", 80);
+  // La extensión sale del tipo detectado, nunca de archivoObj.fileName.
+  const fileName = `${folioSeguro}_${tituloSeguro}_${Date.now()}${ext}`;
 
-    const ext = (archivoObj.fileName && path.extname(archivoObj.fileName)) || ".pdf";
-    const tituloSeguro = String(tituloDoc || "DOCUMENTO").replace(/[^a-zA-Z0-9_-]/g, "_");
-    const fileName = `${folio}_${tituloSeguro}_${Date.now()}${ext}`;
-    const fullPath = path.join(baseDir, fileName);
-
-    fs.writeFileSync(fullPath, Buffer.from(cleanB64, "base64"));
-
-    return {
-      folderUrl: `/expedientes/${encodeURIComponent(carpetaNombre)}`,
-      fileUrl: `/expedientes/${encodeURIComponent(carpetaNombre)}/${encodeURIComponent(subcarpeta || "01_ENTRADA")}/${encodeURIComponent(fileName)}`,
-    };
-  } catch (e) {
-    console.error("Error guardando archivo local:", e.message);
-    return null;
+  const baseDir = rutaDentroDeExpedientes(carpetaNombre, subSegura);
+  const fullPath = rutaDentroDeExpedientes(carpetaNombre, subSegura, fileName);
+  if (!fullPath.startsWith(baseDir + path.sep)) {
+    throw new ErrorSubida(400, "Ruta de archivo fuera del directorio de expedientes.");
   }
+
+  return {
+    buffer,
+    baseDir,
+    fullPath,
+    folderUrl: `/expedientes/${encodeURIComponent(carpetaNombre)}`,
+    fileUrl: `/expedientes/${encodeURIComponent(carpetaNombre)}/${encodeURIComponent(subSegura)}/${encodeURIComponent(fileName)}`,
+  };
+}
+
+// Fase 2: escribe un archivo ya validado. Un fallo de disco lanza un Error normal (500 genérico).
+function escribirArchivoPreparado(plan) {
+  fs.mkdirSync(plan.baseDir, { recursive: true });
+  fs.writeFileSync(plan.fullPath, plan.buffer);
+  return { folderUrl: plan.folderUrl, fileUrl: plan.fileUrl };
+}
+
+function guardarArchivoLocal(folio, nombreMed, subcarpeta, tituloDoc, archivoObj) {
+  return escribirArchivoPreparado(prepararArchivoLocal(folio, nombreMed, subcarpeta, tituloDoc, archivoObj));
 }
 
 async function registrarHistorialVigencia(folio, tipoDoc, fechaFin, folioDoc) {
@@ -1571,20 +1609,31 @@ router.get("/expediente-archivos/:folio", async (req, res) => {
     }
     res.json({ exito: true, archivos });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message, archivos: [] });
+    console.error("[medicos] GET /expediente-archivos/:folio:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor.", archivos: [] });
   }
 });
 
 
 router.post("/auditoria/guardar-documento", async (req, res) => {
   try {
-    const { folio, nombre, key, archivoObj } = req.body || {};
-    const folioClean = String(folio || "").toUpperCase().trim();
-    if (!folioClean || !archivoObj) {
+    const { folio, nombre, key, archivoObj, altaDirecta } = req.body || {};
+    if (!String(folio || "").trim() || !archivoObj) {
       return res.status(400).json({ exito: false, mensaje: "Folio o archivo faltante." });
     }
+    const folioClean = validarFolio(folio);
 
+    // Se verifica en BD ANTES de escribir en disco. En un alta directa (View_Auditoria) los documentos
+    // se suben antes de crear el registro, así que el folio NO debe existir todavía; en cualquier otro
+    // caso el médico debe existir.
     const prevRes = await pool.query("SELECT nombre FROM medicos WHERE UPPER(TRIM(folio)) = $1 LIMIT 1", [folioClean]);
+    const existeEnBD = prevRes.rows.length > 0;
+    if (altaDirecta === true && existeEnBD) {
+      return res.status(409).json({ exito: false, mensaje: `El folio ${folioClean} ya existe en la base de datos.` });
+    }
+    if (altaDirecta !== true && !existeEnBD) {
+      return res.status(404).json({ exito: false, mensaje: `El folio ${folioClean} NO existe en la base de datos.` });
+    }
     const nombreMed = String(nombre || (prevRes.rows[0] && prevRes.rows[0].nombre) || "MEDICO").toUpperCase().trim();
 
     const mapaConfig = {
@@ -1610,11 +1659,8 @@ router.post("/auditoria/guardar-documento", async (req, res) => {
     };
 
     const resFile = guardarArchivoLocal(folioClean, nombreMed, cfg.folder, cfg.titulo, archivoObj);
-    if (!resFile) {
-      return res.status(500).json({ exito: false, mensaje: "No se pudo escribir el archivo en disco." });
-    }
 
-    if (prevRes.rows.length > 0) {
+    if (existeEnBD) {
       if (cfg.col) {
         await pool.query(
           `UPDATE medicos SET enlace_exp = $1, ${cfg.col} = $2 WHERE UPPER(TRIM(folio)) = $3`,
@@ -1630,8 +1676,8 @@ router.post("/auditoria/guardar-documento", async (req, res) => {
 
     res.json({ exito: true, titulo: cfg.titulo, folderUrl: resFile.folderUrl, fileUrl: resFile.fileUrl });
   } catch (err) {
-    console.error("Error en /auditoria/guardar-documento:", err);
-    res.status(500).json({ exito: false, mensaje: err.message });
+    if (responderErrorSubida(res, err)) return;
+    responderError500(res, "auditoria/guardar-documento", err);
   }
 });
 
@@ -1674,7 +1720,8 @@ router.get("/expediente-archivos/:folio", async (req, res) => {
     }
     res.json({ exito: true, archivos });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message, archivos: [] });
+    console.error("[medicos] GET /expediente-archivos/:folio:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor.", archivos: [] });
   }
 });
 
@@ -1696,7 +1743,7 @@ router.post("/actualizar-ubicacion", async (req, res) => {
     res.json({ exito: true, folio: upd.rows[0].folio, ubicacion: upd.rows[0].ub });
   } catch (error) {
     console.error("Error actualizando ubicación:", error.message);
-    res.status(500).json({ exito: false, mensaje: error.message });
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 

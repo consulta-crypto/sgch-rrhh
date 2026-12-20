@@ -21,7 +21,17 @@ const PORT = Number(process.env.PORT || 3000);
 const VIEWS_DIR = path.join(__dirname, "views");
 const EXPEDIENTES_DIR = path.join(__dirname, "expedientes");
 
-app.set("trust proxy", 1);
+// trust proxy desde TRUST_PROXY (por defecto false). Sin proxy delante, confiar en X-Forwarded-For
+// permitiría falsificar req.ip y evadir el rate limiting por IP.
+//   ""/"false" -> false | "true" -> true | "loopback"/"uniquelocal"/IPs/CIDR separados por coma | "1","2"... -> saltos
+function resolverTrustProxy(valor) {
+  const v = String(valor == null ? "" : valor).trim();
+  if (v === "" || v.toLowerCase() === "false" || v === "0") return false;
+  if (v.toLowerCase() === "true") return true;
+  if (/^\d+$/.test(v)) return Number(v);
+  return v.split(",").map((s) => s.trim()).filter(Boolean);
+}
+app.set("trust proxy", resolverTrustProxy(process.env.TRUST_PROXY));
 app.use(helmet({ contentSecurityPolicy: false, crossOriginOpenerPolicy: false }));
 app.use(cors());
 app.use(express.json({ limit: "100mb" }));
@@ -31,7 +41,6 @@ const authLimiter = rateLimit({
   windowMs: 3 * 60 * 1000,
   max: 20,
   skipSuccessfulRequests: true,
-  validate: false,
   message: { autenticado: false, exito: false, mensaje: "Demasiados intentos de seguridad. Intente de nuevo en 3 minutos." },
   standardHeaders: true,
   legacyHeaders: false,
@@ -46,7 +55,6 @@ const cuentaLimiter = rateLimit({
   skipSuccessfulRequests: true,
   keyGenerator: (req) => "cuenta:" + correoDeLaPeticion(req),
   skip: (req) => !correoDeLaPeticion(req),
-  validate: false,
   message: { autenticado: false, exito: false, mensaje: "Demasiados intentos fallidos para esta cuenta. Intente de nuevo en 15 minutos." },
   standardHeaders: true,
   legacyHeaders: false,
@@ -55,7 +63,6 @@ const cuentaLimiter = rateLimit({
 const recuperacionIpLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
-  validate: false,
   message: { exito: false, mensaje: "Demasiadas solicitudes de recuperación. Intente de nuevo en 15 minutos." },
   standardHeaders: true,
   legacyHeaders: false,
@@ -65,7 +72,6 @@ const recuperacionCuentaLimiter = rateLimit({
   max: 3,
   keyGenerator: (req) => "recuperacion:" + correoDeLaPeticion(req),
   skip: (req) => !correoDeLaPeticion(req),
-  validate: false,
   message: { exito: false, mensaje: "Ya se enviaron varios códigos a esta cuenta. Intente de nuevo en 15 minutos." },
   standardHeaders: true,
   legacyHeaders: false,
@@ -167,12 +173,14 @@ app.get("/preregistro.html", (req, res) => res.send(renderizarVistaGAS("Form_Pre
 
 app.use("/api/ia", verificarJWT, require("./routes/ia"));
 
+// Healthcheck mínimo: no revela nombre de BD, configuración ni errores internos.
 app.get("/api/estado", async (req, res) => {
   try {
-    const result = await pool.query("SELECT NOW() AS hora, current_database() AS bd");
-    res.json({ estatus: "API Segura Activa 🚀", baseDatos: result.rows[0].bd, hora: result.rows[0].hora });
+    await pool.query("SELECT 1");
+    res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ estatus: "ERROR_BD", mensaje: err.message });
+    console.error("[index] GET /api/estado: fallo de BD:", err);
+    res.status(503).json({ ok: false });
   }
 });
 
@@ -248,7 +256,6 @@ app.use("/api/comite", verificarJWT, exigirModuloRol("comite"), comiteRouter);
 const publicPreregLimiter = rateLimit({
   windowMs: 5 * 60 * 1000,
   max: 15,
-  validate: false,
   message: { valido: false, exito: false, mensaje: "Demasiados intentos. Intente nuevamente en 5 minutos." },
   standardHeaders: true,
   legacyHeaders: false,
@@ -282,8 +289,33 @@ app.post("/api/robot/ejecutar", verificarJWT, exigirModuloRol("admin"), async (r
     const resultado = await ejecutarRobotVigilanciaDiaria(req.body.enviarCorreo !== false);
     res.json(resultado);
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[index] POST /api/robot/ejecutar:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
+});
+
+// Manejador global de errores (debe ir después de todas las rutas). Sustituye la página HTML con
+// traza de pila de Express por JSON limpio; el detalle completo queda solo en el log del servidor.
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = Number(err && (err.status || err.statusCode)) || 500;
+
+  // JSON mal formado (body-parser): 400 sin trazas.
+  if (err && err.type === "entity.parse.failed") {
+    return res.status(400).json({ exito: false, mensaje: "Solicitud con JSON mal formado." });
+  }
+  // Cuerpo mayor que el límite de express.json/urlencoded.
+  if (err && err.type === "entity.too.large") {
+    return res.status(413).json({ exito: false, mensaje: "La solicitud excede el tamaño máximo permitido." });
+  }
+  // Otros 4xx de body-parser (charset/encoding no soportado, etc.): mensaje genérico de solicitud.
+  if (status >= 400 && status < 500 && err && err.expose) {
+    return res.status(status).json({ exito: false, mensaje: "Solicitud inválida." });
+  }
+
+  console.error(`[index] Error no controlado en ${req.method} ${req.originalUrl}:`, err);
+  return res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
 });
 
 iniciarCronJobs();

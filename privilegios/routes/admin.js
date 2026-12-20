@@ -32,7 +32,8 @@ async function verificarSuperAdmin(req, res, next) {
 
     return res.status(403).json({ exito: false, mensaje: "ACCESO DENEGADO: Se requieren permisos de SUPER_ADMIN." });
   } catch (err) {
-    return res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] verificarSuperAdmin:", err);
+    return res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 }
 
@@ -57,7 +58,8 @@ router.get("/roles", async (req, res) => {
     `);
     res.json({ exito: true, datos: q.rows });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] GET /roles:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -94,7 +96,8 @@ router.post("/roles", async (req, res) => {
     await registrarEventoAuditoria(codigo, "GESTIÓN DE ROLES", `ROL ACTUALIZADO: ${nombreMostrar} | MÓDULOS: ${modulos.join(", ")}`, operador);
     res.json({ exito: true, mensaje: `Rol "${codigo}" guardado correctamente.` });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] POST /roles:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -119,7 +122,8 @@ router.delete("/roles/:codigo", async (req, res) => {
     await registrarEventoAuditoria(codigo, "ELIMINACIÓN DE ROL", `EL ROL ${codigo} FUE ELIMINADO DEL CATÁLOGO.`, operador);
     res.json({ exito: true, mensaje: `Rol "${codigo}" eliminado.` });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] DELETE /roles/:codigo:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -133,7 +137,8 @@ router.get("/estado-dominio", async (req, res) => {
     const q = await pool.query("SELECT * FROM config_app WHERE id = 1 LIMIT 1");
     res.json({ exito: true, datos: q.rows[0] || {} });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] GET /estado-dominio:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -216,7 +221,8 @@ router.post("/estado-dominio", async (req, res) => {
         : "Acceso Externo SUSPENDIDO y aviso publicado en el Dashboard de Login.",
     });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] POST /estado-dominio:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -258,7 +264,8 @@ router.get("/usuarios", async (req, res) => {
     });
     res.json({ exito: true, datos });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] GET /usuarios:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -332,7 +339,8 @@ router.post("/usuarios", async (req, res) => {
 
     res.json({ exito: true, mensaje: esNuevo ? "Usuario creado correctamente." : "Usuario actualizado correctamente." });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] POST /usuarios:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -395,7 +403,8 @@ router.post("/usuarios/:correo/bloqueo", async (req, res) => {
 
     res.json({ exito: true, mensaje: `Usuario bloqueado temporalmente hasta ${fmt}.` });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] POST /usuarios/:correo/bloqueo:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -420,7 +429,8 @@ router.delete("/usuarios/:correo", async (req, res) => {
     );
     res.json({ exito: true, mensaje: "Usuario eliminado correctamente." });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] DELETE /usuarios/:correo:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -432,7 +442,8 @@ router.get("/directorio", async (req, res) => {
     const result = await pool.query("SELECT * FROM directorio_jefaturas ORDER BY cod_dep ASC");
     res.json({ exito: true, datos: result.rows });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] GET /directorio:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -477,7 +488,8 @@ router.post("/directorio", async (req, res) => {
 
     res.json({ exito: true, mensaje: "Departamento guardado y confirmado en base de datos." });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] POST /directorio:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -504,7 +516,8 @@ router.get("/privilegios", async (req, res) => {
 
     res.json({ exito: true, datos });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] GET /privilegios:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -569,7 +582,8 @@ router.post("/privilegios/item", async (req, res) => {
 
     res.json({ exito: true, codigoGenerado: nuevoCodigoP, mensaje: `Se generó con éxito el código: ${nuevoCodigoP}` });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] POST /privilegios/item:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -586,7 +600,8 @@ router.get("/privilegios/siguiente-dpm", async (req, res) => {
     });
     res.json({ exito: true, siguienteDPM: `DPM${String(max + 1).padStart(2, "0")}` });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] GET /privilegios/siguiente-dpm:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -626,7 +641,8 @@ router.post("/privilegios/bloque", async (req, res) => {
     res.json({ exito: true, mensaje: "Bloque de privilegios creado." });
   } catch (err) {
     await client.query("ROLLBACK");
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] POST /privilegios/bloque:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   } finally {
     client.release();
   }
@@ -640,7 +656,8 @@ router.delete("/privilegios/:codigoP", async (req, res) => {
     await registrarCambioExpediente(codigoP, "PROCEDIMIENTO ELIMINADO", "SE ELIMINÓ EL CÓDIGO DEL CATÁLOGO MAESTRO.", operador);
     res.json({ exito: true, mensaje: "Privilegio eliminado de la base de datos." });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] DELETE /privilegios/:codigoP:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -654,7 +671,8 @@ router.get("/medicos", async (req, res) => {
     );
     res.json({ exito: true, datos: result.rows });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] GET /medicos:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -664,7 +682,8 @@ router.get("/medicos/:folio/historial", async (req, res) => {
     const result = await pool.query("SELECT * FROM cambios WHERE UPPER(TRIM(folio)) = $1 ORDER BY fecha DESC", [folio]);
     res.json({ exito: true, datos: result.rows });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] GET /medicos/:folio/historial:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -695,7 +714,8 @@ router.post("/medicos/:folio/gestion", async (req, res) => {
 
     res.json({ exito: true, mensaje: `Expediente ${folio} gestionado.` });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] POST /medicos/:folio/gestion:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -712,7 +732,8 @@ router.get("/bitacora-accesos", async (req, res) => {
     }));
     res.json(datos);
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] GET /bitacora-accesos:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -723,7 +744,8 @@ router.post("/config-app", async (req, res) => {
     await pool.query("UPDATE config_app SET mantenimiento = $1, banner = $2", [mantenimiento, banner]);
     res.json({ exito: true, mantenimiento, banner });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[admin] POST /config-app:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 

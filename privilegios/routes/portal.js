@@ -106,7 +106,8 @@ router.post("/autenticar", exigirModulos(["portal", "consulta"]), async (req, re
       },
     });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: "Error de servidor: " + err.message });
+    console.error("[portal] POST /autenticar:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -165,7 +166,8 @@ router.post("/refrendo", exigirModulos(["portal"], { escritura: true }), async (
     });
   } catch (err) {
     await client.query("ROLLBACK");
-    res.status(500).json({ exito: false, mensaje: "Error de servidor al refrendar en BD: " + err.message });
+    console.error("[portal] POST /refrendo:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor al registrar el refrendo." });
   } finally {
     client.release();
   }
@@ -202,7 +204,8 @@ router.post("/generar-token", exigirModulos(["consulta", "portal", "jefaturas"],
       mensaje: `Nuevo Token ${nuevoToken} generado exitosamente para el Folio ${folClean}`,
     });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: "Error al generar token en DB: " + err.message });
+    console.error("[portal] POST /generar-token:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor al generar el token." });
   }
 });
 
@@ -287,7 +290,8 @@ router.get("/servicios-jefaturas", exigirModulos(["jefaturas"]), async (req, res
 
     res.json({ exito: true, servicios: listaServicios });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[portal] GET /servicios-jefaturas:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -296,7 +300,8 @@ router.get("/medicos-servicio/:codigo", exigirModulos(["jefaturas"]), async (req
     const medicos = await obtenerMedicosDeServicio(req.params.codigo);
     res.json({ exito: true, total: medicos.length, medicos });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[portal] GET /medicos-servicio/:codigo:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -322,7 +327,8 @@ router.post("/tokens-masivos", exigirModulos(["jefaturas"], { escritura: true })
 
     res.json({ exito: true, mensaje: `Se generaron ${generados} nuevos Tokens de acceso.` });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[portal] POST /tokens-masivos:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -395,7 +401,8 @@ router.post("/enviar-reporte-jefatura", exigirModulos(["jefaturas"], { escritura
     await enviarCorreoInstitucional(correoDestino, asunto, html, { envolverPlantilla: false });
     res.json({ exito: true, mensaje: "Informe oficial enviado correctamente." });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[portal] POST /enviar-reporte-jefatura:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 

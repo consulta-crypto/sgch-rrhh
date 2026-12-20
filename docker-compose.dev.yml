@@ -79,6 +79,10 @@ services:
     working_dir: /app
     environment:
       PORT: ${PRIV_INTERNAL_PORT:?PRIV_INTERNAL_PORT requerida en .env.dev}
+      # production: sin trazas de pila en respuestas de error (el log del contenedor conserva el detalle).
+      NODE_ENV: production
+      # Sin proxy inverso delante en dev: no confiar en X-Forwarded-For (ver index.js / resolverTrustProxy).
+      TRUST_PROXY: ${PRIV_TRUST_PROXY:-false}
       DB_HOST: ${PRIV_DB_HOST:?PRIV_DB_HOST requerida en .env.dev}
       DB_PORT: ${PRIV_DB_PORT:?PRIV_DB_PORT requerida en .env.dev}
       DB_NAME: ${PRIV_DB_NAME:?PRIV_DB_NAME requerida en .env.dev}

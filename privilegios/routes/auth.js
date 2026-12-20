@@ -382,7 +382,8 @@ router.post("/login", async (req, res) => {
     }
     return res.status(401).json({ autenticado: false, mensaje: "Correo o clave incorrectos." });
   } catch (error) {
-    res.status(500).json({ autenticado: false, mensaje: "Error interno: " + error.message });
+    console.error("[auth] POST /login:", error);
+    res.status(500).json({ autenticado: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -421,7 +422,8 @@ router.post("/verificar-2fa", async (req, res) => {
     const perms2fa = await obtenerPermisosRol(u.rol);
     return res.json({ autenticado: true, token, correo: u.correo, nombre: u.nombre, rol: u.rol, accesoArea: u.accesoArea, modulosPermitidos: perms2fa.modulosPermitidos, soloLectura: perms2fa.soloLectura });
   } catch (error) {
-    res.status(500).json({ autenticado: false, mensaje: "Error: " + error.message });
+    console.error("[auth] POST /verificar-2fa:", error);
+    res.status(500).json({ autenticado: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -451,7 +453,8 @@ router.post("/recuperar-solicitar", async (req, res) => {
     }
     res.json({ exito: true, mensaje: "Si el correo está registrado, recibirá instrucciones en unos segundos." });
   } catch (error) {
-    res.status(500).json({ exito: false, mensaje: error.message });
+    console.error("[auth] POST /recuperar-solicitar:", error);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -483,7 +486,8 @@ router.post("/recuperar-confirmar", async (req, res) => {
     await registrarEventoAuditoria("CLAVE_RESTABLECIDA", correoClean, "El usuario restableció su clave.", "API_NODE_WEB");
     res.json({ exito: true, mensaje: "Clave actualizada con éxito. Inicie sesión." });
   } catch (error) {
-    res.status(500).json({ exito: false, mensaje: error.message });
+    console.error("[auth] POST /recuperar-confirmar:", error);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
