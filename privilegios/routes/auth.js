@@ -6,6 +6,7 @@ const crypto = require("crypto");
 const { pool, registrarEventoAuditoria, registrarCambioExpediente } = require("../db");
 const { enviarCorreoInstitucional } = require("../mailer");
 const { esCorreoValido } = require("../lib/validacion");
+const sesiones = require("../lib/sesiones");
 
 // Sin valor por defecto: un secreto ausente o corto permitiría forjar tokens de sesión.
 const JWT_SECRET = String(process.env.JWT_SECRET || "");
@@ -43,8 +44,8 @@ const esHashBcrypt = (h) => /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(h);
 const MENSAJE_LOGIN_GENERICO = "Correo o clave incorrectos.";
 
 const codigosTemporales = new Map();
-const sesionesActivas = new Map();
-const bloqueosActivas = new Map(); // NUEVO: Control de sesión única por usuario
+// Las sesiones viven en la tabla "sesiones" (lib/sesiones.js): ya no hay mapas en memoria que se pierdan
+// al reiniciar el proceso ni se "adoptan" tokens desconocidos.
 
 function limpiarCodigosExpirados() {
   const ahora = Date.now();
@@ -55,10 +56,6 @@ function limpiarCodigosExpirados() {
 
 function generarCodigo6Digitos() {
   return String(crypto.randomInt(100000, 1000000));
-}
-
-function generarSessionId() {
-  return crypto.randomBytes(32).toString("hex");
 }
 
 // Comparación en tiempo constante de dos cadenas (false si difieren en longitud).
@@ -74,9 +71,21 @@ function establecerCookieSesion(res, token, req) {
     httpOnly: true,
     sameSite: "lax",
     secure: esHttps,
-    maxAge: 8 * 60 * 60 * 1000,
+    maxAge: sesiones.DURACION_SESION_MS,
     path: "/",
   });
+}
+
+function limpiarCookieSesion(res) {
+  res.clearCookie(COOKIE_NAME, { path: "/", httpOnly: true, sameSite: "lax" });
+}
+
+// Crea la sesión en BD (revocando las anteriores del usuario) y emite el JWT SOLO en la cookie HttpOnly.
+// El JWT ya no viaja en el JSON de respuesta; solo transporta correo + sessionId (rol y área se leen de BD).
+async function emitirSesion(res, req, correo) {
+  const { sessionId } = await sesiones.crearSesion(correo, req);
+  const token = jwt.sign({ correo, sessionId }, JWT_SECRET, { expiresIn: Math.floor(sesiones.DURACION_SESION_MS / 1000) });
+  establecerCookieSesion(res, token, req);
 }
 
 // Dispositivo confiable (omite 2FA durante 30 días). Valor de la cookie: "<nonce>.<expMs>.<hmac>", donde
@@ -130,6 +139,79 @@ function esDispositivoConfiable(req, correo, pinHash) {
   if (!(exp > Date.now())) return false;
   const esperada = Buffer.from(firmarConfianza(correo, pinHash, nonce, exp), "hex");
   return crypto.timingSafeEqual(esperada, Buffer.from(firma, "hex"));
+}
+
+// Autenticación de una petición. El JWT se lee EXCLUSIVAMENTE de la cookie HttpOnly hu_priv_token:
+// Authorization: Bearer y ?token= se ignoran (un token en la URL queda en historial, logs y Referer).
+// Devuelve { ok: true, usuario } o { ok: false, sinCookie, motivo, mensaje }. "usuario" lleva el rol y el
+// área ACTUALES de la BD, no los del momento del login.
+// Claves: motivo_revocacion de la sesión o estado del usuario. Los textos en MAYÚSCULAS los reconoce
+// public/api-bridge.js para mostrar el aviso adecuado.
+const MENSAJES_RECHAZO = {
+  NUEVO_LOGIN: "DUPLICATED_SESSION",
+  BLOQUEADO: "CUENTA_BLOQUEADA_TEMPORALMENTE",
+  BLOQUEO_ADMIN: "CUENTA_BLOQUEADA_TEMPORALMENTE",
+  USUARIO_BLOQUEADO: "CUENTA_BLOQUEADA_TEMPORALMENTE",
+  SUSPENDIDO: "Cuenta suspendida.",
+  SUSPENSION_ADMIN: "Cuenta suspendida.",
+  USUARIO_SUSPENDIDO: "Cuenta suspendida.",
+  ACCESO_EXTERNO_SUSPENDIDO: "ACCESO_EXTERNO_SUSPENDIDO",
+};
+async function autenticarPeticion(req) {
+  const token = leerCookieAuth(req, COOKIE_NAME);
+  if (!token) return { ok: false, sinCookie: true, motivo: "SIN_COOKIE", mensaje: "Acceso denegado: Sesión no iniciada." };
+
+  let datos;
+  try {
+    datos = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] });
+  } catch (e) {
+    return { ok: false, motivo: "JWT_INVALIDO", mensaje: "Sesión expirada o token inválido." };
+  }
+  const correo = String((datos && datos.correo) || "").toLowerCase().trim();
+  if (!correo || !datos.sessionId) return { ok: false, motivo: "JWT_SIN_SESION", mensaje: "Sesión expirada o token inválido." };
+
+  const v = await sesiones.validarSesion(String(datos.sessionId), correo);
+  if (!v.valida) {
+    const motivoRev = String(v.motivo).replace(/^REVOCADA:/, "");
+    return { ok: false, motivo: v.motivo, mensaje: MENSAJES_RECHAZO[motivoRev] || "Sesión expirada o no iniciada." };
+  }
+
+  const fila = await sesiones.obtenerEstadoUsuario(correo);
+  const noOperativo = sesiones.motivoUsuarioNoOperativo(fila);
+  if (noOperativo) {
+    await sesiones.revocarSesion(String(datos.sessionId), `USUARIO_${noOperativo}`);
+    return { ok: false, motivo: `USUARIO_${noOperativo}`, mensaje: MENSAJES_RECHAZO[noOperativo] || "Sesión expirada o no iniciada." };
+  }
+
+  return {
+    ok: true,
+    usuario: {
+      correo,
+      sessionId: String(datos.sessionId),
+      rol: String(fila.rol || "").trim().toUpperCase(),
+      area: String(fila.area || "TOTAL").trim().toUpperCase(),
+      nombre: fila.nombre_usuario || "Usuario",
+    },
+  };
+}
+
+// Aviso por correo de cambio/restablecimiento de PIN (nunca incluye el PIN). No interrumpe la operación.
+async function notificarCambioPin(correo, nombre, origen) {
+  const fecha = new Date().toLocaleString("es-MX", { timeZone: "America/Monterrey", dateStyle: "long", timeStyle: "short" });
+  const esc = (t) => String(t || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  try {
+    await enviarCorreoInstitucional(
+      correo,
+      "Aviso de seguridad: su clave de acceso fue cambiada - Sistema de Privilegios",
+      `<h3 style="color:#0d6efd;">Cambio de clave de acceso</h3>
+       <p>Hola <strong>${esc(nombre || correo)}</strong>,</p>
+       <p>Le informamos que la clave de acceso (PIN) de su cuenta del Sistema de Privilegios fue
+          <strong>${esc(origen)}</strong> el ${esc(fecha)}. Por seguridad se cerraron sus sesiones abiertas.</p>
+       <p>Si usted no realizó ni solicitó este cambio, comuníquese de inmediato con la Coordinación de Calidad.</p>`
+    );
+  } catch (e) {
+    console.error(`[auth] No se pudo enviar el aviso de cambio de PIN a ${correo}:`, e.message);
+  }
 }
 
 async function obtenerPermisosRol(rolCodigo) {
@@ -230,69 +312,38 @@ async function consultarEstadoSistema(forzarFresco = false) {
   };
 }
 
-// 1. ENDPOINT DE SESIÓN (Restaura la sesión y valida que no haya otro dispositivo activo)
-router.get("/sesion", (req, res) => {
-  const raw = req.headers.cookie || "";
-  let token = null;
-  for (const parte of raw.split(";")) {
-    const [k, ...v] = parte.trim().split("=");
-    if (k === COOKIE_NAME) token = decodeURIComponent(v.join("="));
-  }
-  if (!token && req.headers.authorization) token = req.headers.authorization.split(" ")[1];
-  if (!token) return res.json({ autenticado: false });
-
-  jwt.verify(token, JWT_SECRET, (err, user) => {
-    if (err) return res.json({ autenticado: false });
-
-    consultarEstadoSistema().then((estApp) => {
-      if (!estApp.accesoExternoActivo && esPeticionExterna(req)) {
-        sesionesActivas.delete(user.correo);
-        res.clearCookie(COOKIE_NAME, { path: "/" });
-        return res.json({ autenticado: false, mantenimiento: true, accesoExternoSuspendido: true, mensaje: "Acceso externo suspendido por actualización." });
-      }
-      continuarValidacionSesion();
-    });
-    return;
-    function continuarValidacionSesion() {
-    const activeId = sesionesActivas.get(user.correo);
-    if (activeId && activeId !== user.sessionId) return res.json({ autenticado: false });
-    if (!activeId) sesionesActivas.set(user.correo, user.sessionId);
-
-    pool.query("SELECT nombre_usuario, estatus, rol, area, bloqueado_hasta FROM usuarios WHERE LOWER(TRIM(correo_usuario)) = $1", [user.correo])
-      .then(async (r) => {
-        if (r.rows.length > 0) {
-          const uRow = r.rows[0];
-          if (uRow.bloqueado_hasta && new Date(uRow.bloqueado_hasta) > new Date()) {
-            sesionesActivas.delete(user.correo);
-            return res.json({ autenticado: false, mensaje: "Cuenta bloqueada temporalmente." });
-          }
-          if (String(uRow.estatus || "ACTIVO").trim().toUpperCase() !== "ACTIVO") {
-            sesionesActivas.delete(user.correo);
-            return res.json({ autenticado: false, mensaje: "Cuenta suspendida." });
-          }
-          const rolActual = String(uRow.rol || uRow.area || user.rol || "").trim().toUpperCase();
-          const areaActual = String(uRow.area || user.area || "TOTAL").trim().toUpperCase();
-          const perms = await obtenerPermisosRol(rolActual);
-          return res.json({
-            autenticado: true,
-            token,
-            correo: user.correo,
-            rol: rolActual,
-            accesoArea: areaActual,
-            nombre: uRow.nombre_usuario || "Usuario",
-            modulosPermitidos: perms.modulosPermitidos,
-            soloLectura: perms.soloLectura,
-          });
-        }
-        const permsDef = await obtenerPermisosRol(user.rol);
-        res.json({ autenticado: true, correo: user.correo, rol: user.rol, accesoArea: user.area, nombre: "Usuario", modulosPermitidos: permsDef.modulosPermitidos, soloLectura: permsDef.soloLectura });
-      })
-      .catch(async () => {
-        const permsDef = await obtenerPermisosRol(user.rol);
-        res.json({ autenticado: true, correo: user.correo, rol: user.rol, accesoArea: user.area, nombre: "Usuario", modulosPermitidos: permsDef.modulosPermitidos, soloLectura: permsDef.soloLectura });
-      });
+// 1. ENDPOINT DE SESIÓN: restaura la sesión SOLO desde la cookie HttpOnly y la valida contra la BD.
+//    Sin cookie -> 200 { autenticado:false } (pantalla de login normal).
+//    Cookie presente pero sesión inexistente / revocada / expirada / inactiva / usuario no operativo -> 401.
+router.get("/sesion", async (req, res) => {
+  try {
+    const a = await autenticarPeticion(req);
+    if (!a.ok) {
+      if (a.sinCookie) return res.json({ autenticado: false });
+      limpiarCookieSesion(res);
+      return res.status(401).json({ autenticado: false, mensaje: a.mensaje });
     }
-  });
+    const u = a.usuario;
+    const estApp = await consultarEstadoSistema();
+    if (!estApp.accesoExternoActivo && esPeticionExterna(req)) {
+      await sesiones.revocarSesion(u.sessionId, "ACCESO_EXTERNO_SUSPENDIDO");
+      limpiarCookieSesion(res);
+      return res.json({ autenticado: false, mantenimiento: true, accesoExternoSuspendido: true, mensaje: "Acceso externo suspendido por actualización." });
+    }
+    const perms = await obtenerPermisosRol(u.rol);
+    return res.json({
+      autenticado: true,
+      correo: u.correo,
+      rol: u.rol,
+      accesoArea: u.area,
+      nombre: u.nombre,
+      modulosPermitidos: perms.modulosPermitidos,
+      soloLectura: perms.soloLectura,
+    });
+  } catch (err) {
+    console.error("[auth] GET /sesion:", err);
+    return res.status(500).json({ autenticado: false, mensaje: "Error interno del servidor." });
+  }
 });
 
 router.get("/estado-sistema", async (req, res) => {
@@ -418,9 +469,10 @@ router.post("/login", async (req, res) => {
         userPayload: { correo: correoReal, nombre: nombreReal, rol: rolFinal, accesoArea: areaFinal, pinHash: pinHashActual },
       });
 
+      // El código va solo en el cuerpo: el asunto se ve en notificaciones y vistas previas de bloqueo.
       await enviarCorreoInstitucional(
         correoReal,
-        `Código de Seguridad (${codigo}) - Sistema de Privilegios`,
+        "Código de verificación de acceso - Sistema de Privilegios",
         `<h3 style="color:#0d6efd;">Verificación de Acceso (2FA)</h3>
          <p>Se ha solicitado acceso. Tu código de seguridad es:</p>
          <h2 style="letter-spacing:6px;color:#0d6efd;font-family:monospace;">${codigo}</h2>`
@@ -428,13 +480,10 @@ router.post("/login", async (req, res) => {
       return res.json({ autenticado: false, requiere2FA: true, correo: correoReal, mensaje: "Se envió un código a su correo." });
     }
 
-    const sessionId = generarSessionId();
-    sesionesActivas.set(correoReal, sessionId); // Invalida cualquier sesión previa
-    const token = jwt.sign({ correo: correoReal, rol: rolFinal, area: areaFinal, sessionId }, JWT_SECRET, { expiresIn: "8h" });
-    establecerCookieSesion(res, token, req);
+    await emitirSesion(res, req, correoReal); // revoca en BD cualquier sesión previa del usuario
     await registrarEventoAuditoria("LOGIN_EXITOSO", correoReal, `Inicio de sesión. Rol: ${rolFinal}`, req);
 
-    return res.json({ autenticado: true, token, correo: correoReal, nombre: nombreReal, rol: rolFinal, accesoArea: areaFinal, modulosPermitidos: perms2faRol.modulosPermitidos, soloLectura: perms2faRol.soloLectura });
+    return res.json({ autenticado: true, correo: correoReal, nombre: nombreReal, rol: rolFinal, accesoArea: areaFinal, modulosPermitidos: perms2faRol.modulosPermitidos, soloLectura: perms2faRol.soloLectura });
   } catch (error) {
     console.error("[auth] POST /login:", error);
     res.status(500).json({ autenticado: false, mensaje: "Error interno del servidor." });
@@ -472,16 +521,19 @@ router.post("/verificar-2fa", async (req, res) => {
     codigosTemporales.delete(`2FA:${correoClean}`);
     const u = registro.userPayload;
     
-    const sessionId = generarSessionId();
-    sesionesActivas.set(u.correo, sessionId); // Cierra sesiones en otros navegadores
-    const token = jwt.sign({ correo: u.correo, rol: u.rol, area: u.accesoArea, sessionId }, JWT_SECRET, { expiresIn: "8h" });
-    
-    establecerCookieSesion(res, token, req);
+    // Revalida el estado de la cuenta: pudo suspenderse o bloquearse durante los 5 min del código.
+    sesiones.invalidarCacheUsuario(u.correo);
+    if (sesiones.motivoUsuarioNoOperativo(await sesiones.obtenerEstadoUsuario(u.correo))) {
+      await registrarEventoAuditoria("2FA_FALLIDO", u.correo, "Motivo: CUENTA_NO_OPERATIVA al verificar el código", req);
+      return res.status(401).json({ autenticado: false, mensaje: MENSAJE_LOGIN_GENERICO });
+    }
+
+    await emitirSesion(res, req, u.correo); // revoca en BD cualquier sesión previa del usuario
     establecerDispositivoConfiable(res, req, u.correo, u.pinHash);
 
     await registrarEventoAuditoria("LOGIN_2FA_EXITOSO", u.correo, "Acceso verificado.", req);
     const perms2fa = await obtenerPermisosRol(u.rol);
-    return res.json({ autenticado: true, token, correo: u.correo, nombre: u.nombre, rol: u.rol, accesoArea: u.accesoArea, modulosPermitidos: perms2fa.modulosPermitidos, soloLectura: perms2fa.soloLectura });
+    return res.json({ autenticado: true, correo: u.correo, nombre: u.nombre, rol: u.rol, accesoArea: u.accesoArea, modulosPermitidos: perms2fa.modulosPermitidos, soloLectura: perms2fa.soloLectura });
   } catch (error) {
     console.error("[auth] POST /verificar-2fa:", error);
     res.status(500).json({ autenticado: false, mensaje: "Error interno del servidor." });
@@ -504,7 +556,7 @@ router.post("/recuperar-solicitar", async (req, res) => {
 
       await enviarCorreoInstitucional(
         correoClean,
-        `Recuperación de Clave (${codigo})`,
+        "Recuperación de clave de acceso - Sistema de Privilegios",
         `<h3 style="color:#0d6efd;">Restablecimiento de Clave</h3>
          <p>Hola <strong>${u.nombre_usuario}</strong>,</p>
          <p>CÓDIGO DE RECUPERACIÓN (Válido por 10 min):</p>
@@ -548,13 +600,17 @@ router.post("/recuperar-confirmar", async (req, res) => {
     }
 
     const hashNuevo = await bcrypt.hash(nuevoPin, BCRYPT_COSTO);
-    await pool.query("UPDATE usuarios SET pin = $1 WHERE LOWER(TRIM(correo_usuario)) = $2", [hashNuevo, correoClean]);
+    const upd = await pool.query(
+      "UPDATE usuarios SET pin = $1 WHERE LOWER(TRIM(correo_usuario)) = $2 RETURNING nombre_usuario",
+      [hashNuevo, correoClean]
+    );
     codigosTemporales.delete(`REC:${correoClean}`);
-    
-    // Invalidar sesiones activas tras cambio de clave
-    sesionesActivas.delete(correoClean);
 
-    await registrarEventoAuditoria("CLAVE_RESTABLECIDA", correoClean, "El usuario restableció su clave.", req);
+    // Revocar en BD todas las sesiones abiertas tras el cambio de clave.
+    const revocadas = await sesiones.revocarSesionesUsuario(correoClean, "CAMBIO_PIN");
+
+    await registrarEventoAuditoria("CLAVE_RESTABLECIDA", correoClean, `El usuario restableció su clave. Sesiones revocadas: ${revocadas}.`, req);
+    if (upd.rows.length) await notificarCambioPin(correoClean, upd.rows[0].nombre_usuario, "restablecida mediante el código de recuperación enviado a su correo");
     res.json({ exito: true, mensaje: "Clave actualizada con éxito. Inicie sesión." });
   } catch (error) {
     console.error("[auth] POST /recuperar-confirmar:", error);
@@ -562,25 +618,35 @@ router.post("/recuperar-confirmar", async (req, res) => {
   }
 });
 
-// 5. CERRAR SESIÓN
+// 5. CERRAR SESIÓN: revoca la sesión en BD (la misma cookie deja de valer aunque se reenvíe).
 router.post("/logout", async (req, res) => {
-  res.clearCookie(COOKIE_NAME, { path: "/" });
-  
-  // Extraer token para identificar usuario y eliminar su sesión en memoria
-  const raw = req.headers.cookie || "";
-  let token = null;
-  for (const parte of raw.split(";")) {
-    const [k, ...v] = parte.trim().split("=");
-    if (k === COOKIE_NAME) token = decodeURIComponent(v.join("="));
-  }
+  limpiarCookieSesion(res);
+  const token = leerCookieAuth(req, COOKIE_NAME);
   if (token) {
-    jwt.verify(token, JWT_SECRET, (err, user) => {
-      if (!err && user && user.correo) sesionesActivas.delete(user.correo);
-    });
+    try {
+      // Firma verificada; se acepta un JWT caducado solo para poder marcar su sesión como revocada.
+      const datos = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"], ignoreExpiration: true });
+      if (datos && datos.sessionId && (await sesiones.revocarSesion(String(datos.sessionId), "LOGOUT"))) {
+        await registrarEventoAuditoria("LOGOUT", String(datos.correo || ""), "Cierre de sesión.", req);
+      }
+    } catch (e) {
+      /* token inválido o error de BD: la cookie ya se borró */
+    }
   }
   res.json({ exito: true });
 });
 
 router.post("/bloqueo", async (req, res) => { res.json({ exito: true }); });
 
-module.exports = { router, JWT_SECRET, COOKIE_NAME, sesionesActivas, bloqueosActivas, obtenerPermisosRol, consultarEstadoSistema, invalidarCacheEstadoSistema, esPeticionExterna };
+module.exports = {
+  router,
+  JWT_SECRET,
+  COOKIE_NAME,
+  autenticarPeticion,
+  limpiarCookieSesion,
+  notificarCambioPin,
+  obtenerPermisosRol,
+  consultarEstadoSistema,
+  invalidarCacheEstadoSistema,
+  esPeticionExterna,
+};

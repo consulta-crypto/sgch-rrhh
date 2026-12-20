@@ -642,7 +642,7 @@ window.cargarDirectorioGeneral = function() {
     if (window.poblarFiltrosSelectoresDirectorio) window.poblarFiltrosSelectoresDirectorio(cacheMedicos);
     window.calcularYRenderizarKPIsReactivos(cacheMedicos);
     window.filtrarPorKPI('TODOS'); 
-  }).getDirectorioMedicosV2(userMail, '');
+  }).getDirectorioMedicosV2();
 };
 
 window.abrirModalExpediente = function(folio) {
@@ -1277,13 +1277,12 @@ window.guardarUbicacionModalUI = function() {
   if (btn) btn.disabled = true;
   if (st) st.innerHTML = '<span class="text-primary">Guardando...</span>';
 
+  // La sesión viaja en la cookie HttpOnly; no se lee ni se envía ningún token desde el navegador.
   var headers = { 'Content-Type': 'application/json' };
-  var jwt = localStorage.getItem('token') || localStorage.getItem('jwt') || sessionStorage.getItem('token') || '';
-  if (jwt) headers['Authorization'] = 'Bearer ' + jwt;
 
   fetch('/api/medicos/actualizar-ubicacion', {
     method: 'POST',
-    credentials: 'same-origin',
+    credentials: 'include',
     headers: headers,
     body: JSON.stringify({ folio: folio, ubicacion: ubicacion })
   })

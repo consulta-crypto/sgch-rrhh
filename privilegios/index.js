@@ -4,11 +4,11 @@ const fs = require("fs");
 const path = require("path");
 const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
-const jwt = require("jsonwebtoken");
 require("dotenv").config();
 
 const { pool } = require("./db");
-const { router: authRouter, JWT_SECRET, COOKIE_NAME, sesionesActivas, bloqueosActivas, consultarEstadoSistema, esPeticionExterna } = require("./routes/auth");
+const { router: authRouter, autenticarPeticion, limpiarCookieSesion, consultarEstadoSistema, esPeticionExterna } = require("./routes/auth");
+const { revocarSesion } = require("./lib/sesiones");
 const { exigirPermiso, operadorDe, registrarBitacoraAuditoria, registrarEventoSeguridad } = require("./lib/autorizacion");
 const medicosRouter = require("./routes/medicos");
 const comiteRouter = require("./routes/comite");
@@ -128,61 +128,29 @@ const recuperacionCuentaLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-function leerCookie(req, nombre) {
-  const raw = req.headers.cookie;
-  if (!raw) return null;
-  for (const parte of raw.split(";")) {
-    const [k, ...v] = parte.trim().split("=");
-    if (k === nombre) return decodeURIComponent(v.join("="));
-  }
-  return null;
-}
-
-// 🛡️ MIDDLEWARE: PROTECCIÓN Y SESIÓN ÚNICA ESTRICTA
-function verificarJWT(req, res, next) {
-  const authHeader = req.headers.authorization;
-  const token =
-    leerCookie(req, COOKIE_NAME) ||
-    (authHeader && authHeader.split(" ")[1]) ||
-    req.query.token;
-
-  if (!token) {
-    return res.status(401).json({ exito: false, mensaje: "Acceso denegado: Sesión no iniciada." });
-  }
-
-  jwt.verify(token, JWT_SECRET, async (err, user) => {
-    if (err) {
-      return res.status(403).json({ exito: false, mensaje: "Sesión expirada o token inválido." });
+// 🛡️ MIDDLEWARE: sesión SOLO por cookie HttpOnly (hu_priv_token) validada contra la tabla "sesiones".
+// Rechaza con 401 si no hay cookie, el JWT no es válido, la sesión no existe / está revocada / expiró /
+// superó la inactividad, o el usuario está suspendido o bloqueado. Authorization: Bearer y ?token= se
+// ignoran. req.usuarioSesion lleva el rol y el área ACTUALES de la BD (no los congelados en el JWT).
+async function verificarJWT(req, res, next) {
+  try {
+    const a = await autenticarPeticion(req);
+    if (!a.ok) {
+      if (!a.sinCookie) limpiarCookieSesion(res);
+      return res.status(401).json({ exito: false, mensaje: a.mensaje });
     }
-    
-    // Validar bloqueo activo y Sesión Única Estricta
-    if (user.correo) {
-      const blq = bloqueosActivas.get(user.correo);
-      if (blq && blq.hasta > Date.now()) {
-        sesionesActivas.delete(user.correo);
-        res.clearCookie(COOKIE_NAME, { path: "/" });
-        return res.status(403).json({ exito: false, mensaje: "CUENTA_BLOQUEADA_TEMPORALMENTE" });
-      }
-      if (user.sessionId) {
-        const activeId = sesionesActivas.get(user.correo);
-        if (activeId && activeId !== user.sessionId) {
-          res.clearCookie(COOKIE_NAME, { path: "/" });
-          return res.status(403).json({ exito: false, mensaje: "DUPLICATED_SESSION" });
-        }
-        if (!activeId) sesionesActivas.set(user.correo, user.sessionId);
-      }
-    }
-
     const estApi = await consultarEstadoSistema();
     if (!estApi.accesoExternoActivo && esPeticionExterna(req)) {
-      if (user.correo) sesionesActivas.delete(user.correo);
-      res.clearCookie(COOKIE_NAME, { path: "/" });
+      await revocarSesion(a.usuario.sessionId, "ACCESO_EXTERNO_SUSPENDIDO");
+      limpiarCookieSesion(res);
       return res.status(403).json({ exito: false, mensaje: "ACCESO_EXTERNO_SUSPENDIDO" });
     }
-    req.usuarioSesion = user;
-    req.tokenActivo = token;
+    req.usuarioSesion = a.usuario;
     next();
-  });
+  } catch (err) {
+    console.error("[index] verificarJWT:", err);
+    return res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
+  }
 }
 
 app.use(express.static(path.join(__dirname, "public")));
@@ -256,7 +224,8 @@ app.get("/expedientes/:carpeta", verificarJWT, exigirLecturaExpedientes, (req, r
         const encodedSub = relPath.split("/").map(encodeURIComponent).join("/");
         items.push({
           nombre: relPath,
-          url: `/expedientes/${encodeURIComponent(carpetaSeguro)}/${encodedSub}?token=${encodeURIComponent(req.tokenActivo)}`,
+          // Sin ?token=: la cookie HttpOnly viaja sola en el mismo origen.
+          url: `/expedientes/${encodeURIComponent(carpetaSeguro)}/${encodedSub}`,
         });
       }
     }
@@ -310,13 +279,13 @@ app.use(
   (req, res, next) => {
     const rutasPublicas = ["/verificar-token", "/catalogos", "/guardar"];
     if (rutasPublicas.includes(req.path)) {
-      const tok = leerCookie(req, COOKIE_NAME);
-      if (tok) {
-        try {
-          req.usuarioSesion = jwt.verify(tok, JWT_SECRET);
-        } catch (e) {}
-      }
-      return next();
+      // Sesión opcional (modo asistido por SUPER_ADMIN): solo cuenta si es válida en BD.
+      return autenticarPeticion(req)
+        .then((a) => {
+          if (a.ok) req.usuarioSesion = a.usuario;
+        })
+        .catch((e) => console.error("[index] preregistro: sesión opcional:", e.message))
+        .then(() => next());
     }
     // Rutas internas (invitaciones, ventanilla, creación de expediente): sesión + módulo; las
     // mutaciones rechazan solo lectura.

@@ -2,7 +2,8 @@ const express = require("express");
 const router = express.Router();
 const bcrypt = require("bcryptjs");
 const { pool, registrarCambioExpediente, registrarEventoAuditoria } = require("../db");
-const { sesionesActivas, bloqueosActivas, invalidarCacheEstadoSistema } = require("./auth");
+const { invalidarCacheEstadoSistema, notificarCambioPin } = require("./auth");
+const { revocarSesionesUsuario, revocarSesionesExcepto, correosConSesionActiva, invalidarCacheUsuario } = require("../lib/sesiones");
 const { esAdministrador, operadorDe, rolDeSesion, denegar } = require("../lib/autorizacion");
 const { validarCuerpo, validarCampos, responderInvalido, LIMITES } = require("../lib/validacion");
 
@@ -233,11 +234,7 @@ router.post("/estado-dominio", validarCuerpo({
       const correosAdmin = new Set(adminsRes.rows.map(r => r.correo));
       correosAdmin.add("calidad.rh.hu@gmail.com");
       correosAdmin.add("consulta@psicmeizoso.com");
-      for (const correoSes of Array.from(sesionesActivas.keys())) {
-        if (!correosAdmin.has(String(correoSes).toLowerCase())) {
-          sesionesActivas.delete(correoSes);
-        }
-      }
+      await revocarSesionesExcepto(correosAdmin, "ACCESO_EXTERNO_SUSPENDIDO");
     }
 
     await registrarEventoAuditoria(
@@ -283,6 +280,7 @@ router.get("/usuarios", async (req, res) => {
         correo_usuario ASC
     `);
 
+    const conSesion = await correosConSesionActiva();
     const datos = result.rows.map((u) => {
       const correoNorm = String(u.correo_usuario || "").trim().toLowerCase();
       const bloqueadoActivo = Boolean(u.bloqueado_hasta && new Date(u.bloqueado_hasta) > new Date());
@@ -291,7 +289,7 @@ router.get("/usuarios", async (req, res) => {
         nombre_completo: u.nombre_usuario || "",
         rol_efectivo: String(u.rol || u.area || "CONSULTA").trim().toUpperCase(),
         bloqueado_activo: bloqueadoActivo,
-        sesion_activa: Boolean(correoNorm && sesionesActivas.has(correoNorm)),
+        sesion_activa: Boolean(correoNorm && conSesion.has(correoNorm)),
         pin: "••••••",
       };
     });
@@ -329,6 +327,7 @@ router.post("/usuarios", async (req, res) => {
     }
     if (await bloquearEscaladaSuperAdmin(req, res, correo, rol)) return;
 
+    const pinCambiado = Boolean(pin && pin !== "••••••");
     if (esNuevo) {
       const existe = await pool.query("SELECT 1 FROM usuarios WHERE LOWER(TRIM(correo_usuario)) = $1", [correo]);
       if (existe.rows.length > 0) {
@@ -362,13 +361,16 @@ router.post("/usuarios", async (req, res) => {
         );
       }
 
-      sesionesActivas.delete(correo);
-      if (estatus !== "ACTIVO") {
-        bloqueosActivas.set(correo, { hasta: Date.now() + 365 * 24 * 3600 * 1000, motivo: "Cuenta suspendida" });
-      } else {
-        bloqueosActivas.delete(correo);
-      }
+      // Edición (rol, estatus, área o PIN): se revocan en BD las sesiones del usuario para que el cambio
+      // surta efecto de inmediato. Si el administrador se edita a sí mismo conserva su sesión actual.
+      const motivoRev = pinCambiado ? "CAMBIO_PIN" : estatus !== "ACTIVO" ? "SUSPENSION_ADMIN" : "EDICION_ADMIN";
+      const esPropia = correo === String(operador).toLowerCase();
+      await revocarSesionesUsuario(correo, motivoRev, {
+        exceptoSessionId: esPropia && req.usuarioSesion ? req.usuarioSesion.sessionId : null,
+      });
+      if (pinCambiado) await notificarCambioPin(correo, nombre, "cambiada por un administrador del sistema");
     }
+    invalidarCacheUsuario(correo);
 
     await registrarEventoAuditoria(
       esNuevo ? "NUEVO_USUARIO" : "EDICION_USUARIO",
@@ -411,7 +413,7 @@ router.post("/usuarios/:correo/bloqueo", async (req, res) => {
          WHERE LOWER(TRIM(correo_usuario)) = $1`,
         [correo]
       );
-      bloqueosActivas.delete(correo);
+      invalidarCacheUsuario(correo);
       await registrarEventoAuditoria("DESBLOQUEO_USUARIO", operador, `USUARIO: ${correo} | ACCESO REHABILITADO MANUALMENTE.`, req);
       return res.json({ exito: true, mensaje: "Bloqueo retirado. El usuario ya puede ingresar." });
     }
@@ -436,8 +438,7 @@ router.post("/usuarios/:correo/bloqueo", async (req, res) => {
       [fechaHasta.toISOString(), motivo || "Bloqueo temporal aplicado por SUPER_ADMIN", correo]
     );
 
-    sesionesActivas.delete(correo);
-    bloqueosActivas.set(correo, { hasta: fechaHasta.getTime(), motivo: motivo || "Bloqueo temporal" });
+    await revocarSesionesUsuario(correo, "BLOQUEO_ADMIN");
 
     const fmt = fechaHasta.toLocaleString("es-MX", { timeZone: "America/Monterrey", dateStyle: "short", timeStyle: "short" });
     await registrarEventoAuditoria(
@@ -465,8 +466,7 @@ router.delete("/usuarios/:correo", async (req, res) => {
     if (await bloquearEscaladaSuperAdmin(req, res, correo, null)) return;
 
     await pool.query("DELETE FROM usuarios WHERE LOWER(TRIM(correo_usuario)) = $1", [correo]);
-    sesionesActivas.delete(correo);
-    bloqueosActivas.delete(correo);
+    await revocarSesionesUsuario(correo, "ELIMINACION_USUARIO");
 
     await registrarEventoAuditoria(
       "ELIMINACION_USUARIO",

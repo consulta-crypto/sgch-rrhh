@@ -33,28 +33,51 @@ function __normalizarFechasISOObj(val) {
     return "";
   }
 
-  function getTokenSesion() {
-    try {
-      const s = JSON.parse(sessionStorage.getItem("SESION_PRIVILEGIOS") || "{}");
-      if (s.token) return s.token;
-    } catch (e) {}
-    return "";
+  // La sesión viaja SOLO en la cookie HttpOnly hu_priv_token (inaccesible para JavaScript). En el
+  // navegador únicamente se guarda el perfil no sensible (correo, nombre, rol, módulos) para la interfaz;
+  // nunca el JWT ni el PIN. Se eliminan restos de versiones anteriores que sí guardaban el token.
+  function guardarPerfilSesion(res) {
+    sessionStorage.setItem(
+      "SESION_PRIVILEGIOS",
+      JSON.stringify({
+        autenticado: true,
+        correo: res.correo,
+        nombre: res.nombre || "Usuario",
+        rol: res.rol,
+        accesoArea: res.accesoArea,
+        modulosPermitidos: res.modulosPermitidos,
+        soloLectura: res.soloLectura,
+      })
+    );
   }
+  (function purgarTokensHeredados() {
+    try {
+      const s = JSON.parse(sessionStorage.getItem("SESION_PRIVILEGIOS") || "null");
+      if (s && (s.token || s.pin)) {
+        delete s.token;
+        delete s.pin;
+        sessionStorage.setItem("SESION_PRIVILEGIOS", JSON.stringify(s));
+      }
+      ["token", "jwt"].forEach((k) => {
+        localStorage.removeItem(k);
+        sessionStorage.removeItem(k);
+      });
+    } catch (e) {}
+  })();
 
   function tieneSesionLocal() {
-    return Boolean(getOperador() || getTokenSesion());
+    return Boolean(getOperador());
   }
 
-  // Adjuntar automáticamente cookie y Authorization Bearer a cualquier fetch("/api/...")
+  // Asegura que la cookie de sesión acompañe a cualquier fetch("/api/..."). No se añade Authorization.
   const _origFetch = window.fetch.bind(window);
   window.fetch = function (input, init) {
     const urlStr = typeof input === "string" ? input : (input && input.url) || "";
     if (urlStr.includes("/api/")) {
       const opts = Object.assign({}, init);
       if (!opts.credentials) opts.credentials = "include";
-      const tok = getTokenSesion();
       const hdrs = new Headers(opts.headers || (input instanceof Request ? input.headers : undefined));
-      if (tok && !hdrs.has("Authorization")) hdrs.set("Authorization", "Bearer " + tok);
+      hdrs.delete("Authorization");
       const op = getOperador();
       if (op && !hdrs.has("x-usuario-operador")) hdrs.set("x-usuario-operador", op);
       opts.headers = hdrs;
@@ -64,13 +87,11 @@ function __normalizarFechasISOObj(val) {
   };
 
   async function apiFetch(url, options = {}) {
-    const tok = getTokenSesion();
     const headers = Object.assign(
       {
         "Content-Type": "application/json",
         "x-usuario-operador": getOperador(),
       },
-      tok ? { Authorization: "Bearer " + tok } : {},
       options.headers || {}
     );
 
@@ -120,20 +141,18 @@ function __normalizarFechasISOObj(val) {
 
   const ENDPOINTS = {
     consultarEstadoSistema: () => apiFetch("/api/auth/estado-sistema"),
+    // Consulta siempre al servidor (la cookie decide). Un 401 (sin sesión, revocada o caducada) se trata
+    // en silencio como "no autenticado": no muestra alertas ni modales de error.
     obtenerSesionUsuario: async () => {
       try {
-        const s = JSON.parse(sessionStorage.getItem("SESION_PRIVILEGIOS"));
-        if (s && s.autenticado) return s;
-      } catch (e) {}
-
-      try {
-        const res = await apiFetch("/api/auth/sesion");
-        if (res.autenticado) {
-          sessionStorage.setItem("SESION_PRIVILEGIOS", JSON.stringify({
-            autenticado: true, token: res.token || "", correo: res.correo, nombre: res.nombre, rol: res.rol, accesoArea: res.accesoArea, modulosPermitidos: res.modulosPermitidos, soloLectura: res.soloLectura
-          }));
+        const r = await fetch("/api/auth/sesion", { credentials: "include" });
+        const res = await r.json().catch(() => ({ autenticado: false }));
+        if (r.ok && res.autenticado) {
+          guardarPerfilSesion(res);
+          return res;
         }
-        return res;
+        sessionStorage.removeItem("SESION_PRIVILEGIOS");
+        return { autenticado: false };
       } catch (err) {
         return { autenticado: false };
       }
@@ -154,10 +173,7 @@ function __normalizarFechasISOObj(val) {
       if (res.autenticado) {
         window._alertSesionMostrado = false;
         sessionStorage.removeItem("RELOAD_LIMPIO");
-        sessionStorage.setItem(
-          "SESION_PRIVILEGIOS",
-          JSON.stringify({ autenticado: true, token: res.token || "", correo: res.correo, nombre: res.nombre, rol: res.rol, accesoArea: res.accesoArea, modulosPermitidos: res.modulosPermitidos, soloLectura: res.soloLectura })
-        );
+        guardarPerfilSesion(res);
         setTimeout(() => {
           const puedeVerComite = res.rol === "SUPER_ADMIN" || (Array.isArray(res.modulosPermitidos) && res.modulosPermitidos.includes("comite"));
         if (puedeVerComite && typeof window.cargarDropdownSesionesComite === "function") {
@@ -173,8 +189,9 @@ function __normalizarFechasISOObj(val) {
     },
     registrarBloqueoSeguridadBackend: (correo, intentos) =>
       apiFetch("/api/auth/bloqueo", { method: "POST", body: JSON.stringify({ correo, intentos }) }),
-    getDirectorioMedicosV2: (correo, pin) =>
-      apiFetch("/api/medicos/directorio", { method: "POST", body: JSON.stringify({ correo, pin }) }),
+    // El servidor toma usuario y rol de la sesión (cookie); no se envían correo ni PIN en el cuerpo.
+    getDirectorioMedicosV2: () =>
+      apiFetch("/api/medicos/directorio", { method: "POST", body: JSON.stringify({}) }),
     obtenerPrivilegiosAsignadosBackend: (folio) =>
       apiFetch(`/api/medicos/${encodeURIComponent(folio)}/privilegios`),
     obtenerDetallePrivilegiosMedico: (folio) =>
@@ -442,8 +459,10 @@ function __normalizarFechasISOObj(val) {
   };
   
   window.addEventListener("load", () => {
-    fetch("/api/auth/sesion", { credentials: "same-origin" })
-      .then(r => r.json())
+    // Chequeo inicial silencioso: sin cookie el servidor responde { autenticado:false } (200) y con una
+    // sesión revocada o caducada responde 401; en ambos casos solo se muestra el formulario de login.
+    fetch("/api/auth/sesion", { credentials: "include" })
+      .then(r => r.json().catch(() => ({ autenticado: false })))
       .then(est => {
         if (!est.autenticado) {
           const habiaSesionVieja = Boolean(sessionStorage.getItem("SESION_PRIVILEGIOS"));
@@ -457,9 +476,7 @@ function __normalizarFechasISOObj(val) {
         } else {
           sessionStorage.removeItem("RELOAD_LIMPIO");
           if (!sessionStorage.getItem("SESION_PRIVILEGIOS")) {
-            sessionStorage.setItem("SESION_PRIVILEGIOS", JSON.stringify({
-              autenticado: true, token: est.token || "", correo: est.correo, nombre: est.nombre || "Usuario", rol: est.rol, accesoArea: est.accesoArea, modulosPermitidos: est.modulosPermitidos, soloLectura: est.soloLectura
-            }));
+            guardarPerfilSesion(est);
             window.location.reload();
           }
         }
@@ -470,7 +487,7 @@ function __normalizarFechasISOObj(val) {
     const btn = e.target.closest("button, a");
     if (btn && /salir|cerrar sesi/i.test(btn.textContent || "")) {
       limpiarAlmacenLocalSesion();
-      fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => {});
+      fetch("/api/auth/logout", { method: "POST", credentials: "include" }).catch(() => {});
     }
   });
 })();

@@ -3,9 +3,7 @@
   let medicosExistentes = [];
   let idxActual = 0;
 
-  function obtenerToken() {
-    return localStorage.getItem("token") || sessionStorage.getItem("token") || "";
-  }
+  // Sesión solo por cookie HttpOnly (mismo origen): no hay token que leer ni cabecera Authorization.
 
   function esc(v) {
     return String(v ?? "").replace(/[&<>"']/g, function (c) {
@@ -26,11 +24,9 @@
     box.innerHTML = "Consultando candidatos SGC-RRHH...";
 
     const headers = { "Content-Type": "application/json" };
-    const tk = obtenerToken();
-    if (tk) headers["Authorization"] = "Bearer " + tk;
 
     try {
-      const r = await fetch("/api/migracion-sgc/candidatos", { headers: headers });
+      const r = await fetch("/api/migracion-sgc/candidatos", { headers: headers, credentials: "include" });
       const d = await r.json();
       if (!d.ok) {
         box.innerHTML = '<div style="color:#b91c1c;">Error: ' + esc(d.error || "No autorizado") + "</div>";
@@ -207,12 +203,11 @@
     }
 
     const headers = { "Content-Type": "application/json" };
-    const tk = obtenerToken();
-    if (tk) headers["Authorization"] = "Bearer " + tk;
 
     try {
       const r = await fetch("/api/migracion-sgc/resolver", {
         method: "POST",
+        credentials: "include",
         headers: headers,
         body: JSON.stringify({
           id_empleado: idEmpleado,

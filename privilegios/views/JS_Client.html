@@ -140,8 +140,9 @@ function procesarLoginFormulario(e) {
         localStorage.removeItem('login_bloqueado_hasta');
 
         usuarioSesion = res;
-        usuarioSesion.pin = pin;
-        usuarioSesion.correo = correo; 
+        usuarioSesion.correo = res.correo || correo;
+        // El PIN no se conserva en memoria: tras el login la sesión la acredita la cookie HttpOnly.
+        if (pinInput) pinInput.value = '';
 
         // Sincronización para otros módulos cliente que lean USUARIO_ACTUAL
         window.USUARIO_ACTUAL = usuarioSesion;

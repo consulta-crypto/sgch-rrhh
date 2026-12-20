@@ -235,6 +235,24 @@ CREATE TABLE IF NOT EXISTS bitacora_accesos (
     ip_aplicacion VARCHAR(100)
 );
 
+-- Sesiones de usuario (Lote 2, migrations/002_tabla_sesiones.sql): sesión única, revocación e inactividad.
+CREATE TABLE IF NOT EXISTS sesiones (
+    session_id        VARCHAR(64)  PRIMARY KEY,
+    correo_usuario    VARCHAR(150) NOT NULL,
+    creada_en         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    ultima_actividad  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    expira_en         TIMESTAMPTZ  NOT NULL,
+    revocada          BOOLEAN      NOT NULL DEFAULT FALSE,
+    revocada_en       TIMESTAMPTZ,
+    motivo_revocacion VARCHAR(50),
+    ip_creacion       VARCHAR(100),
+    user_agent        VARCHAR(300),
+    CONSTRAINT sesiones_session_id_formato CHECK (session_id ~ '^[0-9a-f]{64}$')
+);
+CREATE INDEX IF NOT EXISTS idx_sesiones_correo_activas ON sesiones (correo_usuario) WHERE revocada = FALSE;
+CREATE INDEX IF NOT EXISTS idx_sesiones_correo_creada ON sesiones (correo_usuario, creada_en DESC);
+CREATE INDEX IF NOT EXISTS idx_sesiones_expira_en ON sesiones (expira_en);
+
 CREATE TABLE IF NOT EXISTS bitacora_auditoria (
     id SERIAL PRIMARY KEY,
     fecha_hora TIMESTAMP DEFAULT NOW(),
