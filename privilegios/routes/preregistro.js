@@ -17,6 +17,7 @@ const {
   decodificarArchivo,
   responderErrorSubida,
 } = require("../lib/subidas");
+const { operadorDe } = require("../lib/autorizacion");
 
 // Respuesta 500 genérica: el detalle real solo queda en el log del servidor.
 function responderError500(res, contexto, err, extra = {}) {
@@ -723,7 +724,7 @@ router.post("/ventanilla/alta-manual", async (req, res) => {
 
     await registrarEventoAuditoria(
       "ALTA_MANUAL_VENTANILLA",
-      p.usuarioOperador || "VENTANILLA",
+      operadorDe(req, "VENTANILLA"),
       `Alta manual en Ventanilla: Folio #${folioFinal} - ${nombreComp}`
     );
 
@@ -742,7 +743,7 @@ router.post("/ventanilla/aprobar", async (req, res) => {
   const client = await pool.connect();
   try {
     const idSol = String(req.body.idSolicitud || "").trim().toUpperCase();
-    const usuarioOp = req.body.usuarioOperador || "VENTANILLA";
+    const usuarioOp = operadorDe(req, "VENTANILLA");
     if (!idSol) return res.json({ exito: false, mensaje: "Folio de solicitud no recibido." });
 
     await client.query("BEGIN");
@@ -984,7 +985,8 @@ router.get("/formato-impresion/:folio", async (req, res) => {
 // PASOS DE CREACIÓN OFICIAL DE EXPEDIENTE
 router.post("/expediente/paso1", async (req, res) => {
   try {
-    const { folioTemporal, folioDefinitivo, idEmpleado, nacion, relacionDetalle, curpDetectada, usuarioOperador } = req.body;
+    const { folioTemporal, folioDefinitivo, idEmpleado, nacion, relacionDetalle, curpDetectada } = req.body;
+    const usuarioOperador = operadorDe(req);
     const candRes = await pool.query("SELECT * FROM candidatos WHERE UPPER(TRIM(folio_candidato)) = $1 LIMIT 1", [
       String(folioTemporal).trim().toUpperCase(),
     ]);
@@ -1239,7 +1241,7 @@ router.post("/expediente/finalizar", async (req, res) => {
             </div>
           </div>`;
         await enviarCorreoInstitucional(String(med.correo).trim().toLowerCase(), asunto, html);
-        const operador = (req.body && req.body.usuarioOperador) || (req.usuarioSesion && req.usuarioSesion.correo) || "SISTEMA";
+        const operador = operadorDe(req);
         await pool.query(
           "INSERT INTO historial_correos (fecha_envio, folio, correo_destino, tipo_aviso, enviado_por) VALUES (NOW(), $1, $2, $3, $4)",
           [folDef, String(med.correo).trim().toLowerCase(), "CONFIRMACIÓN DE EXPEDIENTE CREADO", operador]

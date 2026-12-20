@@ -134,7 +134,8 @@ async function obtenerPermisosRol(rolCodigo) {
   if (r === "ANALISTA") return { modulosPermitidos: ["consulta", "invitaciones", "creacion"], soloLectura: false, requiere2FA: true };
   if (r === "COMITE") return { modulosPermitidos: ["consulta", "comite"], soloLectura: false, requiere2FA: true };
   if (r === "CONSULTA_PRO") return { modulosPermitidos: ["consulta", "comite", "invitaciones", "ventanilla", "portal", "jefaturas"], soloLectura: false, requiere2FA: true };
-  return { modulosPermitidos: ["consulta", "comite"], soloLectura: r === "CONSULTA", requiere2FA: false };
+  // Rol desconocido (o CONSULTA sin fila en catalogo_roles): mínimo privilegio. Nunca otorga comité.
+  return { modulosPermitidos: ["consulta"], soloLectura: true, requiere2FA: false };
 }
 
 // Rol válido: registrado en catalogo_roles, o rol departamental DEP-/DEP_ (ver obtenerPermisosRol).

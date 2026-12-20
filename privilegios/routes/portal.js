@@ -9,7 +9,7 @@ const {
   registrarHistorialVigencia,
 } = require("../db");
 const { enviarCorreoInstitucional } = require("../mailer");
-const { obtenerPermisosRol } = require("./auth");
+const { exigirPermiso, esAdministrador, operadorDe, rolDeSesion } = require("../lib/autorizacion");
 
 const CORREO_REMITENTE_CALIDAD = "calidad.rh.hu@gmail.com";
 
@@ -22,28 +22,33 @@ function generarTokenRefrendo() {
   return "TK-" + t;
 }
 
-// Autorización por módulo. El router se monta detrás de verificarJWT (index.js), que deja la sesión
-// en req.usuarioSesion. Basta con tener uno de los módulos indicados; con { escritura: true } además
-// se rechazan los roles de solo lectura.
-function exigirModulos(modulos, { escritura = false } = {}) {
-  return async (req, res, next) => {
-    try {
-      const rol = String((req.usuarioSesion && req.usuarioSesion.rol) || "").trim().toUpperCase();
-      if (!rol) return res.status(401).json({ exito: false, mensaje: "Acceso denegado: Sesión no iniciada." });
-      if (rol === "SUPER_ADMIN") return next();
-      const perms = await obtenerPermisosRol(rol);
-      const permitidos = Array.isArray(perms.modulosPermitidos) ? perms.modulosPermitidos : [];
-      if (!modulos.some((m) => permitidos.includes(m))) {
-        return res.status(403).json({ exito: false, mensaje: "Acceso denegado: Su rol (" + rol + ") no tiene permiso en este módulo." });
-      }
-      if (escritura && perms.soloLectura) {
-        return res.status(403).json({ exito: false, mensaje: "Acceso denegado: Su rol es de solo lectura." });
-      }
-      next();
-    } catch (e) {
-      return res.status(403).json({ exito: false, mensaje: "Acceso denegado." });
-    }
-  };
+// Autorización por módulo (lib/autorizacion.js). El router se monta detrás de verificarJWT (index.js).
+// Basta con tener uno de los módulos indicados; con { escritura: true } además se rechazan los roles
+// de solo lectura.
+const exigirModulos = (modulos, { escritura = false } = {}) => exigirPermiso(modulos, { escritura });
+
+// Ámbito de jefaturas: administradores (SUPER_ADMIN o módulo admin) ven todos los servicios; cualquier
+// otro usuario solo su propio servicio, deducido de su rol DEP-xxx o de su área (cod_dep o nombre del
+// servicio en directorio_jefaturas). Devuelve null = sin restricción, o un Set de cod_dep permitidos.
+async function serviciosPermitidos(req) {
+  if (await esAdministrador(req)) return null;
+  const rol = rolDeSesion(req);
+  const area = String((req.usuarioSesion && req.usuarioSesion.area) || "").trim().toUpperCase();
+  const codigos = [rol, area].filter((v) => /^DEP[-_]/.test(v)).map((v) => v.replace(/^DEP_/, "DEP-"));
+  const r = await pool.query(
+    `SELECT DISTINCT UPPER(TRIM(cod_dep)) AS cod FROM directorio_jefaturas
+     WHERE UPPER(TRIM(cod_dep)) = ANY($1::text[]) OR ($2 <> '' AND UPPER(TRIM(servicio_departamento)) = $2)`,
+    [codigos, area]
+  );
+  return new Set(r.rows.map((x) => x.cod).filter(Boolean));
+}
+async function exigirServicioPropio(req, res, codigo) {
+  const permitidos = await serviciosPermitidos(req);
+  if (permitidos === null) return true;
+  const cod = String(codigo || "").trim().toUpperCase().replace(/^DEP_/, "DEP-");
+  if (cod && cod !== "TODOS" && permitidos.has(cod)) return true;
+  res.status(403).json({ exito: false, mensaje: "Acceso denegado: solo puede consultar su propio servicio." });
+  return false;
 }
 
 // ============================================================================
@@ -179,7 +184,7 @@ router.post("/refrendo", exigirModulos(["portal"], { escritura: true }), async (
 router.post("/generar-token", exigirModulos(["consulta", "portal", "jefaturas"], { escritura: true }), async (req, res) => {
   try {
     const folClean = String(req.body.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
-    const creador = req.body.usuarioCreador || CORREO_REMITENTE_CALIDAD;
+    const creador = operadorDe(req, CORREO_REMITENTE_CALIDAD);
     const fechaHora = obtenerFechaHoraLocal();
 
     await pool.query(
@@ -265,9 +270,10 @@ async function obtenerMedicosDeServicio(codigoTarget) {
   return medicosFiltrados;
 }
 
-router.get("/servicios-jefaturas", exigirModulos(["jefaturas"]), async (req, res) => {
+router.get("/servicios-jefaturas", exigirModulos("jefaturas"), async (req, res) => {
   try {
     const dirRes = await pool.query("SELECT * FROM directorio_jefaturas ORDER BY servicio_departamento ASC");
+    const permitidos = await serviciosPermitidos(req);
     const listaServicios = [];
     const vistos = new Set();
 
@@ -277,6 +283,7 @@ router.get("/servicios-jefaturas", exigirModulos(["jefaturas"]), async (req, res
       const nomJefe = String(row.nombre_titulo || "").trim() || "Jefe de Servicio";
       const correoJefe = String(row.correo_jefatura || "").trim().toLowerCase() || CORREO_REMITENTE_CALIDAD;
 
+      if (permitidos !== null && !permitidos.has(codDep)) return;
       if (codDep && nomServ && !vistos.has(codDep)) {
         vistos.add(codDep);
         listaServicios.push({
@@ -295,8 +302,9 @@ router.get("/servicios-jefaturas", exigirModulos(["jefaturas"]), async (req, res
   }
 });
 
-router.get("/medicos-servicio/:codigo", exigirModulos(["jefaturas"]), async (req, res) => {
+router.get("/medicos-servicio/:codigo", exigirModulos("jefaturas"), async (req, res) => {
   try {
+    if (!(await exigirServicioPropio(req, res, req.params.codigo))) return;
     const medicos = await obtenerMedicosDeServicio(req.params.codigo);
     res.json({ exito: true, total: medicos.length, medicos });
   } catch (err) {
@@ -305,12 +313,13 @@ router.get("/medicos-servicio/:codigo", exigirModulos(["jefaturas"]), async (req
   }
 });
 
-router.post("/tokens-masivos", exigirModulos(["jefaturas"], { escritura: true }), async (req, res) => {
+router.post("/tokens-masivos", exigirModulos("jefaturas", { escritura: true }), async (req, res) => {
   try {
-    const { codigoTarget, usuarioCreador } = req.body;
+    const { codigoTarget } = req.body;
+    if (!(await exigirServicioPropio(req, res, codigoTarget))) return;
     const medicos = await obtenerMedicosDeServicio(codigoTarget);
     const fechaHora = obtenerFechaHoraLocal();
-    const creador = usuarioCreador || CORREO_REMITENTE_CALIDAD;
+    const creador = operadorDe(req, CORREO_REMITENTE_CALIDAD);
     let generados = 0;
 
     for (const m of medicos) {
@@ -332,9 +341,22 @@ router.post("/tokens-masivos", exigirModulos(["jefaturas"], { escritura: true })
   }
 });
 
-router.post("/enviar-reporte-jefatura", exigirModulos(["jefaturas"], { escritura: true }), async (req, res) => {
+router.post("/enviar-reporte-jefatura", exigirModulos("jefaturas", { escritura: true }), async (req, res) => {
   try {
     const { codigoDep, nombreServicio, correoJefeTarget, mensajePersonalizado } = req.body;
+    if (!(await exigirServicioPropio(req, res, codigoDep))) return;
+    // Una jefatura (no administrador) solo puede enviar el reporte, que incluye los tokens de refrendo,
+    // al correo registrado de su propio servicio en directorio_jefaturas.
+    if (!(await esAdministrador(req))) {
+      const dir = await pool.query(
+        "SELECT LOWER(TRIM(correo_jefatura)) AS correo FROM directorio_jefaturas WHERE UPPER(TRIM(cod_dep)) = $1",
+        [String(codigoDep || "").trim().toUpperCase().replace(/^DEP_/, "DEP-")]
+      );
+      const registrados = new Set(dir.rows.map((x) => x.correo).filter(Boolean));
+      if (!registrados.has(String(correoJefeTarget || "").trim().toLowerCase())) {
+        return res.status(403).json({ exito: false, mensaje: "Solo puede enviar el reporte al correo registrado de su jefatura." });
+      }
+    }
     const medicos = await obtenerMedicosDeServicio(codigoDep);
 
     if (medicos.length === 0) {

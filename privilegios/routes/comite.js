@@ -7,6 +7,7 @@ const {
   registrarCambioExpediente,
   registrarHistorialVigencia,
 } = require("../db");
+const { operadorDe } = require("../lib/autorizacion");
 
 // ============================================================================
 // UTILIDADES DE FECHAS (Soporta DD/MM/YYYY y YYYY-MM-DD indistintamente)
@@ -65,7 +66,8 @@ router.get("/sesiones", async (req, res) => {
 
 router.post("/sesiones", async (req, res) => {
   try {
-    const { fecha, usuarioOperador } = req.body;
+    const { fecha } = req.body;
+    const usuarioOperador = operadorDe(req);
     const fechaISO = aYYYYMMDD(fecha);
     const fechaDDMM = aDDMMYYYY(fecha);
     if (!fechaISO) return res.json({ exito: false, mensaje: "Fecha inválida." });
@@ -105,7 +107,8 @@ router.post("/sesiones", async (req, res) => {
 router.post("/reprogramar", async (req, res) => {
   const client = await pool.connect();
   try {
-    const { fechaOriginal, fechaNueva, usuarioOperador } = req.body;
+    const { fechaOriginal, fechaNueva } = req.body;
+    const usuarioOperador = operadorDe(req);
     const origDDMM = aDDMMYYYY(fechaOriginal);
     const origISO = aYYYYMMDD(fechaOriginal);
     const nuevaDDMM = aDDMMYYYY(fechaNueva);
@@ -140,7 +143,8 @@ router.post("/reprogramar", async (req, res) => {
 router.post("/cancelar", async (req, res) => {
   const client = await pool.connect();
   try {
-    const { fechaSesion, usuarioOperador } = req.body;
+    const { fechaSesion } = req.body;
+    const usuarioOperador = operadorDe(req);
     const fDDMM = aDDMMYYYY(fechaSesion);
     const fISO = aYYYYMMDD(fechaSesion);
 
@@ -318,10 +322,10 @@ router.get("/agenda", async (req, res) => {
 // ============================================================================
 router.post("/programar", async (req, res) => {
   try {
-    const { folio, fechaSesion, usuarioEjecuta } = req.body;
+    const { folio, fechaSesion } = req.body;
     const folClean = String(folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
     const fDDMM = aDDMMYYYY(fechaSesion);
-    const operador = usuarioEjecuta || "SISTEMA";
+    const operador = operadorDe(req);
 
     if (!folClean || !fDDMM) return res.json({ exito: false, mensaje: "Folio y fecha obligatorios." });
 
@@ -425,7 +429,7 @@ router.post("/dictamen", async (req, res) => {
     const p = req.body;
     const folTarget = String(p.folio || p.folioMedico || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
     const dictamenes = Array.isArray(p.dictamenes) ? p.dictamenes : [];
-    const operador = p.usuario || p.usuarioOperador || "COMITE";
+    const operador = operadorDe(req);
     const fechaSesion = p.fechaSesion ? aDDMMYYYY(p.fechaSesion) : null;
     const fechaSesionISO = p.fechaSesion ? aYYYYMMDD(p.fechaSesion) : null;
     const fechaIniISO = aYYYYMMDD(p.fechaInicio);

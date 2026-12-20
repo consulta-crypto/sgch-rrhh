@@ -3,38 +3,53 @@ const router = express.Router();
 const bcrypt = require("bcryptjs");
 const { pool, registrarCambioExpediente, registrarEventoAuditoria } = require("../db");
 const { sesionesActivas, bloqueosActivas, invalidarCacheEstadoSistema } = require("./auth");
+const { esAdministrador, operadorDe, rolDeSesion } = require("../lib/autorizacion");
 
-const USUARIOS_AUTORIZADOS = ["calidad.rh.hu@gmail.com", "consulta@psicmeizoso.com"];
-
+// Acceso al panel: SUPER_ADMIN o un rol cuyo catalogo_roles incluya el módulo "admin". Se decide SOLO
+// con la sesión verificada (req.usuarioSesion); ya no hay lista fija de correos ni respaldo por
+// x-usuario-operador / ?usuario= / body.usuarioOperador.
 async function verificarSuperAdmin(req, res, next) {
   try {
-    const opSesion = String((req.usuarioSesion && req.usuarioSesion.correo) || "").trim().toLowerCase();
-    const rolSesion = String((req.usuarioSesion && req.usuarioSesion.rol) || "").trim().toUpperCase();
-    const opHeader = String(
-      req.headers["x-usuario-operador"] || req.query.usuario || req.body.usuarioOperador || ""
-    ).trim().toLowerCase();
-    const op = opSesion || opHeader;
-
-    if (rolSesion === "SUPER_ADMIN" || USUARIOS_AUTORIZADOS.includes(op)) return next();
-
-    if (op && op.includes("@")) {
-      const result = await pool.query(
-        "SELECT rol, area, estatus FROM usuarios WHERE LOWER(TRIM(correo_usuario)) = $1 LIMIT 1",
-        [op]
-      );
-      if (result.rows.length > 0) {
-        const u = result.rows[0];
-        const r = String(u.rol || u.area || "").trim().toUpperCase();
-        const e = String(u.estatus || "ACTIVO").trim().toUpperCase();
-        if (e === "ACTIVO" && (r === "SUPER_ADMIN" || r === "ADMIN")) return next();
-      }
-    }
-
-    return res.status(403).json({ exito: false, mensaje: "ACCESO DENEGADO: Se requieren permisos de SUPER_ADMIN." });
+    if (await esAdministrador(req)) return next();
+    return res.status(403).json({ exito: false, mensaje: "ACCESO DENEGADO: Se requieren permisos de administración." });
   } catch (err) {
     console.error("[admin] verificarSuperAdmin:", err);
-    return res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
+    return res.status(403).json({ exito: false, mensaje: "Acceso denegado." });
   }
+}
+
+const esSuperAdminSesion = (req) => rolDeSesion(req) === "SUPER_ADMIN";
+
+async function rolActualDeUsuario(correo) {
+  const r = await pool.query("SELECT rol, area FROM usuarios WHERE LOWER(TRIM(correo_usuario)) = $1 LIMIT 1", [correo]);
+  if (r.rows.length === 0) return null;
+  return String(r.rows[0].rol || r.rows[0].area || "").trim().toUpperCase();
+}
+
+// Solo un SUPER_ADMIN puede crear, editar, bloquear o eliminar cuentas SUPER_ADMIN, o asignar ese rol.
+// Devuelve true si respondió 403.
+async function bloquearEscaladaSuperAdmin(req, res, correoObjetivo, rolSolicitado) {
+  if (esSuperAdminSesion(req)) return false;
+  const rolObjetivo = correoObjetivo ? await rolActualDeUsuario(correoObjetivo) : null;
+  if (rolObjetivo === "SUPER_ADMIN" || String(rolSolicitado || "").toUpperCase() === "SUPER_ADMIN") {
+    res.status(403).json({ exito: false, mensaje: "Solo un SUPER_ADMIN puede gestionar cuentas o asignar el rol SUPER_ADMIN." });
+    return true;
+  }
+  return false;
+}
+
+// Rol asignable: registrado en catalogo_roles, o rol departamental DEP-/DEP_ cuyo código exista en
+// directorio_jefaturas (los que acepta el login, ver esRolValido en routes/auth.js).
+async function rolAsignableExiste(rol) {
+  const r = String(rol || "").trim().toUpperCase();
+  if (!r) return false;
+  const cat = await pool.query("SELECT 1 FROM catalogo_roles WHERE UPPER(TRIM(codigo)) = $1 LIMIT 1", [r]);
+  if (cat.rows.length > 0) return true;
+  if (/^DEP[-_][A-Z0-9_-]+$/.test(r)) {
+    const dep = await pool.query("SELECT 1 FROM directorio_jefaturas WHERE UPPER(TRIM(cod_dep)) = $1 LIMIT 1", [r.replace(/^DEP_/, "DEP-")]);
+    return dep.rows.length > 0;
+  }
+  return false;
 }
 
 router.use(verificarSuperAdmin);
@@ -65,7 +80,7 @@ router.get("/roles", async (req, res) => {
 
 router.post("/roles", async (req, res) => {
   try {
-    const operador = (req.usuarioSesion && req.usuarioSesion.correo) || req.body.usuarioOperador || "SUPER_ADMIN";
+    const operador = operadorDe(req);
     const codigo = String(req.body.codigo || "")
       .trim()
       .toUpperCase()
@@ -80,6 +95,9 @@ router.post("/roles", async (req, res) => {
 
     if (!codigo || codigo.length < 2) {
       return res.json({ exito: false, mensaje: "El código del rol debe tener al menos 2 caracteres." });
+    }
+    if (codigo === "SUPER_ADMIN" && !esSuperAdminSesion(req)) {
+      return res.status(403).json({ exito: false, mensaje: "Solo un SUPER_ADMIN puede modificar el rol SUPER_ADMIN." });
     }
 
     await pool.query(
@@ -104,7 +122,7 @@ router.post("/roles", async (req, res) => {
 router.delete("/roles/:codigo", async (req, res) => {
   try {
     const codigo = decodeURIComponent(String(req.params.codigo || "")).trim().toUpperCase();
-    const operador = (req.usuarioSesion && req.usuarioSesion.correo) || "SUPER_ADMIN";
+    const operador = operadorDe(req);
 
     if (codigo === "SUPER_ADMIN") {
       return res.json({ exito: false, mensaje: "El rol SUPER_ADMIN es protegido y no puede eliminarse." });
@@ -144,7 +162,7 @@ router.get("/estado-dominio", async (req, res) => {
 
 router.post("/estado-dominio", async (req, res) => {
   try {
-    const operador = (req.usuarioSesion && req.usuarioSesion.correo) || req.body.usuarioOperador || "SUPER_ADMIN";
+    const operador = operadorDe(req);
     const accesoExternoActivo = req.body.acceso_externo_activo !== false;
     const avisoSuspensionActivo = req.body.aviso_suspension_activo === true;
     const avisoSuspensionTitulo = String(req.body.aviso_suspension_titulo || "").trim();
@@ -273,7 +291,7 @@ router.post("/usuarios", async (req, res) => {
   try {
     const datos = req.body.datos || req.body;
     const esNuevo = req.body.esNuevo === true;
-    const operador = (req.usuarioSesion && req.usuarioSesion.correo) || req.body.usuarioOperador || "SUPER_ADMIN";
+    const operador = operadorDe(req);
 
     const correo = String(datos.correo || "").trim().toLowerCase();
     const pin = String(datos.pin || "").trim();
@@ -288,6 +306,10 @@ router.post("/usuarios", async (req, res) => {
     if (!nombre) {
       return res.json({ exito: false, mensaje: "El nombre completo del usuario es obligatorio." });
     }
+    if (!(await rolAsignableExiste(rol))) {
+      return res.status(400).json({ exito: false, mensaje: `El rol "${rol}" no existe en el catálogo de roles.` });
+    }
+    if (await bloquearEscaladaSuperAdmin(req, res, correo, rol)) return;
 
     if (esNuevo) {
       const existe = await pool.query("SELECT 1 FROM usuarios WHERE LOWER(TRIM(correo_usuario)) = $1", [correo]);
@@ -347,11 +369,12 @@ router.post("/usuarios", async (req, res) => {
 router.post("/usuarios/:correo/bloqueo", async (req, res) => {
   try {
     const correo = decodeURIComponent(String(req.params.correo || "")).trim().toLowerCase();
-    const operador = (req.usuarioSesion && req.usuarioSesion.correo) || req.body.usuarioOperador || "SUPER_ADMIN";
+    const operador = operadorDe(req);
     const desbloquear = req.body.desbloquear === true;
     const motivo = String(req.body.motivo || "").trim();
 
     if (!correo) return res.json({ exito: false, mensaje: "Correo inválido." });
+    if (await bloquearEscaladaSuperAdmin(req, res, correo, null)) return;
     if (correo === String(operador).toLowerCase() && !desbloquear) {
       return res.json({ exito: false, mensaje: "No puedes bloquear tu propia cuenta de SUPER_ADMIN activa." });
     }
@@ -411,11 +434,12 @@ router.post("/usuarios/:correo/bloqueo", async (req, res) => {
 router.delete("/usuarios/:correo", async (req, res) => {
   try {
     const correo = decodeURIComponent(String(req.params.correo || "")).trim().toLowerCase();
-    const operador = (req.usuarioSesion && req.usuarioSesion.correo) || req.headers["x-usuario-operador"] || "SUPER_ADMIN";
+    const operador = operadorDe(req);
 
     if (correo === String(operador).toLowerCase()) {
       return res.json({ exito: false, mensaje: "No puedes eliminar tu propia cuenta activa." });
     }
+    if (await bloquearEscaladaSuperAdmin(req, res, correo, null)) return;
 
     await pool.query("DELETE FROM usuarios WHERE LOWER(TRIM(correo_usuario)) = $1", [correo]);
     sesionesActivas.delete(correo);
@@ -451,7 +475,7 @@ router.post("/directorio", async (req, res) => {
   try {
     const datos = req.body.datos || req.body;
     const esNuevo = req.body.esNuevo === true;
-    const operador = req.body.usuarioOperador || "SUPER_ADMIN";
+    const operador = operadorDe(req);
 
     const cod = String(datos.codDep || "").trim().toUpperCase();
     const servicio = String(datos.servicio || "").trim().toUpperCase();
@@ -524,7 +548,7 @@ router.get("/privilegios", async (req, res) => {
 router.post("/privilegios/item", async (req, res) => {
   try {
     const datos = req.body.datos || req.body;
-    const operador = req.body.usuarioOperador || "SUPER_ADMIN";
+    const operador = operadorDe(req);
     const dpm = String(datos.codigo_dpm || "").trim().toUpperCase();
 
     const rowsRes = await pool.query("SELECT codigo_p FROM catalogo_privilegios WHERE UPPER(TRIM(codigo_dpm)) = $1", [dpm]);
@@ -609,7 +633,7 @@ router.post("/privilegios/bloque", async (req, res) => {
   const client = await pool.connect();
   try {
     const datos = req.body.datos || req.body;
-    const operador = req.body.usuarioOperador || "SUPER_ADMIN";
+    const operador = operadorDe(req);
     const cDPM = String(datos.codigo_dpm || "").trim().toUpperCase();
     const titDPM = String(datos.titulo_dpm || "").trim().toUpperCase();
     const codDep = String(datos.cod_dep || "").trim().toUpperCase();
@@ -651,7 +675,7 @@ router.post("/privilegios/bloque", async (req, res) => {
 router.delete("/privilegios/:codigoP", async (req, res) => {
   try {
     const codigoP = String(req.params.codigoP || "").trim().toUpperCase();
-    const operador = req.headers["x-usuario-operador"] || "SUPER_ADMIN";
+    const operador = operadorDe(req);
     await pool.query("DELETE FROM catalogo_privilegios WHERE UPPER(TRIM(codigo_p)) = $1", [codigoP]);
     await registrarCambioExpediente(codigoP, "PROCEDIMIENTO ELIMINADO", "SE ELIMINÓ EL CÓDIGO DEL CATÁLOGO MAESTRO.", operador);
     res.json({ exito: true, mensaje: "Privilegio eliminado de la base de datos." });
@@ -691,7 +715,7 @@ router.post("/medicos/:folio/gestion", async (req, res) => {
   try {
     const folio = String(req.params.folio || "").trim().toUpperCase();
     const datos = req.body.datos || req.body;
-    const operador = req.body.usuarioOperador || "SUPER_ADMIN";
+    const operador = operadorDe(req);
 
     const estatus = String(datos.estatus || "ACTIVO").trim().toUpperCase();
     const relacion = String(datos.relacion || "HU").trim().toUpperCase();

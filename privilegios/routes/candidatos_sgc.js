@@ -3,6 +3,7 @@ const express = require("express");
 const { Pool } = require("pg");
 require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
 const { pool, requireEnv, obtenerFechaHoraLocal } = require("../db");
+const { operadorDe } = require("../lib/autorizacion");
 
 const router = express.Router();
 
@@ -270,10 +271,10 @@ async function auditarCambioExpediente(db, folio, tipoCambio, descCambio, respon
 }
 
 router.post("/resolver", async (req, res) => {
-  const { id_empleado, accion, folio_existente, usuario } = req.body || {};
+  const { id_empleado, accion, folio_existente } = req.body || {};
   const idEmp = String(id_empleado || "").trim();
   const act = String(accion || "").trim().toUpperCase();
-  const resp = String(usuario || req.usuario?.correo || req.usuario?.nombre || "SUPER_ADMIN").trim();
+  const resp = operadorDe(req);
 
   if (!idEmp || !["APROBAR_NUEVO", "VINCULAR", "DESCARTAR", "MARCAR_EXISTENTE"].includes(act)) {
     return res.status(400).json({ ok: false, error: "Parámetros inválidos para resolver candidato" });

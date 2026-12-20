@@ -8,7 +8,8 @@ const jwt = require("jsonwebtoken");
 require("dotenv").config();
 
 const { pool } = require("./db");
-const { router: authRouter, JWT_SECRET, COOKIE_NAME, sesionesActivas, bloqueosActivas, obtenerPermisosRol, consultarEstadoSistema, esPeticionExterna } = require("./routes/auth");
+const { router: authRouter, JWT_SECRET, COOKIE_NAME, sesionesActivas, bloqueosActivas, consultarEstadoSistema, esPeticionExterna } = require("./routes/auth");
+const { exigirPermiso, operadorDe, registrarBitacoraAuditoria } = require("./lib/autorizacion");
 const medicosRouter = require("./routes/medicos");
 const comiteRouter = require("./routes/comite");
 const preregistroRouter = require("./routes/preregistro");
@@ -171,7 +172,9 @@ function renderizarVistaGAS(nombreArchivo) {
 app.get("/", (req, res) => res.send(renderizarVistaGAS("Index")));
 app.get("/preregistro.html", (req, res) => res.send(renderizarVistaGAS("Form_Preregistro")));
 
-app.use("/api/ia", verificarJWT, require("./routes/ia"));
+// IA: Creación de Expediente, Auditoría y renovación en Consulta. Los POST (procesamiento) rechazan
+// roles de solo lectura; GET /estado solo exige el módulo.
+app.use("/api/ia", verificarJWT, exigirPermiso("ia", { escritura: "mutaciones" }), require("./routes/ia"));
 
 // Healthcheck mínimo: no revela nombre de BD, configuración ni errores internos.
 app.get("/api/estado", async (req, res) => {
@@ -184,8 +187,10 @@ app.get("/api/estado", async (req, res) => {
   }
 });
 
-// Visor de expedientes protegido
-app.get("/expedientes/:carpeta", verificarJWT, (req, res, next) => {
+// Visor de expedientes protegido: documentos completos solo para roles con módulo de expedientes
+// (CONSULTA y DEP-* quedan fuera). Cada listado y descarga queda en bitacora_auditoria.
+const exigirLecturaExpedientes = exigirPermiso("expedientesLectura");
+app.get("/expedientes/:carpeta", verificarJWT, exigirLecturaExpedientes, (req, res, next) => {
   const carpetaSeguro = path.basename(req.params.carpeta);
   const rutaCarpeta = path.join(EXPEDIENTES_DIR, carpetaSeguro);
   if (!fs.existsSync(rutaCarpeta) || !fs.statSync(rutaCarpeta).isDirectory()) return next();
@@ -209,6 +214,7 @@ app.get("/expedientes/:carpeta", verificarJWT, (req, res, next) => {
   };
 
   const archivos = listarArchivos(rutaCarpeta);
+  registrarBitacoraAuditoria("LISTADO_EXPEDIENTE", operadorDe(req), `Carpeta: ${carpetaSeguro} (${archivos.length} archivos)`);
   const filas = archivos.length
     ? archivos.map((a) => `<li><a href="${a.url}" target="_blank">📄 ${a.nombre}</a></li>`).join("")
     : "<li><em>Esta carpeta aún no contiene documentos PDF.</em></li>";
@@ -218,41 +224,26 @@ app.get("/expedientes/:carpeta", verificarJWT, (req, res, next) => {
     </head><body><div class="box"><h3>📂 Expediente Digital: ${carpetaSeguro}</h3><ul>${filas}</ul></div></body></html>`);
 });
 
-app.use("/expedientes", verificarJWT, express.static(EXPEDIENTES_DIR));
-
-
-function exigirModuloRol(moduloRequerido) {
-  return async (req, res, next) => {
-    try {
-      const rol = String((req.usuarioSesion && req.usuarioSesion.rol) || "").trim().toUpperCase();
-      if (rol === "SUPER_ADMIN") return next();
-      const perms = await obtenerPermisosRol(rol);
-      if (Array.isArray(perms.modulosPermitidos) && perms.modulosPermitidos.includes(moduloRequerido)) {
-        return next();
-      }
-      return res.status(403).json({ exito: false, mensaje: "Acceso denegado: Su rol (" + rol + ") no tiene permiso en este módulo." });
-    } catch (e) {
-      return res.status(403).json({ exito: false, mensaje: "Acceso denegado." });
-    }
-  };
-}
-
-app.use("/api/auth", authRouter);
-app.use("/api/migracion-sgc", verificarJWT, require("./routes/candidatos_sgc"));
-app.use("/api/medicos", verificarJWT, async (req, res, next) => {
-  const rol = String((req.usuarioSesion && req.usuarioSesion.rol) || "").trim().toUpperCase();
-  if (rol !== "SUPER_ADMIN") {
-    const rutasAuditoria = ["/inventario/auditoria", "/auditoria/guardar", "/auditoria/guardar-documento", "/historial/cambios"];
-    if (rutasAuditoria.includes(req.path) || /^\/[^/]+\/auditoria$/.test(req.path)) {
-      const perms = await obtenerPermisosRol(rol);
-      if (!perms.modulosPermitidos.includes("auditoria")) {
-        return res.status(403).json({ exito: false, mensaje: "Acceso denegado: Su rol no tiene permiso en Auditoría." });
-      }
+function registrarDescargaExpediente(req, res, next) {
+  if (req.method === "GET" || req.method === "HEAD") {
+    let ruta = req.path;
+    try { ruta = decodeURIComponent(req.path); } catch (e) { /* ruta mal codificada: se registra tal cual */ }
+    const archivo = path.join(EXPEDIENTES_DIR, path.normalize(ruta));
+    if (archivo.startsWith(EXPEDIENTES_DIR + path.sep) && fs.existsSync(archivo) && fs.statSync(archivo).isFile()) {
+      registrarBitacoraAuditoria("DESCARGA_EXPEDIENTE", operadorDe(req), `Archivo: ${ruta}`);
     }
   }
   next();
-}, medicosRouter);
-app.use("/api/comite", verificarJWT, exigirModuloRol("comite"), comiteRouter);
+}
+app.use("/expedientes", verificarJWT, exigirLecturaExpedientes, registrarDescargaExpediente, express.static(EXPEDIENTES_DIR));
+
+app.use("/api/auth", authRouter);
+// Migración SGC (solo panel Admin): módulo admin; POST /resolver rechaza solo lectura.
+app.use("/api/migracion-sgc", verificarJWT, exigirPermiso("admin", { escritura: "mutaciones" }), require("./routes/candidatos_sgc"));
+// Médicos: el permiso se aplica ruta por ruta en routes/medicos.js (lecturas por área, escrituras por módulo).
+app.use("/api/medicos", verificarJWT, medicosRouter);
+// Comité: módulo comite; POST/PUT/PATCH/DELETE (dictamen, programar, cancelar...) rechazan solo lectura.
+app.use("/api/comite", verificarJWT, exigirPermiso("comite", { escritura: "mutaciones" }), comiteRouter);
 const publicPreregLimiter = rateLimit({
   windowMs: 5 * 60 * 1000,
   max: 15,
@@ -262,6 +253,7 @@ const publicPreregLimiter = rateLimit({
 });
 app.use("/api/preregistro/verificar-token", publicPreregLimiter);
 app.use("/api/preregistro/guardar", publicPreregLimiter);
+const exigirPreregistroInterno = exigirPermiso("preregistro", { escritura: "mutaciones" });
 app.use(
   "/api/preregistro",
   (req, res, next) => {
@@ -275,16 +267,18 @@ app.use(
       }
       return next();
     }
-    return verificarJWT(req, res, next);
+    // Rutas internas (invitaciones, ventanilla, creación de expediente): sesión + módulo; las
+    // mutaciones rechazan solo lectura.
+    return verificarJWT(req, res, () => exigirPreregistroInterno(req, res, next));
   },
   preregistroRouter
 );
 // Todas las rutas del portal se usan desde la app autenticada (pestañas Portal del Médico,
 // Consulta y Jefaturas); el permiso por módulo se valida en cada ruta de routes/portal.js.
 app.use("/api/portal", verificarJWT, portalRouter);
-app.use("/api/admin", verificarJWT, adminRouter);
+app.use("/api/admin", verificarJWT, exigirPermiso("admin", { escritura: "mutaciones" }), adminRouter);
 
-app.post("/api/robot/ejecutar", verificarJWT, exigirModuloRol("admin"), async (req, res) => {
+app.post("/api/robot/ejecutar", verificarJWT, exigirPermiso("admin", { escritura: true }), async (req, res) => {
   try {
     const resultado = await ejecutarRobotVigilanciaDiaria(req.body.enviarCorreo !== false);
     res.json(resultado);
