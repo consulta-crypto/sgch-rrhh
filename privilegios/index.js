@@ -9,7 +9,7 @@ require("dotenv").config();
 
 const { pool } = require("./db");
 const { router: authRouter, JWT_SECRET, COOKIE_NAME, sesionesActivas, bloqueosActivas, consultarEstadoSistema, esPeticionExterna } = require("./routes/auth");
-const { exigirPermiso, operadorDe, registrarBitacoraAuditoria } = require("./lib/autorizacion");
+const { exigirPermiso, operadorDe, registrarBitacoraAuditoria, registrarEventoSeguridad } = require("./lib/autorizacion");
 const medicosRouter = require("./routes/medicos");
 const comiteRouter = require("./routes/comite");
 const preregistroRouter = require("./routes/preregistro");
@@ -35,10 +35,57 @@ function resolverTrustProxy(valor) {
 app.set("trust proxy", resolverTrustProxy(process.env.TRUST_PROXY));
 app.use(helmet({ contentSecurityPolicy: false, crossOriginOpenerPolicy: false }));
 app.use(cors());
-app.use(express.json({ limit: "100mb" }));
-app.use(express.urlencoded({ extended: true, limit: "100mb" }));
+// Límite del cuerpo (Controles 6 y 18): 1 MB por defecto. Solo las rutas que reciben archivos en Base64
+// tienen un límite mayor (Base64 ocupa ~4/3 del binario):
+//   - un archivo de hasta 20 MB (lib/subidas.js) -> 30 MB de cuerpo
+//   - PDF de expediente completo para la IA, hasta 38 MB en View_Auditoria -> 55 MB de cuerpo
+// Un cuerpo mayor se corta en el parser con 413 antes de llegar a la lógica de la ruta.
+const LIMITE_CUERPO_DEFECTO = "1mb";
+const LIMITES_CUERPO_POR_RUTA = [
+  { re: /^\/api\/ia\/(procesar-expediente-completo|reseparar-paginas)$/, limite: "55mb" },
+  { re: /^\/api\/ia\/extraer-documento$/, limite: "30mb" },
+  { re: /^\/api\/medicos\/[^/]+\/renovar-certificado$/, limite: "30mb" },
+  { re: /^\/api\/medicos\/auditoria\/guardar(-documento)?$/, limite: "30mb" },
+  { re: /^\/api\/preregistro\/expediente\/subir-archivo$/, limite: "30mb" },
+  // Listado del padrón para generar el PDF (sin archivos, pero puede incluir cientos de filas).
+  { re: /^\/api\/medicos\/pdf\/listado$/, limite: "5mb" },
+];
+const parsersJson = new Map();
+const parsersUrlencoded = new Map();
+function parserPara(mapa, crear, limite) {
+  if (!mapa.has(limite)) mapa.set(limite, crear(limite));
+  return mapa.get(limite);
+}
+function limiteCuerpoDe(req) {
+  const ruta = req.path;
+  const regla = LIMITES_CUERPO_POR_RUTA.find((r) => r.re.test(ruta));
+  return regla ? regla.limite : LIMITE_CUERPO_DEFECTO;
+}
+app.use((req, res, next) => parserPara(parsersJson, (limit) => express.json({ limit }), limiteCuerpoDe(req))(req, res, next));
+app.use((req, res, next) =>
+  parserPara(parsersUrlencoded, (limit) => express.urlencoded({ extended: true, limit }), limiteCuerpoDe(req))(req, res, next)
+);
+
+// Respuesta 429 del rate limiter: se registra en bitacora_accesos solo la PRIMERA petición rechazada de
+// cada ventana (req.rateLimit.used === limit + 1), para no inundar la bitácora durante un ataque.
+function manejadorLimite(nombre) {
+  return (req, res, next, options) => {
+    const info = req.rateLimit || {};
+    if (info.used === Number(info.limit) + 1) {
+      const correo = String((req.body && req.body.correo) || "").toLowerCase().trim().slice(0, 150);
+      registrarEventoSeguridad(
+        "RATE_LIMIT_429",
+        req,
+        `Limitador: ${nombre} | ${info.limit} peticiones por ventana excedidas (bloqueo temporal automático)`,
+        correo || undefined
+      );
+    }
+    res.status(options.statusCode).json(options.message);
+  };
+}
 
 const authLimiter = rateLimit({
+  handler: manejadorLimite("auth-ip"),
   windowMs: 3 * 60 * 1000,
   max: 20,
   skipSuccessfulRequests: true,
@@ -51,6 +98,7 @@ const authLimiter = rateLimit({
 // Los fallos de login/2FA/recuperación responden 4xx, así que skipSuccessfulRequests solo cuenta fallos.
 const correoDeLaPeticion = (req) => String((req.body && req.body.correo) || "").toLowerCase().trim();
 const cuentaLimiter = rateLimit({
+  handler: manejadorLimite("auth-cuenta"),
   windowMs: 15 * 60 * 1000,
   max: 10,
   skipSuccessfulRequests: true,
@@ -62,6 +110,7 @@ const cuentaLimiter = rateLimit({
 });
 // recuperar-solicitar siempre responde 200 (no revela si la cuenta existe): se cuentan todas las peticiones.
 const recuperacionIpLimiter = rateLimit({
+  handler: manejadorLimite("recuperacion-ip"),
   windowMs: 15 * 60 * 1000,
   max: 10,
   message: { exito: false, mensaje: "Demasiadas solicitudes de recuperación. Intente de nuevo en 15 minutos." },
@@ -69,6 +118,7 @@ const recuperacionIpLimiter = rateLimit({
   legacyHeaders: false,
 });
 const recuperacionCuentaLimiter = rateLimit({
+  handler: manejadorLimite("recuperacion-cuenta"),
   windowMs: 15 * 60 * 1000,
   max: 3,
   keyGenerator: (req) => "recuperacion:" + correoDeLaPeticion(req),
@@ -245,6 +295,7 @@ app.use("/api/medicos", verificarJWT, medicosRouter);
 // Comité: módulo comite; POST/PUT/PATCH/DELETE (dictamen, programar, cancelar...) rechazan solo lectura.
 app.use("/api/comite", verificarJWT, exigirPermiso("comite", { escritura: "mutaciones" }), comiteRouter);
 const publicPreregLimiter = rateLimit({
+  handler: manejadorLimite("preregistro-publico"),
   windowMs: 5 * 60 * 1000,
   max: 15,
   message: { valido: false, exito: false, mensaje: "Demasiados intentos. Intente nuevamente en 5 minutos." },

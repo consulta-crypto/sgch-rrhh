@@ -4,7 +4,7 @@
 // frontend usan "auditoria", "creacion", "ventanilla", "invitaciones", "jefaturas", etc. Cada grupo de
 // rutas acepta un conjunto de módulos equivalentes, de modo que la misma regla funciona en ambos.
 // SUPER_ADMIN siempre pasa. soloLectura se toma de catalogo_roles (vía obtenerPermisosRol).
-const { pool } = require("../db");
+const { pool, registrarEventoAuditoria } = require("../db");
 const { obtenerPermisosRol } = require("../routes/auth");
 
 const GRUPOS = {
@@ -39,6 +39,20 @@ function rolDeSesion(req) {
 function operadorDe(req, porDefecto = "SISTEMA") {
   const c = String((req.usuarioSesion && req.usuarioSesion.correo) || "").trim().toLowerCase();
   return c || porDefecto;
+}
+
+// Evento de seguridad en bitacora_accesos (id_evento, ip_aplicacion = req.ip). Añade método y ruta.
+// correo: el de la sesión verificada o, si no hay sesión, el que se intentó usar (o ANONIMO).
+function registrarEventoSeguridad(tipoEvento, req, detalle, correo) {
+  const quien = correo || operadorDe(req, "ANONIMO");
+  const ruta = req ? `${req.method} ${String(req.originalUrl || req.url || "").split("?")[0]}` : "";
+  return registrarEventoAuditoria(tipoEvento, quien, `${detalle}${ruta ? ` | ${ruta}` : ""}`, req);
+}
+
+// 403 de autorización: registra el evento y responde.
+function denegar(req, res, motivo, mensaje) {
+  registrarEventoSeguridad("ACCESO_DENEGADO_403", req, `${motivo} | Rol: ${rolDeSesion(req) || "(sin rol)"}`);
+  return res.status(403).json({ exito: false, mensaje });
 }
 
 async function permisosDeSesion(req) {
@@ -78,16 +92,16 @@ function exigirPermiso(grupoOModulos, { escritura = false } = {}) {
       const perms = await permisosDeSesion(req);
       if (perms.esSuperAdmin) return next();
       if (!tieneAlguno(perms, modulos)) {
-        return res.status(403).json({ exito: false, mensaje: "Acceso denegado: Su rol no tiene permiso en este módulo." });
+        return denegar(req, res, `Sin módulo (${modulos.join("/")})`, "Acceso denegado: Su rol no tiene permiso en este módulo.");
       }
       const esMutacion = !METODOS_LECTURA.has(req.method);
       if (perms.soloLectura && (escritura === true || (escritura === "mutaciones" && esMutacion))) {
-        return res.status(403).json({ exito: false, mensaje: "Acceso denegado: Su rol es de solo lectura." });
+        return denegar(req, res, "Rol de solo lectura intentó escribir", "Acceso denegado: Su rol es de solo lectura.");
       }
       return next();
     } catch (e) {
       console.error("[autorizacion] exigirPermiso:", e);
-      return res.status(403).json({ exito: false, mensaje: "Acceso denegado." });
+      return denegar(req, res, "Error al evaluar permisos", "Acceso denegado.");
     }
   };
 }
@@ -111,4 +125,6 @@ module.exports = {
   operadorDe,
   rolDeSesion,
   registrarBitacoraAuditoria,
+  registrarEventoSeguridad,
+  denegar,
 };

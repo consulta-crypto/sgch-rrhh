@@ -18,6 +18,46 @@ const {
   responderErrorSubida,
 } = require("../lib/subidas");
 const { operadorDe } = require("../lib/autorizacion");
+const { validarCuerpo, LIMITES } = require("../lib/validacion");
+const { ErrorSubida } = require("../lib/subidas");
+
+// Reglas compartidas de datos personales del candidato.
+const R_NOMBRE = { etiqueta: "Nombre(s)", max: LIMITES.nombre };
+const R_APELLIDO = (etiqueta) => ({ etiqueta, max: LIMITES.apellido });
+const R_DIRECCION = (etiqueta) => ({ etiqueta, max: LIMITES.direccion });
+
+// Ruta PÚBLICA /guardar: todos los obligatorios y formatos se validan antes de abrir transacción.
+const validarPreregistroPublico = validarCuerpo({
+  nombres: { ...R_NOMBRE, requerido: true },
+  apePat: { ...R_APELLIDO("Apellido paterno"), requerido: true },
+  apeMat: R_APELLIDO("Apellido materno"),
+  fechaNac: { tipo: "fecha", etiqueta: "Fecha de nacimiento", requerido: true },
+  correo: { tipo: "correo", etiqueta: "Correo electrónico", requerido: true },
+  telefono: { tipo: "telefono", etiqueta: "Teléfono celular", requerido: true },
+  telParticular: { tipo: "telefono", etiqueta: "Teléfono particular" },
+  telConsultorio: { tipo: "telefono", etiqueta: "Teléfono del consultorio" },
+  dirParticular: R_DIRECCION("Dirección particular"),
+  dirConsultorio: R_DIRECCION("Dirección del consultorio"),
+  estadoCivil: { etiqueta: "Estado civil", max: 30 },
+  idEmpl: { etiqueta: "Número de empleado", max: 30 },
+  tipoRelacion: { etiqueta: "Tipo de relación", max: 30 },
+  relHosp: { etiqueta: "Relación hospitalaria", max: 30 },
+  depSolicitado: { etiqueta: "Departamentos solicitados", max: 1000 },
+  dpmInstitucional: { etiqueta: "Áreas solicitadas", max: 2000 },
+  privSolicitadosCarta: { etiqueta: "Privilegios solicitados", max: LIMITES.textoLargo },
+  privilegiosList: { tipo: "lista", etiqueta: "Procedimientos seleccionados", requerido: true, maxElementos: 500, maxElemento: 600 },
+  tokenUtilizado: { etiqueta: "Clave de invitación", requerido: true, max: 100 },
+}, { maxTextoLibre: 1000 });
+
+// Subidas al expediente en bitacora_accesos (operador + req.ip), incluidos los rechazos 400/413.
+function registrarSubida(req, carpeta, archivo, destino) {
+  return registrarEventoAuditoria("SUBIDA_ARCHIVO", operadorDe(req), `Carpeta: ${carpeta} | Archivo: ${archivo} | Destino: ${destino}`, req);
+}
+function responderErrorSubidaRegistrada(req, res, err, contexto) {
+  if (!(err instanceof ErrorSubida)) return false;
+  registrarEventoAuditoria("SUBIDA_RECHAZADA", operadorDe(req, "ANONIMO"), `${contexto} | HTTP ${err.status}: ${err.message}`, req);
+  return responderErrorSubida(res, err);
+}
 
 // Respuesta 500 genérica: el detalle real solo queda en el log del servidor.
 function responderError500(res, contexto, err, extra = {}) {
@@ -168,7 +208,11 @@ router.get("/areas-invitaciones", async (req, res) => {
   }
 });
 
-router.post("/invitaciones", async (req, res) => {
+router.post("/invitaciones", validarCuerpo({
+  correo: { tipo: "correo", etiqueta: "Correo del médico", requerido: true },
+  dpmSeleccionados: { etiqueta: "DPM seleccionados", max: 1000 },
+  privilegiosPaquete: { tipo: "lista", etiqueta: "Paquete de privilegios", maxElementos: 1000, maxElemento: 600 },
+}), async (req, res) => {
   try {
     const correoDoctor = String(req.body.correo || "").trim().toLowerCase();
     const rawPaquete = Array.isArray(req.body.privilegiosPaquete) ? req.body.privilegiosPaquete : [];
@@ -291,13 +335,10 @@ router.get("/catalogos", async (req, res) => {
   }
 });
 
-router.post("/guardar", async (req, res) => {
+router.post("/guardar", validarPreregistroPublico, async (req, res) => {
   const client = await pool.connect();
   try {
     const p = req.body;
-    if (!p || !p.nombres || !p.apePat) {
-      return res.json({ exito: false, mensaje: "Datos incompletos." });
-    }
 
     const anioActual = new Date().getFullYear();
     const ultRes = await client.query(
@@ -644,7 +685,18 @@ router.get("/siguiente-folio", async (req, res) => {
   }
 });
 
-router.post("/ventanilla/alta-manual", async (req, res) => {
+router.post("/ventanilla/alta-manual", validarCuerpo({
+  nombre: { ...R_NOMBRE, requerido: true },
+  apPaterno: { ...R_APELLIDO("Apellido paterno"), requerido: true },
+  apMaterno: R_APELLIDO("Apellido materno"),
+  curp: { tipo: "curp", etiqueta: "CURP" },
+  correo: { tipo: "correo", etiqueta: "Correo electrónico" },
+  telefono: { tipo: "telefono", etiqueta: "Teléfono" },
+  fechaSolicitud: { tipo: "fechaFlexible", etiqueta: "Fecha de solicitud" },
+  folio: { etiqueta: "Folio", max: 20 },
+  idEmpleado: { etiqueta: "Número de empleado", max: 30 },
+  nacionalidad: { etiqueta: "Nacionalidad", max: 50 },
+}, { maxTextoLibre: LIMITES.texto }), async (req, res) => {
   const client = await pool.connect();
   try {
     const p = req.body || {};
@@ -725,7 +777,8 @@ router.post("/ventanilla/alta-manual", async (req, res) => {
     await registrarEventoAuditoria(
       "ALTA_MANUAL_VENTANILLA",
       operadorDe(req, "VENTANILLA"),
-      `Alta manual en Ventanilla: Folio #${folioFinal} - ${nombreComp}`
+      `Alta manual en Ventanilla: Folio #${folioFinal} - ${nombreComp}`,
+      req
     );
 
     res.json({ exito: true, folioAsignado: folioFinal, folderUrl });
@@ -817,7 +870,8 @@ router.post("/ventanilla/aprobar", async (req, res) => {
     await registrarEventoAuditoria(
       "APROBACION_VENTANILLA",
       usuarioOp,
-      `Pre-solicitud ${idSol} aprobada en Ventanilla. Folio oficial asignado: #${folioOficial} (${nombreComp}).`
+      `Pre-solicitud ${idSol} aprobada en Ventanilla. Folio oficial asignado: #${folioOficial} (${nombreComp}).`,
+      req
     );
 
     res.json({
@@ -835,7 +889,19 @@ router.post("/ventanilla/aprobar", async (req, res) => {
   }
 });
 
-router.put("/candidatos/:folio", async (req, res) => {
+router.put("/candidatos/:folio", validarCuerpo({
+  nombres: { ...R_NOMBRE, requerido: true },
+  a_paterno: { ...R_APELLIDO("Apellido paterno"), requerido: true },
+  a_materno: R_APELLIDO("Apellido materno"),
+  correo: { tipo: "correo", etiqueta: "Correo electrónico" },
+  telefono: { tipo: "telefono", etiqueta: "Teléfono" },
+  tel_particular: { tipo: "telefono", etiqueta: "Teléfono particular" },
+  tel_consultorio: { tipo: "telefono", etiqueta: "Teléfono del consultorio" },
+  dir_particular: R_DIRECCION("Dirección particular"),
+  dir_consultorio: R_DIRECCION("Dirección del consultorio"),
+  priv_sol: { etiqueta: "Privilegios solicitados", max: LIMITES.textoLargo },
+  relacion: { etiqueta: "Relación", max: 30 },
+}), async (req, res) => {
   const client = await pool.connect();
   try {
     const folio = String(req.params.folio || "").trim().toUpperCase();
@@ -983,7 +1049,14 @@ router.get("/formato-impresion/:folio", async (req, res) => {
 });
 
 // PASOS DE CREACIÓN OFICIAL DE EXPEDIENTE
-router.post("/expediente/paso1", async (req, res) => {
+router.post("/expediente/paso1", validarCuerpo({
+  folioTemporal: { etiqueta: "Folio temporal", requerido: true, max: 50 },
+  folioDefinitivo: { etiqueta: "Folio definitivo", max: 50 },
+  idEmpleado: { etiqueta: "Número de empleado", max: 30 },
+  nacion: { etiqueta: "Nacionalidad", max: 50 },
+  relacionDetalle: { etiqueta: "Relación", max: LIMITES.corto },
+  curpDetectada: { tipo: "curp", etiqueta: "CURP" },
+}), async (req, res) => {
   try {
     const { folioTemporal, folioDefinitivo, idEmpleado, nacion, relacionDetalle, curpDetectada } = req.body;
     const usuarioOperador = operadorDe(req);
@@ -1074,7 +1147,8 @@ router.post("/expediente/paso1", async (req, res) => {
     await registrarEventoAuditoria(
       "CREACION_EXPEDIENTE_PASO1",
       usuarioOperador || "SISTEMA",
-      `Paso 1 completado. Folio Oficial #${folDefClean} aperturado para ${nombreCompleto}.`
+      `Paso 1 completado. Folio Oficial #${folDefClean} aperturado para ${nombreCompleto}.`,
+      req
     );
 
     res.json({ exito: true, folderId: folderName, folioOficial: folDefClean, folderUrl });
@@ -1085,7 +1159,7 @@ router.post("/expediente/paso1", async (req, res) => {
   }
 });
 
-router.patch("/expediente/paso2", async (req, res) => {
+router.patch("/expediente/paso2", validarCuerpo({}, { maxTextoLibre: LIMITES.texto }), async (req, res) => {
   try {
     const { folioOficial, cedMcp, foTitEsp, tituloEsp, cedEsp } = req.body;
     await pool.query(
@@ -1099,7 +1173,7 @@ router.patch("/expediente/paso2", async (req, res) => {
   }
 });
 
-router.patch("/expediente/paso3", async (req, res) => {
+router.patch("/expediente/paso3", validarCuerpo({}, { maxTextoLibre: LIMITES.texto }), async (req, res) => {
   try {
     const { folioOficial, titCons, titCert, inicioCert, finCert, folioCert } = req.body;
     await pool.query(
@@ -1113,7 +1187,7 @@ router.patch("/expediente/paso3", async (req, res) => {
   }
 });
 
-router.patch("/expediente/paso4", async (req, res) => {
+router.patch("/expediente/paso4", validarCuerpo({}, { maxTextoLibre: LIMITES.texto }), async (req, res) => {
   try {
     const { folioOficial, expRc, numCont, inicioRc, finRc } = req.body;
     await pool.query(
@@ -1151,15 +1225,23 @@ router.post("/expediente/subir-archivo", async (req, res) => {
     }
     fs.mkdirSync(targetDir, { recursive: true });
     fs.writeFileSync(targetFile, buffer);
+    await registrarSubida(req, folderSeguro, safeFile, `/expedientes/${encodeURIComponent(folderSeguro)}/${encodeURIComponent(safeFile)}`);
 
     res.json({ exito: true, url: `/expedientes/${encodeURIComponent(folderSeguro)}/${encodeURIComponent(safeFile)}` });
   } catch (err) {
-    if (responderErrorSubida(res, err)) return;
+    if (responderErrorSubidaRegistrada(req, res, err, "expediente/subir-archivo")) return;
     responderError500(res, "expediente/subir-archivo", err);
   }
 });
 
-router.post("/expediente/finalizar", async (req, res) => {
+router.post("/expediente/finalizar", validarCuerpo({
+  folioTemporal: { etiqueta: "Folio temporal", requerido: true, max: 50 },
+  folioOficial: { etiqueta: "Folio oficial", requerido: true, max: 50 },
+  entregadoAPriv: { etiqueta: "Entregado a", max: 150 },
+  profesor1: { etiqueta: "Profesor 1", max: 150 },
+  profesor2: { etiqueta: "Profesor 2", max: 150 },
+  privilegiosDictamen: { tipo: "lista", etiqueta: "Privilegios del dictamen", maxElementos: 2000, maxElemento: 2000, objetos: true },
+}, { maxTextoLibre: LIMITES.texto }), async (req, res) => {
   const client = await pool.connect();
   try {
     const { folioTemporal, folioOficial, fechaFormatoPriv, fechaEntregaPriv, entregadoAPriv, profesor1, profesor2, privilegiosDictamen } = req.body;
@@ -1262,7 +1344,10 @@ router.post("/expediente/finalizar", async (req, res) => {
 });
 
 
-router.patch("/candidatos/:folio/entrega-solicitud", async (req, res) => {
+router.patch("/candidatos/:folio/entrega-solicitud", validarCuerpo({
+  fechaRecogioSolicitud: { tipo: "fechaFlexible", etiqueta: "Fecha en que recogió la solicitud" },
+  entregadoSolicitudA: { etiqueta: "Entregado a", max: 150 },
+}), async (req, res) => {
   try {
     const folClean = String(req.params.folio || "").trim().toUpperCase();
     const { recogioSolicitud, fechaRecogioSolicitud, entregadoSolicitudA } = req.body || {};

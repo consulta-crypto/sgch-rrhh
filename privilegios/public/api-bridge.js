@@ -78,6 +78,15 @@ function __normalizarFechasISOObj(val) {
 
     if (!resp.ok) {
       const txt = await resp.text();
+      // Validación del servidor (400), cuerpo demasiado grande (413) o límite de peticiones (429): se
+      // devuelve el JSON { exito:false, mensaje } para que la pantalla muestre el mensaje en español, igual
+      // que cuando estas rutas respondían 200 con exito:false.
+      if (resp.status === 400 || resp.status === 413 || resp.status === 429) {
+        try {
+          const cuerpo = JSON.parse(txt);
+          if (cuerpo && typeof cuerpo.mensaje === "string") return cuerpo;
+        } catch (e) { /* cuerpo no JSON: se lanza el error genérico de abajo */ }
+      }
       if (resp.status === 401 || resp.status === 403) {
         const esDuplicado = txt.includes("DUPLICATED_SESSION");
         const esBloqueoTemp = txt.includes("CUENTA_BLOQUEADA_TEMPORALMENTE");

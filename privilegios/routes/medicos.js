@@ -3,7 +3,8 @@ const path = require("path");
 const { enviarCorreoInstitucional } = require("../mailer");
 const express = require("express");
 const router = express.Router();
-const { pool, registrarCambioExpediente } = require("../db");
+const { pool, registrarCambioExpediente, registrarEventoAuditoria: registrarEventoAcceso } = require("../db");
+const { validarCuerpo, LIMITES } = require("../lib/validacion");
 const {
   ErrorSubida,
   validarFolio,
@@ -15,7 +16,7 @@ const {
 } = require("../lib/subidas");
 
 const crypto = require("crypto");
-const { exigirPermiso, operadorDe, rolDeSesion } = require("../lib/autorizacion");
+const { exigirPermiso, operadorDe, rolDeSesion, denegar } = require("../lib/autorizacion");
 
 // Permisos por grupo de rutas (ver lib/autorizacion.js). Las lecturas generales del padrón solo exigen
 // sesión y se filtran por área para roles DEP-*; las escrituras exigen módulo y rechazan solo lectura.
@@ -39,8 +40,24 @@ async function folioVisibleParaSesion(req, folio) {
   const r = await pool.query("SELECT * FROM medicos WHERE UPPER(TRIM(folio)) = $1 LIMIT 1", [String(folio || "").trim().toUpperCase()]);
   return r.rows.length > 0 && filaEnAreaDeRol(r.rows[0], rol);
 }
-function responderFueraDeArea(res) {
-  return res.status(403).json({ exito: false, mensaje: "Acceso denegado: el expediente no pertenece a su área." });
+function responderFueraDeArea(res, req) {
+  return denegar(req, res, "Expediente fuera del área del rol", "Acceso denegado: el expediente no pertenece a su área.");
+}
+
+// Subidas de archivos al expediente: cada una (y cada rechazo 400/413) queda en bitacora_accesos con
+// el operador de la sesión y req.ip. Las descargas/listados se registran en index.js.
+function registrarSubida(req, folio, documentos, destino) {
+  return registrarEventoAcceso(
+    "SUBIDA_ARCHIVO",
+    operadorDe(req),
+    `Folio: ${folio} | Documento(s): ${[].concat(documentos).join(", ")}${destino ? ` | Destino: ${destino}` : ""}`,
+    req
+  );
+}
+function responderErrorSubidaRegistrada(req, res, err, contexto) {
+  if (!(err instanceof ErrorSubida)) return false;
+  registrarEventoAcceso("SUBIDA_RECHAZADA", operadorDe(req), `${contexto} | HTTP ${err.status}: ${err.message}`, req);
+  return responderErrorSubida(res, err);
 }
 
 // Respuesta 500 genérica: el detalle real solo queda en el log del servidor.
@@ -568,7 +585,7 @@ res.json([{ folio: "ERR-03", nombreCompleto: "Sesión no válida o expirada." }]
 router.get("/:folio/privilegios", async (req, res) => {
   try {
     const folClean = String(req.params.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
-    if (!(await folioVisibleParaSesion(req, folClean))) return responderFueraDeArea(res);
+    if (!(await folioVisibleParaSesion(req, folClean))) return responderFueraDeArea(res, req);
     const result = await pool.query("SELECT * FROM registro_privilegios WHERE UPPER(TRIM(folio)) = $1", [folClean]);
 
     const privilegios = result.rows.map((row) => ({
@@ -615,7 +632,9 @@ router.get("/catalogo/completo", async (req, res) => {
 // ============================================================================
 // 3. AGREGAR COMENTARIO / NOTA INTERNA AL EXPEDIENTE
 // ============================================================================
-router.post("/:folio/comentarios", permEscrituraExpedientes, async (req, res) => {
+router.post("/:folio/comentarios", permEscrituraExpedientes, validarCuerpo({
+  comentario: { etiqueta: "Comentario", max: LIMITES.comentario },
+}), async (req, res) => {
   try {
     const folClean = String(req.params.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
     const nuevoComentario = String(req.body.comentario || "").trim();
@@ -645,7 +664,10 @@ router.post("/:folio/comentarios", permEscrituraExpedientes, async (req, res) =>
 // ============================================================================
 // 4. ACTUALIZAR UBICACIÓN FÍSICA / PRÉSTAMO DE EXPEDIENTE
 // ============================================================================
-router.post("/:folio/ubicacion", permEscrituraExpedientes, async (req, res) => {
+router.post("/:folio/ubicacion", permEscrituraExpedientes, validarCuerpo({
+  ubicacion: { etiqueta: "Ubicación", max: LIMITES.corto },
+  notas: { etiqueta: "Notas", max: LIMITES.motivo },
+}), async (req, res) => {
   try {
     const folClean = String(req.params.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
     const nuevaUbicacion = String(req.body.ubicacion || "ARCHIVO DE RH").trim().toUpperCase();
@@ -666,7 +688,13 @@ router.post("/:folio/ubicacion", permEscrituraExpedientes, async (req, res) => {
 // ============================================================================
 // 5. RENOVACIÓN EXPRESS DE CERTIFICADO DE ESPECIALIDAD + CORREO AUTOMÁTICO
 // ============================================================================
-router.post("/:folio/renovar-certificado", permEscrituraExpedientes, async (req, res) => {
+router.post("/:folio/renovar-certificado", permEscrituraExpedientes, validarCuerpo({
+  titCons: { etiqueta: "Consejo certificador", max: LIMITES.texto },
+  titCert: { etiqueta: "Título del certificado", max: LIMITES.texto },
+  folioCert: { etiqueta: "Folio del certificado", max: LIMITES.texto },
+  inicio: { etiqueta: "Inicio de vigencia", max: LIMITES.texto },
+  fin: { etiqueta: "Fin de vigencia", max: LIMITES.texto },
+}), async (req, res) => {
   try {
     const folClean = validarFolio(req.params.folio);
     const { titCons, titCert, folioCert, inicio, fin, archivoB64 } = req.body;
@@ -684,6 +712,7 @@ router.post("/:folio/renovar-certificado", permEscrituraExpedientes, async (req,
     if (archivoB64 && (archivoB64.base64 || archivoB64.data)) {
       const guardado = guardarArchivoLocal(folClean, nombreMed, "01_ENTRADA", "RENOVACION CERTIFICADO VFO", archivoB64);
       if (guardado) {
+        await registrarSubida(req, folClean, "RENOVACION CERTIFICADO VFO", guardado.fileUrl);
         urlCertGuardado = guardado.fileUrl;
         if (!urlFolder) urlFolder = guardado.folderUrl;
       }
@@ -742,7 +771,7 @@ router.post("/:folio/renovar-certificado", permEscrituraExpedientes, async (req,
 
     res.json({ exito: true, mensaje: "Vigencias de especialidad actualizadas correctamente." });
   } catch (err) {
-    if (responderErrorSubida(res, err)) return;
+    if (responderErrorSubidaRegistrada(req, res, err, "renovar-certificado")) return;
     responderError500(res, "renovar-certificado", err);
   }
 });
@@ -750,7 +779,10 @@ router.post("/:folio/renovar-certificado", permEscrituraExpedientes, async (req,
 // ============================================================================
 // 6. ENVIAR RECORDATORIO INDIVIDUAL DE VENCIMIENTO DE CERTIFICADO
 // ============================================================================
-router.post("/:folio/recordatorio-certificado", permEscrituraExpedientes, async (req, res) => {
+router.post("/:folio/recordatorio-certificado", permEscrituraExpedientes, validarCuerpo({
+  correo: { tipo: "correo", etiqueta: "Correo del médico" },
+  nombre: { etiqueta: "Nombre", max: 150 },
+}), async (req, res) => {
   try {
     const folClean = String(req.params.folio || "").toUpperCase().trim();
     const { correo, nombre } = req.body;
@@ -870,7 +902,20 @@ router.get("/:folio/auditoria", permAuditoria, async (req, res) => {
   }
 });
 
-router.post("/auditoria/guardar", permAuditoriaEscritura, async (req, res) => {
+// Campos libres del expediente (nombres, cédulas, folios, fechas en varios formatos, listas de
+// privilegios): reglas para los que tienen formato y tope genérico para el resto.
+const validarDatosExpediente = validarCuerpo({
+  folio: { etiqueta: "Folio", requerido: true, max: 50 },
+  nombre: { etiqueta: "Nombre", max: 150 },
+  curp: { tipo: "curp", etiqueta: "CURP" },
+  correo: { tipo: "correo", etiqueta: "Correo" },
+  telefono: { tipo: "telefono", etiqueta: "Teléfono" },
+  privilegiosSol: { etiqueta: "Privilegios solicitados", max: 20000 },
+  privilegiosAuth: { etiqueta: "Privilegios autorizados", max: 20000 },
+  procedimientos: { tipo: "lista", etiqueta: "Procedimientos", maxElementos: 2000, maxElemento: 2000, objetos: true },
+}, { raiz: "datos", maxTextoLibre: LIMITES.textoLargo });
+
+router.post("/auditoria/guardar", permAuditoriaEscritura, validarDatosExpediente, async (req, res) => {
   const client = await pool.connect();
   try {
     const datos = req.body.datos || req.body;
@@ -933,6 +978,7 @@ router.post("/auditoria/guardar", permAuditoriaEscritura, async (req, res) => {
       if (p.col) urlsDocs[p.col] = resFile.fileUrl;
       archivosSubidosLog.push(p.titulo);
     }
+    if (archivosSubidosLog.length > 0) await registrarSubida(req, folioClean, archivosSubidosLog, urlExpediente);
 
     await client.query("BEGIN");
 
@@ -1135,7 +1181,7 @@ router.post("/auditoria/guardar", permAuditoriaEscritura, async (req, res) => {
     });
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
-    if (responderErrorSubida(res, err)) return;
+    if (responderErrorSubidaRegistrada(req, res, err, "auditoria/guardar")) return;
     responderError500(res, "auditoria/guardar", err);
   } finally {
     client.release();
@@ -1198,7 +1244,7 @@ router.post("/pdf/ficha-individual", async (req, res) => {
     const m = req.body.medico || {};
     const folio = String(m.folio || "").trim();
     if (!folio) return res.json({ exito: false, url: "ERROR: Folio no especificado." });
-    if (!(await folioVisibleParaSesion(req, folio))) return responderFueraDeArea(res);
+    if (!(await folioVisibleParaSesion(req, folio))) return responderFueraDeArea(res, req);
 
     const privRes = await pool.query(
       "SELECT * FROM registro_privilegios WHERE UPPER(TRIM(folio)) = $1 ORDER BY CASE WHEN REPLACE(UPPER(TRIM(dpm)), '-', '') = 'DPM30' THEN NULLIF(regexp_replace(split_part(codigo_priv, '-', 2), '[^0-9]', '', 'g'), '')::int END ASC NULLS LAST, CASE WHEN REPLACE(UPPER(TRIM(dpm)), '-', '') = 'DPM30' THEN NULLIF(regexp_replace(split_part(codigo_priv, '-', 3), '[^0-9]', '', 'g'), '')::int END ASC NULLS LAST, subcategoria, codigo_priv",
@@ -1643,7 +1689,11 @@ router.get("/expediente-archivos/:folio", permLecturaExpedientes, async (req, re
 });
 
 
-router.post("/auditoria/guardar-documento", permAuditoriaEscritura, async (req, res) => {
+router.post("/auditoria/guardar-documento", permAuditoriaEscritura, validarCuerpo({
+  folio: { etiqueta: "Folio", requerido: true, max: 50 },
+  nombre: { etiqueta: "Nombre", max: 150 },
+  key: { etiqueta: "Tipo de documento", max: 60 },
+}), async (req, res) => {
   try {
     const { folio, nombre, key, archivoObj, altaDirecta } = req.body || {};
     if (!String(folio || "").trim() || !archivoObj) {
@@ -1687,6 +1737,7 @@ router.post("/auditoria/guardar-documento", permAuditoriaEscritura, async (req, 
     };
 
     const resFile = guardarArchivoLocal(folioClean, nombreMed, cfg.folder, cfg.titulo, archivoObj);
+    await registrarSubida(req, folioClean, cfg.titulo, resFile.fileUrl);
 
     if (existeEnBD) {
       if (cfg.col) {
@@ -1704,7 +1755,7 @@ router.post("/auditoria/guardar-documento", permAuditoriaEscritura, async (req, 
 
     res.json({ exito: true, titulo: cfg.titulo, folderUrl: resFile.folderUrl, fileUrl: resFile.fileUrl });
   } catch (err) {
-    if (responderErrorSubida(res, err)) return;
+    if (responderErrorSubidaRegistrada(req, res, err, "auditoria/guardar-documento")) return;
     responderError500(res, "auditoria/guardar-documento", err);
   }
 });
@@ -1754,7 +1805,10 @@ router.get("/expediente-archivos/:folio", permLecturaExpedientes, async (req, re
 });
 
 
-router.post("/actualizar-ubicacion", permEscrituraExpedientes, async (req, res) => {
+router.post("/actualizar-ubicacion", permEscrituraExpedientes, validarCuerpo({
+  folio: { etiqueta: "Folio", max: 50 },
+  ubicacion: { etiqueta: "Ubicación", max: LIMITES.corto },
+}), async (req, res) => {
   try {
     const folio = String(req.body.folio || "").trim().toUpperCase();
     const ubicacion = String(req.body.ubicacion || "").trim().toUpperCase();

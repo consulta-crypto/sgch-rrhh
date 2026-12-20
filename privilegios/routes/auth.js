@@ -5,6 +5,7 @@ const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
 const { pool, registrarEventoAuditoria, registrarCambioExpediente } = require("../db");
 const { enviarCorreoInstitucional } = require("../mailer");
+const { esCorreoValido } = require("../lib/validacion");
 
 // Sin valor por defecto: un secreto ausente o corto permitiría forjar tokens de sesión.
 const JWT_SECRET = String(process.env.JWT_SECRET || "");
@@ -14,6 +15,32 @@ if (JWT_SECRET.length < 32) {
 }
 const COOKIE_NAME = "hu_priv_token";
 const TRUST_COOKIE = "hu_2fa_trusted";
+
+const BCRYPT_COSTO = 12;
+const MAX_PIN = 72; // bcrypt ignora lo que pase de 72 bytes
+// Hash ficticio válido de costo 12 (PIN aleatorio que nadie conoce): cuando el correo no existe o la
+// cuenta no tiene hash bcrypt se compara contra él, para que el tiempo de respuesta no revele si existe.
+const HASH_FICTICIO = bcrypt.hashSync(crypto.randomBytes(24).toString("hex"), BCRYPT_COSTO);
+// Tiempo de referencia de un bcrypt.compare de costo 12. Mientras queden PINs con hash de costo menor
+// (10, heredados), su comparación es ~4 veces más rápida y delataría que la cuenta existe: en ese caso
+// se espera hasta igualar la referencia. Se calienta al arrancar y luego se ajusta con media móvil con
+// cada comparación real de costo 12. Deja de usarse conforme los PINs se re-hashean (ver login).
+let tiempoReferenciaCompareMs = 0;
+function actualizarReferenciaCompare(ms) {
+  tiempoReferenciaCompareMs = tiempoReferenciaCompareMs ? tiempoReferenciaCompareMs * 0.8 + ms * 0.2 : ms;
+}
+(async () => {
+  for (let i = 0; i < 3; i++) {
+    const t0 = process.hrtime.bigint();
+    await bcrypt.compare("referencia", HASH_FICTICIO);
+    if (i > 0) actualizarReferenciaCompare(Number(process.hrtime.bigint() - t0) / 1e6); // la 1.ª es en frío
+  }
+})().catch(() => {});
+const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+const esHashBcrypt = (h) => /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(h);
+// Respuesta única ante correo inexistente, PIN incorrecto, cuenta suspendida o bloqueada (el motivo real
+// solo va a bitacora_accesos y al log del servidor).
+const MENSAJE_LOGIN_GENERICO = "Correo o clave incorrectos.";
 
 const codigosTemporales = new Map();
 const sesionesActivas = new Map();
@@ -279,9 +306,12 @@ router.post("/login", async (req, res) => {
     limpiarCodigosExpirados();
     const correoClean = String(req.body.correo || "").toLowerCase().trim();
     const pinClean = String(req.body.pin || "").trim();
-    const ipCliente = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "API_NODE_WEB";
 
     if (!correoClean || !pinClean) return res.status(400).json({ autenticado: false, mensaje: "Ingrese correo y clave." });
+    if (correoClean.length > 254 || pinClean.length > MAX_PIN) {
+      await registrarEventoAuditoria("LOGIN_FALLIDO", correoClean.slice(0, 150), "Motivo: CAMPOS_EXCEDEN_LONGITUD", req);
+      return res.status(401).json({ autenticado: false, mensaje: MENSAJE_LOGIN_GENERICO });
+    }
 
     const estadoApp = await consultarEstadoSistema();
 
@@ -300,88 +330,111 @@ router.post("/login", async (req, res) => {
     }
 
     const result = await pool.query("SELECT * FROM usuarios WHERE LOWER(TRIM(correo_usuario)) = $1 LIMIT 1", [correoClean]);
-    if (result.rows.length > 0) {
-      const uChk = result.rows[0];
-      if (uChk.bloqueado_hasta) {
-        const hasta = new Date(uChk.bloqueado_hasta);
+    const u = result.rows[0] || null;
+    const pinGuardado = u ? String(u.pin || "").trim() : "";
+
+    // bcrypt.compare SIEMPRE se ejecuta (contra el hash real o el ficticio) y ANTES de mirar el estado de
+    // la cuenta: así correo inexistente, PIN incorrecto, suspendida y bloqueada tardan lo mismo. Ya no
+    // existe comparación en texto plano: un PIN guardado sin hash bcrypt nunca es válido.
+    const hashParaComparar = u && esHashBcrypt(pinGuardado) ? pinGuardado : HASH_FICTICIO;
+    const t0Compare = process.hrtime.bigint();
+    const pinCoincide = await bcrypt.compare(pinClean, hashParaComparar);
+    const transcurridoMs = Number(process.hrtime.bigint() - t0Compare) / 1e6;
+    if (bcrypt.getRounds(hashParaComparar) < BCRYPT_COSTO) {
+      if (tiempoReferenciaCompareMs > transcurridoMs) await esperar(tiempoReferenciaCompareMs - transcurridoMs);
+    } else {
+      actualizarReferenciaCompare(transcurridoMs);
+    }
+    const pinValido = Boolean(u) && hashParaComparar === pinGuardado && pinCoincide;
+
+    let motivoRechazo = null;
+    if (!u) {
+      motivoRechazo = "CORREO_INEXISTENTE";
+    } else if (!esHashBcrypt(pinGuardado)) {
+      motivoRechazo = "PIN_SIN_HASH_BCRYPT";
+      console.warn(`[auth] El usuario ${correoClean} no tiene un PIN con hash bcrypt: debe restablecerse.`);
+    } else if (!pinValido) {
+      motivoRechazo = "PIN_INCORRECTO";
+    }
+
+    if (u) {
+      if (u.bloqueado_hasta) {
+        const hasta = new Date(u.bloqueado_hasta);
         if (hasta > new Date()) {
-          const fmt = hasta.toLocaleString("es-MX", { timeZone: "America/Monterrey", dateStyle: "short", timeStyle: "short" });
-          const motivoTxt = uChk.motivo_bloqueo ? " (" + uChk.motivo_bloqueo + ")" : "";
-          return res.status(403).json({ autenticado: false, mensaje: "⛔ Acceso bloqueado temporalmente hasta " + fmt + motivoTxt + "." });
+          if (!motivoRechazo) {
+            const fmt = hasta.toLocaleString("es-MX", { timeZone: "America/Monterrey", dateStyle: "short", timeStyle: "short" });
+            motivoRechazo = `CUENTA_BLOQUEADA hasta ${fmt}${u.motivo_bloqueo ? " (" + u.motivo_bloqueo + ")" : ""}`;
+          } else {
+            motivoRechazo += " | CUENTA_BLOQUEADA";
+          }
         } else {
           await pool.query(
             "UPDATE usuarios SET bloqueado_hasta = NULL, motivo_bloqueo = NULL, estatus = CASE WHEN UPPER(TRIM(estatus)) = 'BLOQUEADO_TEMP' THEN 'ACTIVO' ELSE estatus END WHERE LOWER(TRIM(correo_usuario)) = $1",
             [correoClean]
           );
-          uChk.bloqueado_hasta = null;
-          uChk.motivo_bloqueo = null;
-          if (String(uChk.estatus || "").toUpperCase() === "BLOQUEADO_TEMP") uChk.estatus = "ACTIVO";
+          u.bloqueado_hasta = null;
+          u.motivo_bloqueo = null;
+          if (String(u.estatus || "").toUpperCase() === "BLOQUEADO_TEMP") u.estatus = "ACTIVO";
         }
       }
-      if (String(uChk.estatus || "ACTIVO").trim().toUpperCase() !== "ACTIVO") {
-        return res.status(403).json({ autenticado: false, mensaje: "⛔ Su cuenta se encuentra suspendida. Contacte al Administrador." });
+      if (!motivoRechazo && String(u.estatus || "ACTIVO").trim().toUpperCase() !== "ACTIVO") {
+        motivoRechazo = `CUENTA_SUSPENDIDA (estatus ${String(u.estatus).trim().toUpperCase()})`;
       }
     }
 
-    if (result.rows.length > 0) {
-      const u = result.rows[0];
-      const pinGuardado = String(u.pin || "").trim();
-      let pinValido = false;
-      let pinHashActual = pinGuardado;
-
-      if (pinGuardado.startsWith("$2a$") || pinGuardado.startsWith("$2b$")) {
-        pinValido = await bcrypt.compare(pinClean, pinGuardado);
-      } else if (pinGuardado !== "" && pinGuardado === pinClean) {
-        pinValido = true;
-        const hashNuevo = await bcrypt.hash(pinClean, 10);
-        await pool.query("UPDATE usuarios SET pin = $1 WHERE correo_usuario = $2", [hashNuevo, u.correo_usuario]);
-        pinHashActual = hashNuevo;
-      }
-
-      if (pinValido) {
-        // Sin rol válido asignado no hay acceso (nunca se asume SUPER_ADMIN ni se usa el área como rol).
-        const rolFinal = String(u.rol || "").trim().toUpperCase();
-        if (!(await esRolValido(rolFinal))) {
-          await registrarEventoAuditoria("LOGIN_DENEGADO_SIN_ROL", String(u.correo_usuario || correoClean), `Rol no válido: "${rolFinal || "(vacío)"}"`, ipCliente);
-          return res.status(403).json({ autenticado: false, mensaje: "⛔ Su cuenta no tiene un rol válido asignado. Contacte al Administrador." });
-        }
-        const areaFinal = String(u.area || "TOTAL").trim().toUpperCase();
-        const correoReal = String(u.correo_usuario).toLowerCase().trim();
-        const nombreReal = u.nombre_usuario || "Usuario Registrado";
-        
-        const perms2faRol = await obtenerPermisosRol(rolFinal);
-        const requiere2FA = perms2faRol.requiere2FA === true;
-
-        if (requiere2FA && !esDispositivoConfiable(req, correoReal, pinHashActual)) {
-          const codigo = generarCodigo6Digitos();
-          codigosTemporales.set(`2FA:${correoReal}`, {
-            code: codigo,
-            expires: Date.now() + 5 * 60 * 1000,
-            attempts: 0,
-            userPayload: { correo: correoReal, nombre: nombreReal, rol: rolFinal, accesoArea: areaFinal, pinHash: pinHashActual },
-          });
-
-          await enviarCorreoInstitucional(
-            correoReal,
-            `Código de Seguridad (${codigo}) - Sistema de Privilegios`,
-            `<h3 style="color:#0d6efd;">Verificación de Acceso (2FA)</h3>
-             <p>Se ha solicitado acceso. Tu código de seguridad es:</p>
-             <h2 style="letter-spacing:6px;color:#0d6efd;font-family:monospace;">${codigo}</h2>`
-          );
-          return res.json({ autenticado: false, requiere2FA: true, correo: correoReal, mensaje: "Se envió un código a su correo." });
-        }
-
-        const sessionId = generarSessionId();
-        sesionesActivas.set(correoReal, sessionId); // Invalida cualquier sesión previa
-        const token = jwt.sign({ correo: correoReal, rol: rolFinal, area: areaFinal, sessionId }, JWT_SECRET, { expiresIn: "8h" });
-        establecerCookieSesion(res, token, req);
-        await registrarEventoAuditoria("LOGIN_EXITOSO", correoReal, `Inicio de sesión. Rol: ${rolFinal}`, ipCliente);
-        
-        const permsLogin = await obtenerPermisosRol(rolFinal);
-        return res.json({ autenticado: true, token, correo: correoReal, nombre: nombreReal, rol: rolFinal, accesoArea: areaFinal, modulosPermitidos: permsLogin.modulosPermitidos, soloLectura: permsLogin.soloLectura });
-      }
+    if (motivoRechazo) {
+      await registrarEventoAuditoria("LOGIN_FALLIDO", correoClean, `Motivo: ${motivoRechazo}`, req);
+      return res.status(401).json({ autenticado: false, mensaje: MENSAJE_LOGIN_GENERICO });
     }
-    return res.status(401).json({ autenticado: false, mensaje: "Correo o clave incorrectos." });
+
+    // PIN correcto con hash de costo menor al actual: se re-hashea a BCRYPT_COSTO de forma transparente,
+    // para que con el tiempo todas las cuentas tarden lo mismo que el hash ficticio.
+    let pinHashActual = pinGuardado;
+    if (bcrypt.getRounds(pinGuardado) < BCRYPT_COSTO) {
+      pinHashActual = await bcrypt.hash(pinClean, BCRYPT_COSTO);
+      await pool.query("UPDATE usuarios SET pin = $1 WHERE correo_usuario = $2", [pinHashActual, u.correo_usuario]);
+    }
+
+    // Sin rol válido asignado no hay acceso (nunca se asume SUPER_ADMIN ni se usa el área como rol).
+    // Aquí el PIN ya es correcto, así que el mensaje específico no permite enumerar cuentas.
+    const rolFinal = String(u.rol || "").trim().toUpperCase();
+    if (!(await esRolValido(rolFinal))) {
+      await registrarEventoAuditoria("LOGIN_DENEGADO_SIN_ROL", String(u.correo_usuario || correoClean), `Rol no válido: "${rolFinal || "(vacío)"}"`, req);
+      return res.status(403).json({ autenticado: false, mensaje: "⛔ Su cuenta no tiene un rol válido asignado. Contacte al Administrador." });
+    }
+    const areaFinal = String(u.area || "TOTAL").trim().toUpperCase();
+    const correoReal = String(u.correo_usuario).toLowerCase().trim();
+    const nombreReal = u.nombre_usuario || "Usuario Registrado";
+
+    const perms2faRol = await obtenerPermisosRol(rolFinal);
+    const requiere2FA = perms2faRol.requiere2FA === true;
+
+    if (requiere2FA && !esDispositivoConfiable(req, correoReal, pinHashActual)) {
+      const codigo = generarCodigo6Digitos();
+      codigosTemporales.set(`2FA:${correoReal}`, {
+        code: codigo,
+        expires: Date.now() + 5 * 60 * 1000,
+        attempts: 0,
+        userPayload: { correo: correoReal, nombre: nombreReal, rol: rolFinal, accesoArea: areaFinal, pinHash: pinHashActual },
+      });
+
+      await enviarCorreoInstitucional(
+        correoReal,
+        `Código de Seguridad (${codigo}) - Sistema de Privilegios`,
+        `<h3 style="color:#0d6efd;">Verificación de Acceso (2FA)</h3>
+         <p>Se ha solicitado acceso. Tu código de seguridad es:</p>
+         <h2 style="letter-spacing:6px;color:#0d6efd;font-family:monospace;">${codigo}</h2>`
+      );
+      return res.json({ autenticado: false, requiere2FA: true, correo: correoReal, mensaje: "Se envió un código a su correo." });
+    }
+
+    const sessionId = generarSessionId();
+    sesionesActivas.set(correoReal, sessionId); // Invalida cualquier sesión previa
+    const token = jwt.sign({ correo: correoReal, rol: rolFinal, area: areaFinal, sessionId }, JWT_SECRET, { expiresIn: "8h" });
+    establecerCookieSesion(res, token, req);
+    await registrarEventoAuditoria("LOGIN_EXITOSO", correoReal, `Inicio de sesión. Rol: ${rolFinal}`, req);
+
+    return res.json({ autenticado: true, token, correo: correoReal, nombre: nombreReal, rol: rolFinal, accesoArea: areaFinal, modulosPermitidos: perms2faRol.modulosPermitidos, soloLectura: perms2faRol.soloLectura });
   } catch (error) {
     console.error("[auth] POST /login:", error);
     res.status(500).json({ autenticado: false, mensaje: "Error interno del servidor." });
@@ -394,18 +447,25 @@ router.post("/verificar-2fa", async (req, res) => {
     limpiarCodigosExpirados();
     const correoClean = String(req.body.correo || "").toLowerCase().trim();
     const codigoClean = String(req.body.codigo || "").trim();
-    const ipCliente = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "API_NODE_WEB";
 
     const est2fa = await consultarEstadoSistema();
     if (!est2fa.accesoExternoActivo && esPeticionExterna(req)) {
       return res.status(503).json({ autenticado: false, mantenimiento: true, accesoExternoSuspendido: true, mensaje: "⛔ El acceso externo al sistema se encuentra suspendido por actualización." });
     }
     const registro = codigosTemporales.get(`2FA:${correoClean}`);
-    if (!registro) return res.status(401).json({ autenticado: false, mensaje: "El código expiró o no existe." });
+    if (!registro) {
+      await registrarEventoAuditoria("2FA_FALLIDO", correoClean.slice(0, 150), "Motivo: CODIGO_EXPIRADO_O_INEXISTENTE", req);
+      return res.status(401).json({ autenticado: false, mensaje: "El código expiró o no existe." });
+    }
 
     registro.attempts += 1;
     if (registro.attempts > 5 || !igualesSeguro(registro.code, codigoClean)) {
-      if (registro.attempts > 5) codigosTemporales.delete(`2FA:${correoClean}`);
+      if (registro.attempts > 5) {
+        codigosTemporales.delete(`2FA:${correoClean}`);
+        await registrarEventoAuditoria("2FA_FALLIDO", correoClean, "Motivo: BLOQUEO_POR_INTENTOS (más de 5 códigos incorrectos; código invalidado)", req);
+      } else {
+        await registrarEventoAuditoria("2FA_FALLIDO", correoClean, `Motivo: CODIGO_INCORRECTO (intento ${registro.attempts} de 5)`, req);
+      }
       return res.status(401).json({ autenticado: false, mensaje: "Código incorrecto." });
     }
 
@@ -419,7 +479,7 @@ router.post("/verificar-2fa", async (req, res) => {
     establecerCookieSesion(res, token, req);
     establecerDispositivoConfiable(res, req, u.correo, u.pinHash);
 
-    await registrarEventoAuditoria("LOGIN_2FA_EXITOSO", u.correo, "Acceso verificado.", ipCliente);
+    await registrarEventoAuditoria("LOGIN_2FA_EXITOSO", u.correo, "Acceso verificado.", req);
     const perms2fa = await obtenerPermisosRol(u.rol);
     return res.json({ autenticado: true, token, correo: u.correo, nombre: u.nombre, rol: u.rol, accesoArea: u.accesoArea, modulosPermitidos: perms2fa.modulosPermitidos, soloLectura: perms2fa.soloLectura });
   } catch (error) {
@@ -433,7 +493,7 @@ router.post("/recuperar-solicitar", async (req, res) => {
   try {
     limpiarCodigosExpirados();
     const correoClean = String(req.body.correo || "").toLowerCase().trim();
-    if (!correoClean || !correoClean.includes("@")) return res.status(400).json({ exito: false, mensaje: "Correo inválido." });
+    if (!esCorreoValido(correoClean)) return res.status(400).json({ exito: false, mensaje: "Correo inválido." });
 
     const result = await pool.query("SELECT correo_usuario, nombre_usuario FROM usuarios WHERE LOWER(TRIM(correo_usuario)) = $1 AND UPPER(TRIM(estatus)) = 'ACTIVO' LIMIT 1", [correoClean]);
 
@@ -450,7 +510,7 @@ router.post("/recuperar-solicitar", async (req, res) => {
          <p>CÓDIGO DE RECUPERACIÓN (Válido por 10 min):</p>
          <h2 style="letter-spacing:6px;color:#664d03;font-family:monospace;">${codigo}</h2>`
       );
-      await registrarEventoAuditoria("RECUPERACION_CLAVE_SOLICITADA", correoClean, "Código de recuperación enviado.", "API_NODE_WEB");
+      await registrarEventoAuditoria("RECUPERACION_CLAVE_SOLICITADA", correoClean, "Código de recuperación enviado.", req);
     }
     res.json({ exito: true, mensaje: "Si el correo está registrado, recibirá instrucciones en unos segundos." });
   } catch (error) {
@@ -467,24 +527,34 @@ router.post("/recuperar-confirmar", async (req, res) => {
     const nuevoPin = String(req.body.nuevoPin || "").trim();
 
     if (nuevoPin.length < 6) return res.status(400).json({ exito: false, mensaje: "La clave debe tener al menos 6 caracteres." });
+    if (nuevoPin.length > MAX_PIN) return res.status(400).json({ exito: false, mensaje: `La clave no puede exceder ${MAX_PIN} caracteres.` });
 
     const registro = codigosTemporales.get(`REC:${correoClean}`);
-    if (!registro) return res.status(401).json({ exito: false, mensaje: "El código expiró o no es válido." });
+    if (!registro) {
+      await registrarEventoAuditoria("RECUPERACION_FALLIDA", correoClean.slice(0, 150), "Motivo: CODIGO_EXPIRADO_O_INEXISTENTE", req);
+      return res.status(401).json({ exito: false, mensaje: "El código expiró o no es válido." });
+    }
 
     registro.attempts += 1;
     if (registro.attempts > 5 || !igualesSeguro(registro.code, codigoClean)) {
       if (registro.attempts > 5) codigosTemporales.delete(`REC:${correoClean}`);
+      await registrarEventoAuditoria(
+        "RECUPERACION_FALLIDA",
+        correoClean,
+        registro.attempts > 5 ? "Motivo: BLOQUEO_POR_INTENTOS (código invalidado)" : `Motivo: CODIGO_INCORRECTO (intento ${registro.attempts} de 5)`,
+        req
+      );
       return res.status(401).json({ exito: false, mensaje: "Código incorrecto." });
     }
 
-    const hashNuevo = await bcrypt.hash(nuevoPin, 10);
+    const hashNuevo = await bcrypt.hash(nuevoPin, BCRYPT_COSTO);
     await pool.query("UPDATE usuarios SET pin = $1 WHERE LOWER(TRIM(correo_usuario)) = $2", [hashNuevo, correoClean]);
     codigosTemporales.delete(`REC:${correoClean}`);
     
     // Invalidar sesiones activas tras cambio de clave
     sesionesActivas.delete(correoClean);
 
-    await registrarEventoAuditoria("CLAVE_RESTABLECIDA", correoClean, "El usuario restableció su clave.", "API_NODE_WEB");
+    await registrarEventoAuditoria("CLAVE_RESTABLECIDA", correoClean, "El usuario restableció su clave.", req);
     res.json({ exito: true, mensaje: "Clave actualizada con éxito. Inicie sesión." });
   } catch (error) {
     console.error("[auth] POST /recuperar-confirmar:", error);

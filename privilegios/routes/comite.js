@@ -8,6 +8,10 @@ const {
   registrarHistorialVigencia,
 } = require("../db");
 const { operadorDe } = require("../lib/autorizacion");
+const { validarCuerpo, LIMITES } = require("../lib/validacion");
+
+const R_FECHA = (etiqueta, requerido = false) => ({ tipo: "fechaFlexible", etiqueta, requerido });
+const R_FOLIO = { etiqueta: "Folio", max: 50 };
 
 // ============================================================================
 // UTILIDADES DE FECHAS (Soporta DD/MM/YYYY y YYYY-MM-DD indistintamente)
@@ -64,7 +68,7 @@ router.get("/sesiones", async (req, res) => {
   }
 });
 
-router.post("/sesiones", async (req, res) => {
+router.post("/sesiones", validarCuerpo({ fecha: R_FECHA("Fecha de la sesión", true) }), async (req, res) => {
   try {
     const { fecha } = req.body;
     const usuarioOperador = operadorDe(req);
@@ -94,7 +98,8 @@ router.post("/sesiones", async (req, res) => {
     await registrarEventoAuditoria(
       "CREAR_SESION_COMITE",
       usuarioOperador || "COMITE",
-      `Sesión aperturada: ${idGenerado} (${fechaDDMM})`
+      `Sesión aperturada: ${idGenerado} (${fechaDDMM})`,
+      req
     );
 
     res.json({ exito: true, idSesion: idGenerado, fecha: fechaDDMM, mensaje: "La agenda para la sesión fue creada exitosamente." });
@@ -104,7 +109,10 @@ router.post("/sesiones", async (req, res) => {
   }
 });
 
-router.post("/reprogramar", async (req, res) => {
+router.post("/reprogramar", validarCuerpo({
+  fechaOriginal: R_FECHA("Fecha original", true),
+  fechaNueva: R_FECHA("Fecha nueva", true),
+}), async (req, res) => {
   const client = await pool.connect();
   try {
     const { fechaOriginal, fechaNueva } = req.body;
@@ -127,7 +135,8 @@ router.post("/reprogramar", async (req, res) => {
     await registrarEventoAuditoria(
       "REPROGRAMAR_COMITE",
       usuarioOperador || "COMITE",
-      `Sesión reprogramada de ${origDDMM} a ${nuevaDDMM}`
+      `Sesión reprogramada de ${origDDMM} a ${nuevaDDMM}`,
+      req
     );
 
     res.json({ exito: true, mensaje: "Sesión reprogramada correctamente." });
@@ -140,7 +149,7 @@ router.post("/reprogramar", async (req, res) => {
   }
 });
 
-router.post("/cancelar", async (req, res) => {
+router.post("/cancelar", validarCuerpo({ fechaSesion: R_FECHA("Fecha de la sesión", true) }), async (req, res) => {
   const client = await pool.connect();
   try {
     const { fechaSesion } = req.body;
@@ -159,7 +168,7 @@ router.post("/cancelar", async (req, res) => {
     );
     await client.query("COMMIT");
 
-    await registrarEventoAuditoria("CANCELAR_COMITE", usuarioOperador || "COMITE", `Sesión cancelada: ${fDDMM}`);
+    await registrarEventoAuditoria("CANCELAR_COMITE", usuarioOperador || "COMITE", `Sesión cancelada: ${fDDMM}`, req);
     res.json({ exito: true, mensaje: "Sesión cancelada y expedientes liberados." });
   } catch (err) {
     await client.query("ROLLBACK");
@@ -320,7 +329,10 @@ router.get("/agenda", async (req, res) => {
 // ============================================================================
 // 3. PROGRAMAR / RETIRAR MÉDICOS Y CASOS ESPECIALES
 // ============================================================================
-router.post("/programar", async (req, res) => {
+router.post("/programar", validarCuerpo({
+  folio: { ...R_FOLIO, requerido: true },
+  fechaSesion: R_FECHA("Fecha de la sesión", true),
+}), async (req, res) => {
   try {
     const { folio, fechaSesion } = req.body;
     const folClean = String(folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
@@ -334,7 +346,7 @@ router.post("/programar", async (req, res) => {
       [fDDMM, folClean]
     );
 
-    await registrarEventoAuditoria("PROGRAMAR_COMITE", operador, `Folio #${folClean} programado para sesión ${fDDMM}`);
+    await registrarEventoAuditoria("PROGRAMAR_COMITE", operador, `Folio #${folClean} programado para sesión ${fDDMM}`, req);
     res.json({ exito: true, fechaSesion: fDDMM, mensaje: "Médico programado exitosamente." });
   } catch (err) {
     console.error("[comite] POST /programar:", err);
@@ -342,7 +354,7 @@ router.post("/programar", async (req, res) => {
   }
 });
 
-router.post("/quitar-medico", async (req, res) => {
+router.post("/quitar-medico", validarCuerpo({ folio: { ...R_FOLIO, requerido: true } }), async (req, res) => {
   try {
     const folClean = String(req.body.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
     await pool.query(
@@ -356,7 +368,9 @@ router.post("/quitar-medico", async (req, res) => {
   }
 });
 
-router.post("/quitar-multiples", async (req, res) => {
+router.post("/quitar-multiples", validarCuerpo({
+  folios: { tipo: "lista", etiqueta: "Folios", maxElementos: 500, maxElemento: 50 },
+}), async (req, res) => {
   try {
     const folios = Array.isArray(req.body.folios) ? req.body.folios : [];
     if (folios.length === 0) return res.json({ exito: false, mensaje: "No se seleccionó ningún médico." });
@@ -373,7 +387,10 @@ router.post("/quitar-multiples", async (req, res) => {
   }
 });
 
-router.post("/caso-especial", async (req, res) => {
+router.post("/caso-especial", validarCuerpo({
+  folio: { ...R_FOLIO, requerido: true },
+  notaEspecial: { etiqueta: "Nota del caso especial", max: LIMITES.motivo },
+}), async (req, res) => {
   try {
     const { folio, notaEspecial, marcar } = req.body;
     const folClean = String(folio || "").trim().toUpperCase();
@@ -423,7 +440,16 @@ router.get("/procedimientos/:folio", async (req, res) => {
   }
 });
 
-router.post("/dictamen", async (req, res) => {
+// Cada dictamen es { codigo, estatus, motivo }: el motivo de denegación queda acotado por el tamaño
+// serializado del elemento (LIMITES.motivo + margen para código y estatus).
+router.post("/dictamen", validarCuerpo({
+  folio: R_FOLIO,
+  folioMedico: R_FOLIO,
+  fechaSesion: R_FECHA("Fecha de la sesión"),
+  fechaInicio: R_FECHA("Inicio de vigencia"),
+  fechaFin: R_FECHA("Fin de vigencia"),
+  dictamenes: { tipo: "lista", etiqueta: "Dictámenes", maxElementos: 2000, maxElemento: LIMITES.motivo + 300, objetos: true },
+}, { maxTextoLibre: LIMITES.comentario }), async (req, res) => {
   const client = await pool.connect();
   try {
     const p = req.body;

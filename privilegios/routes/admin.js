@@ -3,7 +3,11 @@ const router = express.Router();
 const bcrypt = require("bcryptjs");
 const { pool, registrarCambioExpediente, registrarEventoAuditoria } = require("../db");
 const { sesionesActivas, bloqueosActivas, invalidarCacheEstadoSistema } = require("./auth");
-const { esAdministrador, operadorDe, rolDeSesion } = require("../lib/autorizacion");
+const { esAdministrador, operadorDe, rolDeSesion, denegar } = require("../lib/autorizacion");
+const { validarCuerpo, validarCampos, responderInvalido, LIMITES } = require("../lib/validacion");
+
+const BCRYPT_COSTO = 12;
+const MAX_PIN = 72; // bcrypt ignora lo que pase de 72 bytes
 
 // Acceso al panel: SUPER_ADMIN o un rol cuyo catalogo_roles incluya el módulo "admin". Se decide SOLO
 // con la sesión verificada (req.usuarioSesion); ya no hay lista fija de correos ni respaldo por
@@ -11,10 +15,10 @@ const { esAdministrador, operadorDe, rolDeSesion } = require("../lib/autorizacio
 async function verificarSuperAdmin(req, res, next) {
   try {
     if (await esAdministrador(req)) return next();
-    return res.status(403).json({ exito: false, mensaje: "ACCESO DENEGADO: Se requieren permisos de administración." });
+    return denegar(req, res, "Panel admin sin módulo admin", "ACCESO DENEGADO: Se requieren permisos de administración.");
   } catch (err) {
     console.error("[admin] verificarSuperAdmin:", err);
-    return res.status(403).json({ exito: false, mensaje: "Acceso denegado." });
+    return denegar(req, res, "Error al evaluar permisos de admin", "Acceso denegado.");
   }
 }
 
@@ -32,7 +36,7 @@ async function bloquearEscaladaSuperAdmin(req, res, correoObjetivo, rolSolicitad
   if (esSuperAdminSesion(req)) return false;
   const rolObjetivo = correoObjetivo ? await rolActualDeUsuario(correoObjetivo) : null;
   if (rolObjetivo === "SUPER_ADMIN" || String(rolSolicitado || "").toUpperCase() === "SUPER_ADMIN") {
-    res.status(403).json({ exito: false, mensaje: "Solo un SUPER_ADMIN puede gestionar cuentas o asignar el rol SUPER_ADMIN." });
+    denegar(req, res, `Intento de escalada a SUPER_ADMIN sobre ${correoObjetivo || "(nuevo)"}`, "Solo un SUPER_ADMIN puede gestionar cuentas o asignar el rol SUPER_ADMIN.");
     return true;
   }
   return false;
@@ -78,7 +82,11 @@ router.get("/roles", async (req, res) => {
   }
 });
 
-router.post("/roles", async (req, res) => {
+router.post("/roles", validarCuerpo({
+  codigo: { etiqueta: "Código del rol", requerido: true, max: 50 },
+  nombre_mostrar: { etiqueta: "Nombre del rol", max: LIMITES.corto },
+  modulos_permitidos: { tipo: "lista", etiqueta: "Módulos", maxElementos: 30, maxElemento: 50 },
+}), async (req, res) => {
   try {
     const operador = operadorDe(req);
     const codigo = String(req.body.codigo || "")
@@ -97,7 +105,7 @@ router.post("/roles", async (req, res) => {
       return res.json({ exito: false, mensaje: "El código del rol debe tener al menos 2 caracteres." });
     }
     if (codigo === "SUPER_ADMIN" && !esSuperAdminSesion(req)) {
-      return res.status(403).json({ exito: false, mensaje: "Solo un SUPER_ADMIN puede modificar el rol SUPER_ADMIN." });
+      return denegar(req, res, "Intento de modificar el rol SUPER_ADMIN", "Solo un SUPER_ADMIN puede modificar el rol SUPER_ADMIN.");
     }
 
     await pool.query(
@@ -111,7 +119,7 @@ router.post("/roles", async (req, res) => {
       [codigo, nombreMostrar, JSON.stringify(modulos), soloLectura, requiere2FA]
     );
 
-    await registrarEventoAuditoria(codigo, "GESTIÓN DE ROLES", `ROL ACTUALIZADO: ${nombreMostrar} | MÓDULOS: ${modulos.join(", ")}`, operador);
+    await registrarEventoAuditoria("GESTION_ROLES", operador, `ROL ${codigo} ACTUALIZADO: ${nombreMostrar} | MÓDULOS: ${modulos.join(", ")}`, req);
     res.json({ exito: true, mensaje: `Rol "${codigo}" guardado correctamente.` });
   } catch (err) {
     console.error("[admin] POST /roles:", err);
@@ -137,7 +145,7 @@ router.delete("/roles/:codigo", async (req, res) => {
     }
 
     await pool.query("DELETE FROM catalogo_roles WHERE UPPER(TRIM(codigo)) = $1", [codigo]);
-    await registrarEventoAuditoria(codigo, "ELIMINACIÓN DE ROL", `EL ROL ${codigo} FUE ELIMINADO DEL CATÁLOGO.`, operador);
+    await registrarEventoAuditoria("ELIMINACION_ROL", operador, `EL ROL ${codigo} FUE ELIMINADO DEL CATÁLOGO.`, req);
     res.json({ exito: true, mensaje: `Rol "${codigo}" eliminado.` });
   } catch (err) {
     console.error("[admin] DELETE /roles/:codigo:", err);
@@ -160,7 +168,14 @@ router.get("/estado-dominio", async (req, res) => {
   }
 });
 
-router.post("/estado-dominio", async (req, res) => {
+router.post("/estado-dominio", validarCuerpo({
+  aviso_suspension_titulo: { etiqueta: "Título del aviso", max: 200 },
+  aviso_suspension_detalle: { etiqueta: "Detalle del aviso", max: LIMITES.comentario },
+  aviso_suspension_horario: { etiqueta: "Horario del aviso", max: 200 },
+  motivo_suspension_actual: { etiqueta: "Motivo de suspensión", max: LIMITES.motivo },
+  novedades_version: { etiqueta: "Versión de novedades", max: 50 },
+  novedades_lista: { tipo: "lista", etiqueta: "Novedades", maxElementos: 50, maxElemento: LIMITES.texto },
+}), async (req, res) => {
   try {
     const operador = operadorDe(req);
     const accesoExternoActivo = req.body.acceso_externo_activo !== false;
@@ -229,7 +244,7 @@ router.post("/estado-dominio", async (req, res) => {
       "CONFIG_ESTADO_DOMINIO",
       operador,
       `ACCESO EXTERNO: ${accesoExternoActivo ? "ACTIVO" : "SUSPENDIDO"} | AVISO PREV.: ${avisoSuspensionActivo ? "SÍ" : "NO"} | NOVEDADES: ${novedadesActivas ? "SÍ" : "NO"}`,
-      "PANEL_ADMIN"
+      req
     );
 
     res.json({
@@ -300,12 +315,15 @@ router.post("/usuarios", async (req, res) => {
     const area = String(datos.area || rol).trim().toUpperCase();
     const estatus = String(datos.estatus || "ACTIVO").trim().toUpperCase();
 
-    if (!correo || !correo.includes("@")) {
-      return res.json({ exito: false, mensaje: "Ingrese un correo electrónico válido." });
-    }
-    if (!nombre) {
-      return res.json({ exito: false, mensaje: "El nombre completo del usuario es obligatorio." });
-    }
+    const erroresVal = validarCampos(datos, {
+      correo: { tipo: "correo", etiqueta: "Correo electrónico", requerido: true },
+      nombre: { etiqueta: "Nombre completo", requerido: true, max: 150 },
+      rol: { etiqueta: "Rol", max: 50 },
+      area: { etiqueta: "Área", max: 50 },
+      estatus: { etiqueta: "Estatus", max: 30 },
+    });
+    if (pin && pin !== "••••••" && pin.length > MAX_PIN) erroresVal.push(`La clave/NIP no puede exceder ${MAX_PIN} caracteres.`);
+    if (erroresVal.length) return responderInvalido(res, erroresVal);
     if (!(await rolAsignableExiste(rol))) {
       return res.status(400).json({ exito: false, mensaje: `El rol "${rol}" no existe en el catálogo de roles.` });
     }
@@ -319,7 +337,7 @@ router.post("/usuarios", async (req, res) => {
       if (!pin || pin.length < 6) {
         return res.json({ exito: false, mensaje: "Para usuarios nuevos, la clave/NIP debe tener al menos 6 caracteres." });
       }
-      const hashPin = await bcrypt.hash(pin, 10);
+      const hashPin = await bcrypt.hash(pin, BCRYPT_COSTO);
       await pool.query(
         `INSERT INTO usuarios (correo_usuario, pin, nombre_usuario, area, estatus, rol)
          VALUES ($1, $2, $3, $4, $5, $6)`,
@@ -330,7 +348,7 @@ router.post("/usuarios", async (req, res) => {
         if (pin.length < 6) {
           return res.json({ exito: false, mensaje: "La nueva clave/NIP debe tener al menos 6 caracteres." });
         }
-        const hashPin = await bcrypt.hash(pin, 10);
+        const hashPin = await bcrypt.hash(pin, BCRYPT_COSTO);
         await pool.query(
           `UPDATE usuarios SET pin = $1, nombre_usuario = $2, area = $3, rol = $4, estatus = $5
            WHERE LOWER(TRIM(correo_usuario)) = $6`,
@@ -353,10 +371,10 @@ router.post("/usuarios", async (req, res) => {
     }
 
     await registrarEventoAuditoria(
-      correo,
-      esNuevo ? "NUEVO USUARIO" : "EDICIÓN DE USUARIO",
-      `ROL: ${rol} | ÁREA: ${area} | ESTATUS: ${estatus}`,
-      operador
+      esNuevo ? "NUEVO_USUARIO" : "EDICION_USUARIO",
+      operador,
+      `USUARIO: ${correo} | ROL: ${rol} | ÁREA: ${area} | ESTATUS: ${estatus}${pin && pin !== "••••••" ? " | CLAVE ESTABLECIDA" : ""}`,
+      req
     );
 
     res.json({ exito: true, mensaje: esNuevo ? "Usuario creado correctamente." : "Usuario actualizado correctamente." });
@@ -373,7 +391,12 @@ router.post("/usuarios/:correo/bloqueo", async (req, res) => {
     const desbloquear = req.body.desbloquear === true;
     const motivo = String(req.body.motivo || "").trim();
 
-    if (!correo) return res.json({ exito: false, mensaje: "Correo inválido." });
+    // Cuenta ya existente: basta con que no esté vacía ni exceda la longitud (puede ser un correo heredado).
+    const erroresBloq = validarCampos({ correo, motivo }, {
+      correo: { etiqueta: "Correo", requerido: true, max: LIMITES.correo },
+      motivo: { etiqueta: "Motivo del bloqueo", max: LIMITES.motivo },
+    });
+    if (erroresBloq.length) return responderInvalido(res, erroresBloq);
     if (await bloquearEscaladaSuperAdmin(req, res, correo, null)) return;
     if (correo === String(operador).toLowerCase() && !desbloquear) {
       return res.json({ exito: false, mensaje: "No puedes bloquear tu propia cuenta de SUPER_ADMIN activa." });
@@ -389,7 +412,7 @@ router.post("/usuarios/:correo/bloqueo", async (req, res) => {
         [correo]
       );
       bloqueosActivas.delete(correo);
-      await registrarEventoAuditoria(correo, "DESBLOQUEO DE USUARIO", "ACCESO REHABILITADO MANUALMENTE.", operador);
+      await registrarEventoAuditoria("DESBLOQUEO_USUARIO", operador, `USUARIO: ${correo} | ACCESO REHABILITADO MANUALMENTE.`, req);
       return res.json({ exito: true, mensaje: "Bloqueo retirado. El usuario ya puede ingresar." });
     }
 
@@ -418,10 +441,10 @@ router.post("/usuarios/:correo/bloqueo", async (req, res) => {
 
     const fmt = fechaHasta.toLocaleString("es-MX", { timeZone: "America/Monterrey", dateStyle: "short", timeStyle: "short" });
     await registrarEventoAuditoria(
-      correo,
-      "BLOQUEO TEMPORAL DE USUARIO",
-      `BLOQUEADO HASTA: ${fmt}${motivo ? " | MOTIVO: " + motivo : ""}`,
-      operador
+      "BLOQUEO_TEMPORAL_USUARIO",
+      operador,
+      `USUARIO: ${correo} | BLOQUEADO HASTA: ${fmt}${motivo ? " | MOTIVO: " + motivo : ""}`,
+      req
     );
 
     res.json({ exito: true, mensaje: `Usuario bloqueado temporalmente hasta ${fmt}.` });
@@ -446,10 +469,10 @@ router.delete("/usuarios/:correo", async (req, res) => {
     bloqueosActivas.delete(correo);
 
     await registrarEventoAuditoria(
-      correo,
-      "ELIMINACIÓN DE USUARIO",
-      "EL USUARIO FUE ELIMINADO DEL SISTEMA PERMANENTEMENTE.",
-      operador
+      "ELIMINACION_USUARIO",
+      operador,
+      `USUARIO: ${correo} | EL USUARIO FUE ELIMINADO DEL SISTEMA PERMANENTEMENTE.`,
+      req
     );
     res.json({ exito: true, mensaje: "Usuario eliminado correctamente." });
   } catch (err) {
@@ -471,7 +494,13 @@ router.get("/directorio", async (req, res) => {
   }
 });
 
-router.post("/directorio", async (req, res) => {
+router.post("/directorio", validarCuerpo({
+  codDep: { etiqueta: "Código de departamento", max: 30 },
+  servicio: { etiqueta: "Servicio", max: 150 },
+  nombramiento: { etiqueta: "Nombramiento", max: 150 },
+  jefe: { etiqueta: "Nombre del jefe", max: 150 },
+  correo: { tipo: "correo", etiqueta: "Correo de la jefatura" },
+}, { raiz: "datos" }), async (req, res) => {
   try {
     const datos = req.body.datos || req.body;
     const esNuevo = req.body.esNuevo === true;
@@ -545,7 +574,12 @@ router.get("/privilegios", async (req, res) => {
   }
 });
 
-router.post("/privilegios/item", async (req, res) => {
+router.post("/privilegios/item", validarCuerpo({
+  codigo_dpm: { etiqueta: "Código DPM", max: 30 },
+  prefijo_subcat: { etiqueta: "Subcategoría", max: 50 },
+  privilegio: { etiqueta: "Privilegio", max: LIMITES.textoLargo },
+  titulo_dpm: { etiqueta: "Título DPM", max: 200 },
+}, { raiz: "datos" }), async (req, res) => {
   try {
     const datos = req.body.datos || req.body;
     const operador = operadorDe(req);
@@ -629,7 +663,11 @@ router.get("/privilegios/siguiente-dpm", async (req, res) => {
   }
 });
 
-router.post("/privilegios/bloque", async (req, res) => {
+router.post("/privilegios/bloque", validarCuerpo({
+  codigo_dpm: { etiqueta: "Código DPM", max: 30 },
+  cod_dep: { etiqueta: "Código de departamento", max: 30 },
+  titulo_dpm: { etiqueta: "Título DPM", max: 200 },
+}, { raiz: "datos" }), async (req, res) => {
   const client = await pool.connect();
   try {
     const datos = req.body.datos || req.body;
@@ -711,7 +749,14 @@ router.get("/medicos/:folio/historial", async (req, res) => {
   }
 });
 
-router.post("/medicos/:folio/gestion", async (req, res) => {
+router.post("/medicos/:folio/gestion", validarCuerpo({
+  estatus: { etiqueta: "Estatus", max: 30 },
+  relacion: { etiqueta: "Relación", max: 30 },
+  ubicacion: { etiqueta: "Ubicación", max: LIMITES.corto },
+  correo: { tipo: "correo", etiqueta: "Correo" },
+  telefono: { tipo: "telefono", etiqueta: "Teléfono" },
+  motivo: { etiqueta: "Motivo", max: LIMITES.motivo },
+}, { raiz: "datos" }), async (req, res) => {
   try {
     const folio = String(req.params.folio || "").trim().toUpperCase();
     const datos = req.body.datos || req.body;
@@ -761,7 +806,7 @@ router.get("/bitacora-accesos", async (req, res) => {
   }
 });
 
-router.post("/config-app", async (req, res) => {
+router.post("/config-app", validarCuerpo({ banner: { etiqueta: "Banner", max: LIMITES.texto } }), async (req, res) => {
   try {
     const mantenimiento = req.body.mantenimiento === true;
     const banner = String(req.body.banner || "").trim();

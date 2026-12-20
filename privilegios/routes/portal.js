@@ -10,6 +10,8 @@ const {
 } = require("../db");
 const { enviarCorreoInstitucional } = require("../mailer");
 const { exigirPermiso, esAdministrador, operadorDe, rolDeSesion } = require("../lib/autorizacion");
+const { validarCuerpo, LIMITES } = require("../lib/validacion");
+const R_FOLIO = { etiqueta: "Folio", max: 50 };
 
 const CORREO_REMITENTE_CALIDAD = "calidad.rh.hu@gmail.com";
 
@@ -54,7 +56,10 @@ async function exigirServicioPropio(req, res, codigo) {
 // ============================================================================
 // 1. AUTENTICAR MÉDICO POR FOLIO Y TOKEN DE REFRENDO
 // ============================================================================
-router.post("/autenticar", exigirModulos(["portal", "consulta"]), async (req, res) => {
+router.post("/autenticar", exigirModulos(["portal", "consulta"]), validarCuerpo({
+  folio: { ...R_FOLIO, requerido: true },
+  token: { etiqueta: "Clave de refrendo", requerido: true, max: 50 },
+}), async (req, res) => {
   try {
     const folClean = String(req.body.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
     const tokenClean = String(req.body.token || "").trim().toUpperCase().replace(/\s+/g, "");
@@ -119,7 +124,11 @@ router.post("/autenticar", exigirModulos(["portal", "consulta"]), async (req, re
 // ============================================================================
 // 2. PROCESAR REFRENDO Y CONSUMIR TOKEN
 // ============================================================================
-router.post("/refrendo", exigirModulos(["portal"], { escritura: true }), async (req, res) => {
+router.post("/refrendo", exigirModulos(["portal"], { escritura: true }), validarCuerpo({
+  folio: { ...R_FOLIO, requerido: true },
+  correo: { tipo: "correo", etiqueta: "Correo electrónico", requerido: true },
+  telefono: { tipo: "telefono", etiqueta: "Teléfono" },
+}, { maxTextoLibre: LIMITES.texto }), async (req, res) => {
   const client = await pool.connect();
   try {
     const folClean = String(req.body.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
@@ -181,7 +190,9 @@ router.post("/refrendo", exigirModulos(["portal"], { escritura: true }), async (
 // ============================================================================
 // 3. GENERAR TOKEN INDIVIDUAL PARA MÉDICO
 // ============================================================================
-router.post("/generar-token", exigirModulos(["consulta", "portal", "jefaturas"], { escritura: true }), async (req, res) => {
+router.post("/generar-token", exigirModulos(["consulta", "portal", "jefaturas"], { escritura: true }), validarCuerpo({
+  folio: { ...R_FOLIO, requerido: true },
+}), async (req, res) => {
   try {
     const folClean = String(req.body.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
     const creador = operadorDe(req, CORREO_REMITENTE_CALIDAD);
@@ -313,7 +324,9 @@ router.get("/medicos-servicio/:codigo", exigirModulos("jefaturas"), async (req, 
   }
 });
 
-router.post("/tokens-masivos", exigirModulos("jefaturas", { escritura: true }), async (req, res) => {
+router.post("/tokens-masivos", exigirModulos("jefaturas", { escritura: true }), validarCuerpo({
+  codigoTarget: { etiqueta: "Código de servicio", max: 30 },
+}), async (req, res) => {
   try {
     const { codigoTarget } = req.body;
     if (!(await exigirServicioPropio(req, res, codigoTarget))) return;
@@ -341,7 +354,12 @@ router.post("/tokens-masivos", exigirModulos("jefaturas", { escritura: true }), 
   }
 });
 
-router.post("/enviar-reporte-jefatura", exigirModulos("jefaturas", { escritura: true }), async (req, res) => {
+router.post("/enviar-reporte-jefatura", exigirModulos("jefaturas", { escritura: true }), validarCuerpo({
+  codigoDep: { etiqueta: "Código de servicio", requerido: true, max: 30 },
+  nombreServicio: { etiqueta: "Nombre del servicio", max: 200 },
+  correoJefeTarget: { tipo: "correo", etiqueta: "Correo de la jefatura", requerido: true },
+  mensajePersonalizado: { etiqueta: "Mensaje personalizado", max: LIMITES.comentario },
+}), async (req, res) => {
   try {
     const { codigoDep, nombreServicio, correoJefeTarget, mensajePersonalizado } = req.body;
     if (!(await exigirServicioPropio(req, res, codigoDep))) return;

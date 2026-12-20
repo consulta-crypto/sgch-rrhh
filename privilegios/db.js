@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const { Pool } = require("pg");
 require("dotenv").config();
 
@@ -36,9 +37,22 @@ function obtenerFechaDDMMYYYYLocal() {
   return `${dia}/${mes}/${anio}`;
 }
 
-async function registrarEventoAuditoria(tipoEvento, correoUsuario, detalleAccion, ipAplicacion = "API_NODE_WEB") {
+// IP de origen para la bitácora: req.ip (respeta "trust proxy"; nunca X-Forwarded-For leído a mano).
+// Acepta el objeto req o una cadena ya resuelta (p. ej. "ROBOT_SISTEMA").
+function ipDeOrigen(reqOIp) {
+  if (reqOIp && typeof reqOIp === "object") {
+    return String(reqOIp.ip || (reqOIp.socket && reqOIp.socket.remoteAddress) || "DESCONOCIDA");
+  }
+  return String(reqOIp || "API_NODE_WEB");
+}
+
+// Firma única en todo el proyecto:
+//   registrarEventoAuditoria(tipoEvento, correoUsuario, detalleAccion, reqOIp)
+// tipoEvento: código en MAYÚSCULAS (LOGIN_FALLIDO, NUEVO_USUARIO...); correoUsuario: quien actúa
+// (operador de la sesión o correo que intenta entrar); reqOIp: req de Express o una etiqueta fija.
+async function registrarEventoAuditoria(tipoEvento, correoUsuario, detalleAccion, reqOIp = "API_NODE_WEB") {
   try {
-    const idEvento = "EVT-" + Date.now();
+    const idEvento = "EVT-" + crypto.randomUUID(); // 40 caracteres: cabe en VARCHAR(100)
     const fechaHora = obtenerFechaHoraLocal();
     await pool.query(
       `INSERT INTO bitacora_accesos (id_evento, fecha_hora, correo_usuario, tipo_evento, detalle_accion, ip_aplicacion)
@@ -46,10 +60,10 @@ async function registrarEventoAuditoria(tipoEvento, correoUsuario, detalleAccion
       [
         idEvento,
         fechaHora,
-        String(correoUsuario || "ANONIMO").toLowerCase().trim(),
-        String(tipoEvento || "EVENTO").toUpperCase(),
-        String(detalleAccion || ""),
-        ipAplicacion,
+        String(correoUsuario || "ANONIMO").toLowerCase().trim().slice(0, 150),
+        String(tipoEvento || "EVENTO").toUpperCase().trim().slice(0, 100),
+        String(detalleAccion || "").slice(0, 4000),
+        ipDeOrigen(reqOIp).slice(0, 100),
       ]
     );
   } catch (err) {
@@ -119,6 +133,7 @@ module.exports = {
   obtenerFechaHoyLocal,
   obtenerFechaDDMMYYYYLocal,
   registrarEventoAuditoria,
+  ipDeOrigen,
   registrarCambioExpediente,
   registrarHistorialVigencia,
   registrarHistorialCorreo,
