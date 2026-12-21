@@ -18,8 +18,22 @@
     body.sin-sesion #vistaHistorial, body.sin-sesion #panelModeracionPropuestas { display: none !important; }
     /* Pantalla de acceso: con body.sin-sesion el encabezado se convierte en un fondo a pantalla completa y el login en una tarjeta centrada. */
     .login-head, .login-label { display: none; }
+    .login-paso { display: flex; flex-direction: column; gap: 6px; }
+    .login-paso[hidden] { display: none; }
+    .login-msg { min-height: 18px; margin: 6px 0 0; font-size: 13px; color: #b91c1c; text-align: center; }
+    .login-msg.ok { color: #15803d; }
+    .login-ayuda { margin: 0 0 4px; font-size: 13px; color: #475569; line-height: 1.4; }
+    .login-enlace { background: none !important; border: none !important; color: #2563eb !important; padding: 4px !important; margin-top: 4px !important; font-weight: 500 !important; font-size: 13px; cursor: pointer; text-decoration: underline; }
+    .login-qr { align-self: center; width: 200px; height: 200px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; }
+    .login-secreto { word-break: break-all; font-family: monospace; font-size: 13px; background: #f1f5f9; border-radius: 6px; padding: 6px 8px; text-align: center; user-select: all; }
+    .login-codigos { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 6px 0; padding: 10px; background: #f8fafc; border: 1px dashed #94a3b8; border-radius: 8px; font-family: monospace; font-size: 14px; text-align: center; }
+    .login-check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: #334155; margin-top: 6px; }
+    .login-check input { width: auto !important; margin-top: 2px; }
+    body.sin-sesion #authBox .login-secundario { background: #475569; margin-top: 8px; }
+    body.sin-sesion #authBox .login-secundario:hover { background: #334155; }
+    body.sin-sesion #authBox button:disabled { opacity: .6; cursor: default; }
     body.sin-sesion header { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 16px; overflow-y: auto; background: linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%); }
-    body.sin-sesion header .header-marca { display: none; }
+    body.sin-sesion header .header-marca { display: none !important; }
     body.sin-sesion #authBox { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 6px; width: 100%; max-width: 380px; box-sizing: border-box; background: #fff; color: #0f172a; padding: 32px 28px; border-radius: 14px; box-shadow: 0 10px 30px rgba(15,23,42,.12); border: 1px solid #e2e8f0; }
     body.sin-sesion #authBox .login-head { display: block; text-align: center; margin-bottom: 14px; }
     body.sin-sesion #authBox .login-head h1 { margin: 0 0 6px; font-size: 21px; line-height: 1.25; color: #0f172a; }
@@ -436,11 +450,39 @@
         <h1>Sistema de Evaluación del Desempeño</h1>
         <p>Acceso para jefes, evaluadores y RRHH</p>
       </div>
-      <label class="login-label" for="userInput">Usuario</label>
-      <input id="userInput" type="text" placeholder="Usuario" autocomplete="username" onkeydown="if(event.key==='Enter') document.getElementById('passInput').focus()" />
-      <label class="login-label" for="passInput">Contraseña</label>
-      <input id="passInput" type="password" placeholder="Contraseña" autocomplete="current-password" onkeydown="if(event.key==='Enter') login()" />
-      <button onclick="login()">Iniciar sesión</button>
+      <div id="loginPasoCred" class="login-paso">
+        <label class="login-label" for="userInput">Usuario o correo electrónico</label>
+        <input id="userInput" type="text" placeholder="Usuario o correo" autocomplete="username" maxlength="254" onkeydown="if(event.key==='Enter') document.getElementById('passInput').focus()" />
+        <label class="login-label" for="passInput">Contraseña</label>
+        <input id="passInput" type="password" placeholder="Contraseña" autocomplete="current-password" onkeydown="if(event.key==='Enter') login()" />
+        <button id="btnLogin" onclick="login()">Iniciar sesión</button>
+      </div>
+      <div id="loginPasoVerificar" class="login-paso" hidden>
+        <p class="login-ayuda">Verificación en dos pasos. Escribe el código de 6 dígitos de tu app autenticadora, o un código de recuperación.</p>
+        <label class="login-label" for="codigo2faInput">Código de verificación</label>
+        <input id="codigo2faInput" type="text" inputmode="text" autocomplete="one-time-code" maxlength="32" placeholder="123456" onkeydown="if(event.key==='Enter') verificar2fa()" />
+        <button id="btnVerificar2fa" onclick="verificar2fa()">Verificar</button>
+        <button type="button" class="login-enlace" onclick="reiniciarPasosLogin()">Volver</button>
+      </div>
+      <div id="loginPasoAlta" class="login-paso" hidden>
+        <p class="login-ayuda"><strong>Activa la verificación en dos pasos.</strong> Es obligatoria para tu rol. Escanea el código QR con una app autenticadora (Google Authenticator, Microsoft Authenticator, Aegis…) y escribe el código de 6 dígitos que muestre.</p>
+        <img id="alta2faQr" class="login-qr" alt="Código QR para la app autenticadora" />
+        <p class="login-ayuda" style="text-align:center;margin:0;">¿No puedes escanear? Ingresa esta clave manualmente:</p>
+        <div id="alta2faSecreto" class="login-secreto"></div>
+        <label class="login-label" for="codigoAltaInput">Código de 6 dígitos</label>
+        <input id="codigoAltaInput" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" onkeydown="if(event.key==='Enter') confirmar2fa()" />
+        <button id="btnConfirmar2fa" onclick="confirmar2fa()">Activar y continuar</button>
+        <button type="button" class="login-enlace" onclick="reiniciarPasosLogin()">Cancelar</button>
+      </div>
+      <div id="loginPasoCodigos" class="login-paso" hidden>
+        <p class="login-ayuda"><strong>Guarda tus códigos de recuperación.</strong> Cada uno sirve una sola vez si pierdes tu dispositivo. <strong>No se volverán a mostrar.</strong></p>
+        <div id="codigosRecuperacion" class="login-codigos"></div>
+        <button type="button" class="login-secundario" onclick="copiarCodigosRecuperacion()">Copiar códigos</button>
+        <button type="button" class="login-secundario" onclick="descargarCodigosRecuperacion()">Descargar .txt</button>
+        <label class="login-check"><input id="codigosGuardados" type="checkbox" onchange="document.getElementById('btnContinuarCodigos').disabled = !this.checked" /> Ya guardé mis códigos en un lugar seguro</label>
+        <button id="btnContinuarCodigos" onclick="continuarTrasCodigos()" disabled>Continuar</button>
+      </div>
+      <p id="loginMsg" class="login-msg" role="alert" aria-live="polite"></p>
     </div>
     <div class="auth-bar" id="sessionBox" style="display:none">
       <span id="sessionInfo"></span>
@@ -1310,25 +1352,169 @@
       alert(`Descripción de puesto ${data.codigo_dp} creada en versión ${data.version_dp}.`);
     }
 
+    // ---- Inicio de sesión en pasos: credenciales → (2FA: verificar | alta + códigos de recuperación) ----
+    let _token2fa = null;          // token temporal (5 min) del paso 2; solo en memoria
+    let _sesionPendiente = null;   // sesión ya emitida, retenida hasta que el usuario confirme que guardó sus códigos
+    let _codigosRecuperacion = [];
+    let _timerExpiracion = null;
+
+    function loginMsg(texto, ok) {
+      const el = document.getElementById('loginMsg');
+      if (!el) return;
+      el.textContent = texto || '';
+      el.classList.toggle('ok', !!ok);
+    }
+    function mostrarPasoLogin(id) {
+      ['loginPasoCred', 'loginPasoVerificar', 'loginPasoAlta', 'loginPasoCodigos'].forEach((p) => {
+        const el = document.getElementById(p);
+        if (el) el.hidden = p !== id;
+      });
+      loginMsg('');
+    }
+    function reiniciarPasosLogin() {
+      _token2fa = null;
+      _sesionPendiente = null;
+      _codigosRecuperacion = [];
+      ['codigo2faInput', 'codigoAltaInput', 'passInput'].forEach((i) => { const e = document.getElementById(i); if (e) e.value = ''; });
+      const q = document.getElementById('alta2faQr'); if (q) q.removeAttribute('src');
+      const sc = document.getElementById('alta2faSecreto'); if (sc) sc.textContent = '';
+      const cd = document.getElementById('codigosRecuperacion'); if (cd) cd.textContent = '';
+      const ck = document.getElementById('codigosGuardados'); if (ck) ck.checked = false;
+      const bc = document.getElementById('btnContinuarCodigos'); if (bc) bc.disabled = true;
+      mostrarPasoLogin('loginPasoCred');
+    }
+    async function postAuth(ruta, cuerpo) {
+      const res = await fetch(`${API}${ruta}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
+      const data = await res.json().catch(() => ({}));
+      return { res, data };
+    }
+    // Ejecuta una acción deshabilitando el botón; cualquier fallo de red se muestra en la tarjeta.
+    async function conBoton(idBtn, fn) {
+      const btn = document.getElementById(idBtn);
+      if (btn) btn.disabled = true;
+      try { await fn(); }
+      catch (_) { loginMsg('No se pudo conectar con el servidor. Intenta de nuevo.'); }
+      finally { if (btn) btn.disabled = false; }
+    }
+    // El token temporal venció o es inválido: se vuelve al paso 1.
+    function pasoExpirado(data) {
+      reiniciarPasosLogin();
+      loginMsg(data.error || 'La verificación expiró. Inicia sesión de nuevo.');
+    }
+
     async function login() {
       const username = document.getElementById('userInput').value.trim();
       const password = document.getElementById('passInput').value;
-      const res = await fetch(`${API}/api/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password })
+      if (!username || !password) return loginMsg('Ingresa tu usuario y contraseña.');
+      loginMsg('');
+      await conBoton('btnLogin', async () => {
+        const { res, data } = await postAuth('/api/auth/login', { username, password });
+        if (!res.ok) return loginMsg(data.error || 'Error de acceso');
+        document.getElementById('passInput').value = '';
+        if (data.requires_2fa) {
+          _token2fa = data.token_2fa;
+          mostrarPasoLogin('loginPasoVerificar');
+          document.getElementById('codigo2faInput').focus();
+        } else if (data.requires_2fa_setup) {
+          _token2fa = data.token_2fa;
+          await iniciarAlta2fa();
+        } else {
+          await completarLogin(data);
+        }
       });
-      const data = await res.json();
-      if (!res.ok) return alert(data.error || 'Error de acceso');
+    }
+
+    async function iniciarAlta2fa() {
+      const { res, data } = await postAuth('/api/auth/2fa/alta', { token_2fa: _token2fa });
+      if (!res.ok) return pasoExpirado(data);
+      document.getElementById('alta2faQr').src = data.qr; // data: URL generada por el servidor
+      document.getElementById('alta2faSecreto').textContent = data.secreto;
+      mostrarPasoLogin('loginPasoAlta');
+      document.getElementById('codigoAltaInput').focus();
+    }
+
+    async function confirmar2fa() {
+      const codigo = document.getElementById('codigoAltaInput').value.trim();
+      if (!/^\d{6}$/.test(codigo)) return loginMsg('Escribe el código de 6 dígitos de tu app.');
+      await conBoton('btnConfirmar2fa', async () => {
+        const { res, data } = await postAuth('/api/auth/2fa/confirmar', { token_2fa: _token2fa, codigo });
+        if (res.status === 401 && data.error === 'Código incorrecto') return loginMsg('Código incorrecto. Revisa la hora de tu dispositivo e inténtalo de nuevo.');
+        if (res.status === 429) return loginMsg(data.error);
+        if (!res.ok) return pasoExpirado(data);
+        // El 2FA quedó activo. La sesión se retiene hasta que el usuario confirme que guardó los códigos.
+        _sesionPendiente = { token: data.token, usuario: data.usuario };
+        _codigosRecuperacion = data.codigos_recuperacion || [];
+        _token2fa = null;
+        document.getElementById('codigosRecuperacion').innerHTML = _codigosRecuperacion.map((c) => `<span>${escapeHtml(c)}</span>`).join('');
+        mostrarPasoLogin('loginPasoCodigos');
+      });
+    }
+
+    function textoCodigosRecuperacion() {
+      return 'Códigos de recuperación - Sistema de Evaluación del Desempeño\n'
+        + 'Cada código sirve una sola vez. Guárdalos en un lugar seguro.\n\n' + _codigosRecuperacion.join('\n') + '\n';
+    }
+    async function copiarCodigosRecuperacion() {
+      try { await navigator.clipboard.writeText(textoCodigosRecuperacion()); loginMsg('Códigos copiados.', true); }
+      catch (_) { loginMsg('No se pudo copiar; usa "Descargar .txt".'); }
+    }
+    function descargarCodigosRecuperacion() {
+      const url = URL.createObjectURL(new Blob([textoCodigosRecuperacion()], { type: 'text/plain' }));
+      const a = document.createElement('a');
+      a.href = url; a.download = 'codigos-recuperacion-evaluaciones.txt';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    async function continuarTrasCodigos() {
+      if (!_sesionPendiente || !document.getElementById('codigosGuardados').checked) return;
+      const sesion = _sesionPendiente;
+      reiniciarPasosLogin();
+      await completarLogin(sesion);
+    }
+
+    async function verificar2fa() {
+      const codigo = document.getElementById('codigo2faInput').value.trim();
+      if (!codigo) return loginMsg('Escribe tu código de verificación.');
+      await conBoton('btnVerificar2fa', async () => {
+        const { res, data } = await postAuth('/api/auth/2fa/verificar', { token_2fa: _token2fa, codigo });
+        if (res.status === 401 && data.error === 'Código incorrecto') {
+          document.getElementById('codigo2faInput').select();
+          return loginMsg('Código incorrecto. Inténtalo de nuevo.');
+        }
+        if (res.status === 429) return loginMsg(data.error);
+        if (!res.ok) return pasoExpirado(data);
+        const restantes = data.codigos_recuperacion_restantes;
+        reiniciarPasosLogin();
+        await completarLogin(data);
+        if (restantes !== undefined) alert(`Usaste un código de recuperación. Te quedan ${restantes}.${restantes <= 2 ? ' Considera regenerar tu acceso con el administrador del sistema.' : ''}`);
+      });
+    }
+
+    async function completarLogin(data) {
       localStorage.setItem('eval_token', data.token);
       localStorage.setItem('eval_user', JSON.stringify(data.usuario));
       actualizarSesion();
-      document.getElementById('passInput').value = '';
       cambiarTab('catalogo');
       await cargarAreas();
       await cargarPuestos();
       refrescarSiguienteCodigoDp();
     }
+
+    // Cierra la sesión y vuelve a la tarjeta de login cuando vence el token (4 h; 12 h para SUPER_ADMIN),
+    // sin esperar a la siguiente petición.
+    function programarExpiracion() {
+      clearTimeout(_timerExpiracion);
+      const t = getToken();
+      if (!t) return;
+      let expMs = 0;
+      try { expMs = JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).exp * 1000; } catch (_) { /* token ilegible: lo resolverá el 401 */ }
+      if (!expMs) return;
+      const resta = expMs - Date.now();
+      if (resta <= 0) { logout(); loginMsg('Tu sesión expiró. Inicia sesión de nuevo.'); return; }
+      _timerExpiracion = setTimeout(() => { logout(); loginMsg('Tu sesión expiró. Inicia sesión de nuevo.'); }, Math.min(resta, 2147483647));
+    }
+    // Al volver a la pestaña (p. ej. tras suspender el equipo) se revalida el vencimiento.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) programarExpiracion(); });
 
     function logout() {
       localStorage.removeItem('eval_token');
@@ -1337,6 +1523,7 @@
       detalleActual = null;
       puestosCache = [];
       areasCache = [];
+      reiniciarPasosLogin();
       actualizarSesion();
       cambiarTab('catalogo');
       document.getElementById('listaPuestos').innerHTML = '<p class="muted">Sesión cerrada.</p>';
@@ -1367,6 +1554,7 @@
         const pnl = document.getElementById('panelModeracionPropuestas');
         if (pnl) pnl.style.display = 'none';
       }
+      programarExpiracion(); // al final: si el token ya venció, logout() deja la interfaz consistente
     }
 
     async function cargarAreas() {
