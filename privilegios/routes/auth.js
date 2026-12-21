@@ -9,12 +9,11 @@ const { escaparHtml } = require("../lib/html");
 const { esCorreoValido } = require("../lib/validacion");
 const sesiones = require("../lib/sesiones");
 
-// Sin valor por defecto: un secreto ausente o corto permitiría forjar tokens de sesión.
+// Sin valor por defecto: un secreto ausente o corto permitiría forjar tokens de sesión. lib/config.js ya
+// aborta el arranque si JWT_SECRET falta o mide menos de 32 caracteres; se repite aquí por si este módulo
+// se carga sin pasar por index.js.
+const { COOKIE_SECURE } = require("../lib/config");
 const JWT_SECRET = String(process.env.JWT_SECRET || "");
-if (JWT_SECRET.length < 32) {
-  console.error("[auth] FATAL: JWT_SECRET no está definido o tiene menos de 32 caracteres. Defínalo en docker-compose / .env.");
-  process.exit(1);
-}
 const COOKIE_NAME = "hu_priv_token";
 const TRUST_COOKIE = "hu_2fa_trusted";
 
@@ -67,18 +66,18 @@ function igualesSeguro(a, b) {
 }
 
 function establecerCookieSesion(res, token, req) {
-  const esHttps = Boolean(req && (req.secure || String(req.headers["x-forwarded-proto"] || "").includes("https")));
+  // Flag Secure solo por configuración explícita (COOKIE_SECURE=true detrás de TLS); en dev HTTP, sin él.
   res.cookie(COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: esHttps,
+    secure: COOKIE_SECURE,
     maxAge: sesiones.DURACION_SESION_MS,
     path: "/",
   });
 }
 
 function limpiarCookieSesion(res) {
-  res.clearCookie(COOKIE_NAME, { path: "/", httpOnly: true, sameSite: "lax" });
+  res.clearCookie(COOKIE_NAME, { path: "/", httpOnly: true, sameSite: "lax", secure: COOKIE_SECURE });
 }
 
 // Crea la sesión en BD (revocando las anteriores del usuario) y emite el JWT SOLO en la cookie HttpOnly.
@@ -117,13 +116,12 @@ function leerCookieAuth(req, nombre) {
 }
 
 function establecerDispositivoConfiable(res, req, correo, pinHash) {
-  const esHttps = Boolean(req && (req.secure || String(req.headers["x-forwarded-proto"] || "").includes("https")));
   const nonce = crypto.randomBytes(32).toString("hex");
   const exp = Date.now() + TRUST_TTL_MS;
   res.cookie(TRUST_COOKIE, `${nonce}.${exp}.${firmarConfianza(correo, pinHash, nonce, exp)}`, {
     httpOnly: true,
     sameSite: "lax",
-    secure: esHttps,
+    secure: COOKIE_SECURE,
     maxAge: TRUST_TTL_MS,
     path: "/",
   });

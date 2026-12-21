@@ -2,7 +2,7 @@ const express = require("express");
 const fs = require("fs");
 const path = require("path");
 const rateLimit = require("express-rate-limit");
-require("dotenv").config();
+require("./lib/config"); // fail-fast de secretos + COOKIE_SECURE/HSTS (carga dotenv)
 
 const { pool } = require("./db");
 const { router: authRouter, autenticarPeticion, limpiarCookieSesion, consultarEstadoSistema, esPeticionExterna } = require("./routes/auth");
@@ -38,6 +38,12 @@ app.disable("x-powered-by");
 // Origin/Referer en POST/PUT/PATCH/DELETE (lib/seguridadWeb.js). El CSRF va antes de los parsers de cuerpo,
 // del rate limiting y de las rutas: una petición de origen ajeno no llega a procesarse.
 app.use(cabecerasSeguridad);
+
+// Sonda de salud ligera para el healthcheck del contenedor: sin BD ni datos sensibles.
+app.get("/health", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json({ ok: true });
+});
 app.use(corsListaBlanca);
 app.use(crearProteccionCsrf(registrarEventoSeguridad));
 

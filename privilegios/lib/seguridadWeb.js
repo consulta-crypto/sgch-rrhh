@@ -2,6 +2,7 @@
 // de seguridad y Content-Security-Policy en modo Report-Only.
 const cors = require("cors");
 const helmet = require("helmet");
+const { ENABLE_HSTS } = require("./config");
 
 // ---- Orígenes permitidos ----------------------------------------------------------------------------
 // ALLOWED_ORIGINS: lista separada por comas de orígenes completos (esquema://host[:puerto]).
@@ -125,6 +126,8 @@ const cabecerasHelmet = helmet({
   frameguard: { action: "deny" },
   referrerPolicy: { policy: "strict-origin-when-cross-origin" },
   xContentTypeOptions: true,
+  // HSTS solo con ENABLE_HSTS=true o COOKIE_SECURE=true (producción tras TLS). En dev HTTP no se envía.
+  strictTransportSecurity: ENABLE_HSTS ? { maxAge: 31536000, includeSubDomains: true } : false,
 });
 
 const PERMISSIONS_POLICY = [

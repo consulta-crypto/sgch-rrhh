@@ -86,7 +86,19 @@ function __normalizarFechasISOObj(val) {
     return _origFetch(input, init);
   };
 
+  // Endpoints que NO requieren sesión (login/2FA/recuperación y formulario público de pre-registro).
+  function esRutaPublica(url) {
+    return /^\/api\/(auth|preregistro)\//.test(String(url));
+  }
+
   async function apiFetch(url, options = {}) {
+    // Sin sesión iniciada no se lanzan peticiones protegidas: varias vistas cargan datos al abrirse
+    // (setTimeout/DOMContentLoaded) aunque aún se muestre el login, y el 401 resultante abría un popup
+    // "Error del Servidor HTTP 401". La promesa queda pendiente (sin error ni petición); al iniciar sesión
+    // la interfaz recarga/solicita los datos desde sus propios disparadores.
+    if (!tieneSesionLocal() && !esRutaPublica(url)) {
+      return new Promise(function () {});
+    }
     const headers = Object.assign(
       {
         "Content-Type": "application/json",

@@ -6,6 +6,7 @@ const {
   registrarHistorialCorreo,
 } = require("./db");
 const { enviarCorreoInstitucional } = require("./mailer");
+const { escaparHtml } = require("./lib/html");
 
 const CORREO_CALIDAD = "calidad.rh.hu@gmail.com";
 
@@ -135,7 +136,7 @@ async function ejecutarRobotVigilanciaDiaria(enviarCorreo = true) {
         <table style="border-collapse:collapse; width:100%; border:1px solid #ccc; font-size: 12px;">
         <tr style="background-color:#fff3cd; color:#856404;"><th>Folio</th><th>Nombre</th><th>Tipo</th><th>Documento Critico</th></tr>`;
       enRiesgo.forEach((m) => {
-        html += `<tr><td style="padding:6px; border:1px solid #ccc; text-align:center;"><strong>${m.folio}</strong></td><td style="padding:6px; border:1px solid #ccc;">${m.nombre}</td><td style="padding:6px; border:1px solid #ccc; text-align:center;">${m.relacion}</td><td style="padding:6px; border:1px solid #ccc;">${m.motivo}</td></tr>`;
+        html += `<tr><td style="padding:6px; border:1px solid #ccc; text-align:center;"><strong>${escaparHtml(m.folio)}</strong></td><td style="padding:6px; border:1px solid #ccc;">${escaparHtml(m.nombre)}</td><td style="padding:6px; border:1px solid #ccc; text-align:center;">${escaparHtml(m.relacion)}</td><td style="padding:6px; border:1px solid #ccc;">${escaparHtml(m.motivo)}</td></tr>`;
       });
       html += "</table>";
     }
@@ -146,7 +147,7 @@ async function ejecutarRobotVigilanciaDiaria(enviarCorreo = true) {
         <tr style="background-color:#f8d7da; color:#721c24;"><th>Folio</th><th>Nombre</th><th>Tipo</th><th>Motivo</th></tr>`;
       suspendidos.forEach((m) => {
         const tagHoy = m.nuevoHoy ? " <span style='color:red; font-size:10px;'>(NUEVO)</span>" : "";
-        html += `<tr><td style="padding:6px; border:1px solid #ccc; text-align:center;"><strong>${m.folio}</strong></td><td style="padding:6px; border:1px solid #ccc;">${m.nombre}${tagHoy}</td><td style="padding:6px; border:1px solid #ccc; text-align:center;">${m.relacion}</td><td style="padding:6px; border:1px solid #ccc; color:#dc3545;">${m.motivo}</td></tr>`;
+        html += `<tr><td style="padding:6px; border:1px solid #ccc; text-align:center;"><strong>${escaparHtml(m.folio)}</strong></td><td style="padding:6px; border:1px solid #ccc;">${escaparHtml(m.nombre)}${tagHoy}</td><td style="padding:6px; border:1px solid #ccc; text-align:center;">${escaparHtml(m.relacion)}</td><td style="padding:6px; border:1px solid #ccc; color:#dc3545;">${escaparHtml(m.motivo)}</td></tr>`;
       });
       html += "</table>";
     }
@@ -183,7 +184,7 @@ async function ejecutarRecordatoriosSemanales() {
         : "AVISO URGENTE: Renovacion de Certificado de Especialidad Vencido - Hospital Universitario";
 
       const htmlBody = `
-        <p>Estimado(a) Dr(a). <strong>${nombreComp}</strong>,</p>
+        <p>Estimado(a) Dr(a). <strong>${escaparHtml(nombreComp)}</strong>,</p>
         <p>${
           esPreventivo
             ? "Le informamos que su <strong>Certificado de Especialidad esta PROXIMO A VENCER</strong>."
