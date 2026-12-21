@@ -159,8 +159,18 @@ CREATE TABLE IF NOT EXISTS evaluacion_desempeno.usuarios (
     rol VARCHAR(50) NOT NULL DEFAULT 'USUARIO',
     activo BOOLEAN NOT NULL DEFAULT TRUE,
     ultimo_acceso TIMESTAMP,
-    creado_en TIMESTAMP DEFAULT NOW()
+    creado_en TIMESTAMP DEFAULT NOW(),
+    -- Correo y 2FA (TOTP) para SUPER_ADMIN; ver evaluaciones/migrations/2026-12-21_superadmin_2fa_email.sql
+    email VARCHAR(254),
+    totp_secreto_cifrado TEXT,
+    totp_activo BOOLEAN NOT NULL DEFAULT FALSE,
+    totp_confirmado_en TIMESTAMP,
+    totp_ultimo_paso BIGINT,
+    totp_codigos_recuperacion JSONB,
+    CONSTRAINT usuarios_email_formato_chk CHECK (email IS NULL OR email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$')
 );
+CREATE UNIQUE INDEX IF NOT EXISTS usuarios_email_lower_uq
+    ON evaluacion_desempeno.usuarios (lower(email)) WHERE email IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS evaluacion_desempeno.lotes_evaluacion (
     id SERIAL PRIMARY KEY,
