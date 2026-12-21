@@ -41,7 +41,10 @@ const limiteEscritura = seg.crearRateLimiter({
   ventanaMs: 60 * 1000, max: 30, clave: (req) => (req.usuario ? `u:${req.usuario.username}` : req.ip),
 });
 
-function requerirSesion(req, res, next) {
+// Además de la firma, la sesión se confirma contra Evaluaciones (usuario activo y rol vigente), caché de 30 s.
+const validarSesionRemota = seg.crearValidadorSesion({ baseUrl: EVAL_API_URL });
+
+async function requerirSesion(req, res, next) {
   if (!JWT_SECRET) {
     return res.status(503).json({ ok: false, error: 'Portal sin JWT_SECRET configurado' });
   }
@@ -58,7 +61,23 @@ function requerirSesion(req, res, next) {
     seg.bitacora('rol_sin_acceso', { ip: req.ip, usuario: String(payload.username || '').slice(0, 64), rol: String(payload.rol || '').slice(0, 32) });
     return res.status(403).json({ ok: false, error: 'No tienes permisos para consultar expedientes' });
   }
-  req.usuario = { id: payload.id, username: String(payload.username), rol: payload.rol };
+  let vigente;
+  try {
+    vigente = await validarSesionRemota(m[1]);
+  } catch (err) {
+    console.error('Error validando sesión contra Evaluaciones:', err.codigo || err.message);
+    return res.status(503).json({ ok: false, error: 'Servicio de autenticación no disponible' });
+  }
+  if (!vigente) {
+    seg.bitacora('sesion_revocada', { ip: req.ip, usuario: String(payload.username).slice(0, 64) });
+    return res.status(401).json({ ok: false, error: 'Sesión no válida' });
+  }
+  // El rol vigente en Evaluaciones manda sobre el del token.
+  if (!ROLES_PORTAL.has(vigente.rol)) {
+    seg.bitacora('rol_sin_acceso', { ip: req.ip, usuario: String(vigente.username).slice(0, 64), rol: String(vigente.rol || '').slice(0, 32) });
+    return res.status(403).json({ ok: false, error: 'No tienes permisos para consultar expedientes' });
+  }
+  req.usuario = { id: payload.id, username: String(vigente.username), rol: vigente.rol };
   next();
 }
 

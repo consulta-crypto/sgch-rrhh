@@ -28,6 +28,41 @@ function verificarJwtHS256(token, secret) {
   return payload;
 }
 
+// --- Validación de la sesión contra Evaluaciones (GET /api/auth/sesion) con caché corto ---
+// Confirma que el usuario sigue activo y con el rol vigente (una baja surte efecto en <= ttlMs).
+// Devuelve el usuario, o null si Evaluaciones rechaza el token. Lanza error si no se puede confirmar (falla cerrado).
+function crearValidadorSesion({ baseUrl, fetchFn = (...a) => fetch(...a), ttlMs = 30 * 1000, timeoutMs = 5000, ahora = Date.now } = {}) {
+  const cache = new Map();
+  const indisponible = () => Object.assign(new Error('Validación de sesión no disponible'), { codigo: 'SESION_NO_DISPONIBLE' });
+  return async function validarSesion(token) {
+    if (!baseUrl) throw indisponible();
+    const k = crypto.createHash('sha256').update(token).digest('hex');
+    const t = ahora();
+    const c = cache.get(k);
+    if (c && c.hasta > t) return c.usuario;
+    let r;
+    try {
+      r = await fetchFn(`${baseUrl}/api/auth/sesion`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (_) { throw indisponible(); }
+    let usuario = null;
+    if (r.status === 401 || r.status === 403) {
+      usuario = null;
+    } else if (r.ok) {
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok || !d.usuario || !d.usuario.username) throw indisponible();
+      usuario = d.usuario;
+    } else {
+      throw indisponible();
+    }
+    cache.set(k, { usuario, hasta: t + ttlMs });
+    if (cache.size > 1000) for (const [kk, v] of cache) if (v.hasta <= t) cache.delete(kk);
+    return usuario;
+  };
+}
+
 // --- Validaciones estrictas de parámetros ---
 function validarId(v) {
   const s = String(v == null ? '' : v).trim();
@@ -134,6 +169,6 @@ function bitacora(evento, datos = {}) {
 }
 
 module.exports = {
-  MIN_LONGITUD_SECRETO, MAX_UBICACION, secretoJwtValido, verificarJwtHS256, validarId,
+  MIN_LONGITUD_SECRETO, MAX_UBICACION, secretoJwtValido, verificarJwtHS256, crearValidadorSesion, validarId,
   validarUbicacion, crearRateLimiter, cabecerasSeguridad, proyectarEmpleado, requerirRol, bitacora, CSP,
 };

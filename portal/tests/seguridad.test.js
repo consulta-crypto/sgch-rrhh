@@ -79,3 +79,25 @@ test('cabeceras de seguridad: CSP, nosniff, frame DENY y HSTS opcional', () => {
   assert.equal(res.h['Cache-Control'], 'no-store');
   assert.ok(res.h['Strict-Transport-Security']);
 });
+
+test('crearValidadorSesion: caché, revocación, rol y falla cerrada', async () => {
+  const jr = (status, body) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
+  let llamadas = 0;
+  let ahora = 1000;
+  let respuesta = jr(200, { ok: true, usuario: { username: 'ana', rol: 'SUPER_ADMIN' } });
+  const validar = seg.crearValidadorSesion({
+    baseUrl: 'http://eval.test', ttlMs: 30000, ahora: () => ahora,
+    fetchFn: async () => { llamadas++; if (respuesta instanceof Error) throw respuesta; return respuesta; },
+  });
+  assert.equal((await validar('tok')).username, 'ana');
+  await validar('tok');
+  assert.equal(llamadas, 1);
+  respuesta = jr(401, {});
+  ahora += 31000;
+  assert.equal(await validar('tok'), null);
+  respuesta = jr(500, {});
+  await assert.rejects(() => validar('otro-token'), /no disponible/);
+  respuesta = new Error('red caída');
+  await assert.rejects(() => validar('otro-token-2'), /no disponible/);
+  await assert.rejects(() => seg.crearValidadorSesion({ baseUrl: '' })('x'), /no disponible/);
+});
