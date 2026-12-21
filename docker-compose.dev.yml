@@ -76,6 +76,12 @@ services:
     working_dir: /app
     environment:
       PORT: ${EVAL_INTERNAL_PORT:?EVAL_INTERNAL_PORT requerida en .env.dev}
+      # production: sin trazas de pila. El servicio no arranca si JWT_SECRET < 32 caracteres o falta PGPASSWORD.
+      NODE_ENV: production
+      TRUST_PROXY: ${EVAL_TRUST_PROXY:-false}
+      ENABLE_HSTS: ${EVAL_ENABLE_HSTS:-false}
+      # Orígenes CORS permitidos (coma). Vacío = solo mismo origen (el frontend se sirve desde este mismo servicio).
+      ALLOWED_ORIGINS: ${EVAL_ALLOWED_ORIGINS:-}
       PGHOST: ${EVAL_PGHOST:?EVAL_PGHOST requerida en .env.dev}
       PGPORT: ${EVAL_PGPORT:?EVAL_PGPORT requerida en .env.dev}
       PGDATABASE: ${EVAL_PGDATABASE:?EVAL_PGDATABASE requerida en .env.dev}
@@ -87,6 +93,22 @@ services:
     volumes:
       - ./evaluaciones:/app
     command: node --watch src/index.js
+    # Endurecimiento (igual que portal y privilegios): sin root (uid 1000 = propietario de ./evaluaciones), sin
+    # capacidades, sin escalada de privilegios y raíz de solo lectura (escribe solo el bind mount y /tmp).
+    user: "node"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:$${PORT}/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     depends_on:
       sgch-db-dev:
         condition: service_healthy
