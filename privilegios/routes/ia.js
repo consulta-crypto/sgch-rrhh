@@ -701,7 +701,8 @@ router.get("/estado", async (req, res) => {
     const tieneModelo = modelos.some((m) => m === OLLAMA_MODEL || m.startsWith(OLLAMA_MODEL.split(":")[0]));
     res.json({ disponible: true, modelo: OLLAMA_MODEL, tieneModelo, modelos });
   } catch (e) {
-    res.json({ disponible: false, modelo: OLLAMA_MODEL, error: e.message });
+    console.error("[ia] GET /estado:", e);
+    res.json({ disponible: false, modelo: OLLAMA_MODEL, error: "Servicio de IA no disponible." });
   }
 });
 
@@ -924,11 +925,12 @@ router.post("/extraer-documento", async (req, res) => {
       auditoria,
     });
   } catch (err) {
+    console.error("[ia] POST /extraer-documento:", err);
     res.status(500).json({
       exito: false,
       mensaje: err.name === "TimeoutError"
         ? "Tiempo de espera agotado al procesar el documento en el servidor local."
-        : "Error IA: " + err.message,
+        : "Error interno al procesar el documento con IA.",
     });
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) {}
@@ -1353,11 +1355,12 @@ router.post("/procesar-expediente-completo", async (req, res) => {
       alertasGlobales,
     });
   } catch (err) {
+    console.error("[ia] POST /procesar-expediente-completo:", err);
     res.status(500).json({
       exito: false,
       mensaje: err.name === "TimeoutError"
         ? "Tiempo de espera agotado al procesar el expediente completo con IA."
-        : "Error procesando expediente completo: " + err.message,
+        : "Error interno procesando el expediente completo con IA.",
     });
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) {}
@@ -1382,7 +1385,8 @@ router.post("/reseparar-paginas", async (req, res) => {
     const { archivosSeparados } = construirPaqueteSeparado(tmpDir, pagePdfs, clasificacion, folClean);
     res.json({ exito: true, archivosSeparados });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[ia] POST /reseparar-paginas:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) {}
   }

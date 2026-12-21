@@ -2,6 +2,7 @@ const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 const express = require('express');
 const { Pool } = require('pg');
+const seg = require('./lib/seguridad');
 
 const app = express();
 const PORT = Number(process.env.PORT || 4010);
@@ -14,8 +15,104 @@ const pool = new Pool({
   password: process.env.PGPASSWORD,
 });
 
-app.use(express.json({ limit: '1mb' }));
+app.disable('x-powered-by');
+// Detrás de un proxy/túnel TLS definir TRUST_PROXY (n.º de saltos) para que req.ip sea el cliente real.
+const TRUST_PROXY = process.env.TRUST_PROXY;
+if (TRUST_PROXY && TRUST_PROXY !== 'false') {
+  app.set('trust proxy', /^\d+$/.test(TRUST_PROXY) ? Number(TRUST_PROXY) : TRUST_PROXY === 'true' ? 1 : TRUST_PROXY);
+}
+app.use(seg.cabecerasSeguridad({ hsts: process.env.ENABLE_HSTS === 'true' }));
+app.use(express.json({ limit: '16kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
+
+// --- C5: autenticación JWT compartida con el módulo de Evaluaciones ---
+// El token lo emite Evaluaciones (/api/auth/login) firmado con el mismo JWT_SECRET (HS256).
+const JWT_SECRET = process.env.JWT_SECRET || '';
+const EVAL_API_URL = String(process.env.EVAL_API_URL || '').replace(/\/+$/, '');
+const ROLES_PORTAL = new Set(['SUPER_ADMIN', 'CONSULTA_RRHH']);
+// Escritura (p. ej. ubicación del expediente): solo SUPER_ADMIN. CONSULTA_RRHH es de solo lectura.
+const ROLES_ESCRITURA = ['SUPER_ADMIN'];
+
+const limiteLogin = seg.crearRateLimiter({
+  ventanaMs: 15 * 60 * 1000, max: 10, mensaje: 'Demasiados intentos de inicio de sesión. Intenta más tarde.',
+});
+const limiteApi = seg.crearRateLimiter({ ventanaMs: 60 * 1000, max: 300 });
+const limiteEscritura = seg.crearRateLimiter({
+  ventanaMs: 60 * 1000, max: 30, clave: (req) => (req.usuario ? `u:${req.usuario.username}` : req.ip),
+});
+
+// Además de la firma, la sesión se confirma contra Evaluaciones (usuario activo y rol vigente), caché de 30 s.
+const validarSesionRemota = seg.crearValidadorSesion({ baseUrl: EVAL_API_URL });
+
+async function requerirSesion(req, res, next) {
+  if (!JWT_SECRET) {
+    return res.status(503).json({ ok: false, error: 'Portal sin JWT_SECRET configurado' });
+  }
+  const m = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || '');
+  if (!m) return res.status(401).json({ ok: false, error: 'Sesión requerida' });
+  let payload;
+  try {
+    payload = seg.verificarJwtHS256(m[1], JWT_SECRET);
+  } catch (_) {
+    seg.bitacora('token_rechazado', { ip: req.ip, ruta: req.path });
+    return res.status(401).json({ ok: false, error: 'Token inválido o expirado' });
+  }
+  if (!payload.username || !ROLES_PORTAL.has(payload.rol)) {
+    seg.bitacora('rol_sin_acceso', { ip: req.ip, usuario: String(payload.username || '').slice(0, 64), rol: String(payload.rol || '').slice(0, 32) });
+    return res.status(403).json({ ok: false, error: 'No tienes permisos para consultar expedientes' });
+  }
+  let vigente;
+  try {
+    vigente = await validarSesionRemota(m[1]);
+  } catch (err) {
+    console.error('Error validando sesión contra Evaluaciones:', err.codigo || err.message);
+    return res.status(503).json({ ok: false, error: 'Servicio de autenticación no disponible' });
+  }
+  if (!vigente) {
+    seg.bitacora('sesion_revocada', { ip: req.ip, usuario: String(payload.username).slice(0, 64) });
+    return res.status(401).json({ ok: false, error: 'Sesión no válida' });
+  }
+  // El rol vigente en Evaluaciones manda sobre el del token.
+  if (!ROLES_PORTAL.has(vigente.rol)) {
+    seg.bitacora('rol_sin_acceso', { ip: req.ip, usuario: String(vigente.username).slice(0, 64), rol: String(vigente.rol || '').slice(0, 32) });
+    return res.status(403).json({ ok: false, error: 'No tienes permisos para consultar expedientes' });
+  }
+  req.usuario = { id: payload.id, username: String(vigente.username), rol: vigente.rol };
+  next();
+}
+
+app.post('/api/auth/login', limiteLogin, async (req, res) => {
+  if (!EVAL_API_URL || !JWT_SECRET) {
+    return res.status(503).json({ ok: false, error: 'Inicio de sesión no configurado en el portal' });
+  }
+  const body = req.body || {};
+  try {
+    const r = await fetch(`${EVAL_API_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: String(body.username || ''), password: String(body.password || '') }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const status = (r.status === 400 || r.status === 401) ? r.status : 502;
+      seg.bitacora('login_fallido', { ip: req.ip, usuario: String(body.username || '').slice(0, 64), estado: r.status });
+      return res.status(status).json({ ok: false, error: d.error || 'No se pudo iniciar sesión' });
+    }
+    if (!d.token || !d.usuario || !ROLES_PORTAL.has(d.usuario.rol)) {
+      seg.bitacora('login_rol_sin_acceso', { ip: req.ip, usuario: String(body.username || '').slice(0, 64) });
+      return res.status(403).json({ ok: false, error: 'Tu rol no tiene acceso al portal de expedientes' });
+    }
+    seg.bitacora('login_ok', { ip: req.ip, usuario: String(body.username || '').slice(0, 64), rol: d.usuario.rol });
+    res.json({ ok: true, token: d.token, usuario: d.usuario });
+  } catch (err) {
+    console.error('Error /api/auth/login:', err);
+    res.status(502).json({ ok: false, error: 'Servicio de autenticación no disponible' });
+  }
+});
+
+// Todo /api (salvo el login anterior) exige sesión válida.
+app.use('/api', limiteApi, requerirSesion);
 
 function normalizarTermino(raw) {
   return String(raw || '').trim().replace(/^#/, '');
@@ -116,7 +213,6 @@ app.get('/api/health', async (req, res) => {
     const dbCheck = await pool.query(`
       SELECT
         current_database() AS base_datos,
-        current_user AS usuario_bd,
         (SELECT COUNT(*)::int FROM rrhh_maestro.empleados) AS total_empleados,
         (SELECT COUNT(*)::int FROM evaluacion_desempeno.evaluaciones_folios) AS total_evaluaciones,
         (SELECT COUNT(*)::int FROM evaluacion_desempeno.planes_mejoramiento) AS total_pmid
@@ -137,7 +233,7 @@ app.get('/api/health', async (req, res) => {
     });
   } catch (err) {
     console.error('Error /api/health:', err);
-    res.status(500).json({ status: 'error', error: err.message });
+    res.status(500).json({ status: 'error', error: 'Error interno del servidor' });
   }
 });
 
@@ -147,27 +243,30 @@ app.get('/api/areas', async (req, res) => {
     res.json({ ok: true, areas });
   } catch (err) {
     console.error('Error /api/areas:', err);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'Error interno del servidor' });
   }
 });
 
 app.get('/api/expediente/buscar', async (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q : '';
+  const areaRaw = typeof req.query.codigo_area === 'string' ? req.query.codigo_area.trim() : '';
+  if (q.length > 100) return res.status(400).json({ ok: false, error: 'Término de búsqueda demasiado largo' });
+  const area = areaRaw ? seg.validarId(areaRaw) : '';
+  if (areaRaw && !area) return res.status(400).json({ ok: false, error: 'Código de área inválido' });
   try {
-    const resultados = await buscarCandidatos({
-      q: req.query.q || '',
-      codigo_area: req.query.codigo_area || '',
-    });
+    const resultados = await buscarCandidatos({ q, codigo_area: area });
+    seg.bitacora('expediente_busqueda', { usuario: req.usuario.username, area: area || null, q_len: q.length, n: resultados.length });
     res.json({ ok: true, resultados });
   } catch (err) {
     console.error('Error /api/expediente/buscar:', err);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'Error interno del servidor' });
   }
 });
 
 app.get('/api/expediente/:identificador', async (req, res) => {
-  const rawId = normalizarTermino(req.params.identificador);
+  const rawId = seg.validarId(normalizarTermino(req.params.identificador));
   if (!rawId) {
-    return res.status(400).json({ ok: false, error: 'Identificador vacío' });
+    return res.status(400).json({ ok: false, error: 'Identificador inválido' });
   }
 
   try {
@@ -273,7 +372,7 @@ app.get('/api/expediente/:identificador', async (req, res) => {
     };
     if (await tieneTabla('capacitacion', 'registros_capacitacion')) {
       const capRes = await pool.query(`
-        SELECT * FROM capacitacion.registros_capacitacion
+        SELECT id FROM capacitacion.registros_capacitacion
         WHERE id_empleado = ANY($1::text[]) OR ($2::bigint IS NOT NULL AND persona_id = $2)
         ORDER BY id DESC LIMIT 100
       `, [matriculasLista, personaId]);
@@ -293,17 +392,18 @@ app.get('/api/expediente/:identificador', async (req, res) => {
     };
     if (await tieneTabla('salud_seguridad', 'incapacidades_eventos')) {
       const salRes = await pool.query(`
-        SELECT * FROM salud_seguridad.incapacidades_eventos
+        SELECT id FROM salud_seguridad.incapacidades_eventos
         WHERE id_empleado = ANY($1::text[]) OR ($2::bigint IS NOT NULL AND persona_id = $2)
         ORDER BY id DESC LIMIT 100
       `, [matriculasLista, personaId]);
       saludSeguridadData = { habilitado: true, mensaje: null, incapacidades: incapacidadesMov, eventos: salRes.rows };
     }
 
+    seg.bitacora('expediente_consulta', { usuario: req.usuario.username, id_empleado: matriculaPrincipal });
     res.json({
       ok: true,
       expediente: {
-        empleado: emp,
+        empleado: seg.proyectarEmpleado(emp),
         matriculas: matriculasRes.rows,
         evaluaciones: {
           folios: foliosRes.rows,
@@ -317,15 +417,18 @@ app.get('/api/expediente/:identificador', async (req, res) => {
     });
   } catch (err) {
     console.error('Error /api/expediente/:identificador:', err);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'Error interno del servidor' });
   }
 });
 
-app.patch('/api/expediente/:idEmpleado/ubicacion', async (req, res) => {
-  const idEmp = normalizarTermino(req.params.idEmpleado);
-  const ubicacion = String(req.body.ubicacion_expediente || '').trim();
-  const usuario = String(req.body.usuario || 'SGC_PORTAL').trim() || 'SGC_PORTAL';
+app.patch('/api/expediente/:idEmpleado/ubicacion', seg.requerirRol(...ROLES_ESCRITURA), limiteEscritura, async (req, res) => {
+  const idEmp = seg.validarId(normalizarTermino(req.params.idEmpleado));
+  const val = seg.validarUbicacion(req.body && req.body.ubicacion_expediente);
+  // C5: el usuario de auditoría sale del JWT autenticado, nunca del body.
+  const usuario = req.usuario.username;
   if (!idEmp) return res.status(400).json({ ok: false, error: 'Matrícula inválida' });
+  if (!val.ok) return res.status(400).json({ ok: false, error: val.error });
+  const ubicacion = val.valor;
 
   let client;
   try {
@@ -342,7 +445,7 @@ app.patch('/api/expediente/:idEmpleado/ubicacion', async (req, res) => {
     const prev = prevRes.rows[0];
     const updRes = await client.query(
       `UPDATE rrhh_maestro.empleados
-       SET ubicacion_expediente = $1, updated_at = NOW()
+       SET ubicacion_expediente = $1, actualizado_en = NOW()
        WHERE id_empleado = $2
        RETURNING id_empleado, persona_id, ubicacion_expediente`,
       [ubicacion || null, idEmp]
@@ -360,22 +463,52 @@ app.patch('/api/expediente/:idEmpleado/ubicacion', async (req, res) => {
       ]
     );
     await client.query('COMMIT');
+    seg.bitacora('ubicacion_actualizada', { usuario, id_empleado: idEmp });
     res.json({ ok: true, empleado: updRes.rows[0] });
   } catch (err) {
     if (client) {
       try { await client.query('ROLLBACK'); } catch (_) {}
     }
     console.error('Error PATCH ubicacion:', err);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'Error interno del servidor' });
   } finally {
     if (client) client.release();
   }
 });
 
 app.use((req, res) => {
+  if (req.path.startsWith('/api')) return res.status(404).json({ ok: false, error: 'Recurso no encontrado' });
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Portal SGC-RRHH escuchando en http://0.0.0.0:${PORT}`);
+// Manejador global: nunca filtra trazas ni mensajes internos (p. ej. JSON malformado, cuerpo muy grande).
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  const status = err && (err.status === 400 || err.status === 413) ? err.status : 500;
+  if (status === 500) console.error('Error no controlado:', err);
+  res.status(status).json({
+    ok: false,
+    error: status === 400 ? 'Solicitud inválida' : status === 413 ? 'Solicitud demasiado grande' : 'Error interno del servidor',
+  });
 });
+
+// Fail-fast: sin secretos válidos el portal no arranca (los valores nunca se imprimen).
+function validarConfiguracion(env = process.env) {
+  const faltas = [];
+  if (!seg.secretoJwtValido(env.JWT_SECRET)) faltas.push(`JWT_SECRET (mínimo ${seg.MIN_LONGITUD_SECRETO} caracteres)`);
+  if (!env.PGPASSWORD) faltas.push('PGPASSWORD');
+  return faltas;
+}
+
+if (require.main === module) {
+  const faltas = validarConfiguracion();
+  if (faltas.length) {
+    console.error(`Configuración inválida, el portal no arranca. Revisar: ${faltas.join(', ')}`);
+    process.exit(1);
+  }
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Portal SGC-RRHH escuchando en http://0.0.0.0:${PORT}`);
+  });
+}
+
+module.exports = { app, pool, validarConfiguracion };

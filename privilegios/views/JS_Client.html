@@ -140,8 +140,9 @@ function procesarLoginFormulario(e) {
         localStorage.removeItem('login_bloqueado_hasta');
 
         usuarioSesion = res;
-        usuarioSesion.pin = pin;
-        usuarioSesion.correo = correo; 
+        usuarioSesion.correo = res.correo || correo;
+        // El PIN no se conserva en memoria: tras el login la sesión la acredita la cookie HttpOnly.
+        if (pinInput) pinInput.value = '';
 
         // Sincronización para otros módulos cliente que lean USUARIO_ACTUAL
         window.USUARIO_ACTUAL = usuarioSesion;
@@ -356,7 +357,7 @@ function aplicarRestriccionesRol(rol, modulosPermitidosArg, soloLecturaArg) {
       const dropDPM = document.getElementById('dropFiltroDPM');
       if (dropDPM) {
         dropDPM.disabled = true;
-        dropDPM.innerHTML = `<i class="bi bi-lock-fill me-1"></i> Filtrado: ${window.ROL_DEP}`;
+        dropDPM.innerHTML = `<i class="bi bi-lock-fill me-1"></i> Filtrado: ${escapeHTML(window.ROL_DEP)}`;
       }
 
       // Interceptamos la función que renderiza la tabla para inyectar el filtro

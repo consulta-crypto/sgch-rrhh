@@ -24,3 +24,14 @@ evaluaciones/*.xlsx
 evaluaciones/*.xlsm
 evaluaciones/datos/
 privilegios/Viejo Sistema/
+
+# Secretos, llaves, volcados y temporales adicionales
+*.pem
+*.key
+*.dump
+*.backup
+*.orig
+*.old
+*.tmp
+*.swp
+*~

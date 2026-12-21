@@ -1072,6 +1072,30 @@
       catch (_) { return null; }
     }
 
+    // Sesión: los tokens duran 4 h y el servidor confirma que el usuario sigue activo. Si una llamada autenticada
+    // devuelve 401 por token expirado/revocado, se cierra la sesión una sola vez y se avisa. No aplica a /api/public
+    // ni al login, ni a la contraseña de SUPER_ADMIN incorrecta (también 401, pero con otro mensaje).
+    (function () {
+      const fetchOriginal = window.fetch.bind(window);
+      const MENSAJES_SESION = ['Token inválido o expirado', 'Sesión no válida', 'Token no proporcionado'];
+      let avisando = false;
+      window.fetch = async function (input, init) {
+        const res = await fetchOriginal(input, init);
+        const url = typeof input === 'string' ? input : ((input && input.url) || '');
+        const esApiPrivada = /\/api\//.test(url) && !/\/api\/(public\/|auth\/login)/.test(url);
+        if (res.status === 401 && esApiPrivada && getToken() && !avisando) {
+          const d = await res.clone().json().catch(() => ({}));
+          if (MENSAJES_SESION.includes(d.error)) {
+            avisando = true;
+            logout();
+            alert('Tu sesión expiró o fue cerrada. Inicia sesión de nuevo.');
+            avisando = false;
+          }
+        }
+        return res;
+      };
+    })();
+
             function cambiarTab(tab) {
   const vistas = {
     catalogo: ['vistaCatalogo', 'grid'],
@@ -1101,7 +1125,8 @@
     const btn = document.getElementById(id);
     if (btn) btn.classList.toggle('active', tab === k);
   });
-  if (tab === 'evaluacion' && getToken()) { cargarLotes(); cargarEvaluacionEmpleado(); cargarCorteFirmas(); }
+  // cargarLotes/cargarCorteFirmas nunca existieron: el lote lo elige el backend en /api/empleados/:id/evaluacion.
+  if (tab === 'evaluacion' && getToken()) { cargarEvaluacionEmpleado(); }
   if (tab === 'directorio' && getToken()) { cargarDirectorioArea(true); }
   if (tab === 'servicios' && getToken()) { cargarDirectorioServicios(); }
   if (tab === 'paquetes' && getToken()) { cargarListaCortes(); }
@@ -1427,11 +1452,12 @@
     }
 
     function escapeHtml(txt) {
-      return String(txt || '')
+      return String(txt == null ? '' : txt)
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
 
     function abrirFormatoImpresion() {
@@ -1560,13 +1586,13 @@
               const estClase = esPendiente ? 'pendiente' : 'aprobada';
               const esArea = act.alcance === 'AREA';
               const alcanceTag = esArea
-                ? `<span class="badge area">ÁREA: ${act.codigo_area}</span>`
+                ? `<span class="badge area">ÁREA: ${escapeHtml(act.codigo_area)}</span>`
                 : `<span class="badge">GENERAL</span>`;
 
               const btnAccionEdicion = puedeGestionar
                 ? (esArea
-                    ? `<button class="edit-btn" onclick="editarRedaccionActividad(${act.id}, '${d.puesto.codigo_dp}', ${JSON.stringify(act.descripcion).replace(/"/g, '&quot;')})">Editar</button>`
-                    : `<button class="cc-btn" onclick="solicitarControlCambios(${act.id}, '${d.puesto.codigo_dp}', ${JSON.stringify(act.descripcion).replace(/"/g, '&quot;')})">Control de cambios</button>`)
+                    ? `<button class="edit-btn" onclick="editarRedaccionActividad(${Number(act.id)}, ${escapeHtml(JSON.stringify(d.puesto.codigo_dp))}, ${escapeHtml(JSON.stringify(act.descripcion))})">Editar</button>`
+                    : `<button class="cc-btn" onclick="solicitarControlCambios(${Number(act.id)}, ${escapeHtml(JSON.stringify(d.puesto.codigo_dp))}, ${escapeHtml(JSON.stringify(act.descripcion))})">Control de cambios</button>`)
                 : '';
 
               const btnsDecision = esPendiente && puedeDecidir
@@ -1580,7 +1606,7 @@
 
               return `
                 <div class="act-row">
-                  <div><span class="codigo">${act.codigo_actividad}</span> ${alcanceTag} <span class="badge ${estClase}">${est}</span> — ${act.descripcion}</div>
+                  <div><span class="codigo">${escapeHtml(act.codigo_actividad)}</span> ${alcanceTag} <span class="badge ${estClase}">${escapeHtml(est)}</span> — ${escapeHtml(act.descripcion)}</div>
                   ${accionesHtml}
                 </div>
               `;
@@ -1589,8 +1615,8 @@
 
         return `
           <div class="fc-card">
-            <div><span class="codigo">${f.codigo_funcion}</span> <span class="muted">(Función Clave general)</span></div>
-            <div style="margin-top:4px"><strong>${f.descripcion}</strong></div>
+            <div><span class="codigo">${escapeHtml(f.codigo_funcion)}</span> <span class="muted">(Función Clave general)</span></div>
+            <div style="margin-top:4px"><strong>${escapeHtml(f.descripcion)}</strong></div>
             <div class="muted" style="margin-top:8px"><strong>Actividades a evaluar:</strong></div>
             ${actividadesHtml}
           </div>
@@ -1611,10 +1637,10 @@
               : '';
             return `
               <div class="cc-item">
-                <div><span class="codigo">${cc.codigo_actividad}</span> <span class="badge ${cc.estatus === 'PENDIENTE' ? 'pendiente' : 'aprobada'}">${cc.estatus}</span> <span class="muted">· Por ${cc.solicitado_por || 'usuario'}</span></div>
-                <div class="muted" style="margin-top:4px"><strong>Actual:</strong> ${cc.descripcion_anterior || ''}</div>
-                <div style="margin-top:2px"><strong>Propuesta:</strong> ${cc.descripcion_propuesta}</div>
-                <div class="muted" style="margin-top:2px"><strong>Justificación:</strong> ${cc.justificacion}</div>
+                <div><span class="codigo">${escapeHtml(cc.codigo_actividad)}</span> <span class="badge ${cc.estatus === 'PENDIENTE' ? 'pendiente' : 'aprobada'}">${escapeHtml(cc.estatus)}</span> <span class="muted">· Por ${escapeHtml(cc.solicitado_por || 'usuario')}</span></div>
+                <div class="muted" style="margin-top:4px"><strong>Actual:</strong> ${escapeHtml(cc.descripcion_anterior || '')}</div>
+                <div style="margin-top:2px"><strong>Propuesta:</strong> ${escapeHtml(cc.descripcion_propuesta)}</div>
+                <div class="muted" style="margin-top:2px"><strong>Justificación:</strong> ${escapeHtml(cc.justificacion)}</div>
                 ${btnsCc}
               </div>
             `;
@@ -1843,14 +1869,14 @@
       const disabledAttr = marcada ? '' : 'disabled';
       const claseFila = marcada ? '' : 'fila-inactiva';
       return `
-        <tr data-codigo="${a.codigo_actividad}" class="${claseFila}">
+        <tr data-codigo="${escapeHtml(a.codigo_actividad)}" class="${claseFila}">
           <td style="width:90px; text-align:center"><input type="checkbox" class="chk-indisp" ${marcada ? 'checked' : ''} onchange="alternarFilaIndispensable(this)" /></td>
-          <td style="width:165px"><span class="codigo">${a.codigo_actividad}</span></td>
-          <td>${a.descripcion}</td>
+          <td style="width:165px"><span class="codigo">${escapeHtml(a.codigo_actividad)}</span></td>
+          <td>${escapeHtml(a.descripcion)}</td>
           <td style="width:95px"><select class="hab" ${disabledAttr}>${opcionesEscala(a.evaluacion.calificacion_habilidades)}</select></td>
           <td style="width:110px"><select class="con" ${disabledAttr}>${opcionesEscala(a.evaluacion.calificacion_conocimientos)}</select></td>
           <td style="width:95px"><select class="res" ${disabledAttr}>${opcionesEscala(a.evaluacion.calificacion_resultados)}</select></td>
-          <td style="width:220px"><input type="text" class="obs" ${disabledAttr} value="${(a.evaluacion.observaciones || '').replace(/"/g, '&quot;')}" placeholder="Observaciones" style="width:100%; box-sizing:border-box;" /></td>
+          <td style="width:220px"><input type="text" class="obs" ${disabledAttr} value="${escapeHtml(a.evaluacion.observaciones || '')}" placeholder="Observaciones" style="width:100%; box-sizing:border-box;" /></td>
         </tr>
       `;
     }
@@ -3101,7 +3127,9 @@ window.renderTablaPaquetes = function() {
       '<td><strong>' + escapeHtml(p.codigo_area) + '</strong> — ' + escapeHtml(p.titulo_area || '') + '</td>' +
       '<td><div>' + escapeHtml(jefeMostrado) + confTag + '</div>' + mailsHtml + btnEditJefe + '</td>' +
       '<td><strong>' + (p.total_evaluados || 0) + ' / ' + (p.total_evaluables || 0) + '</strong> <span class="muted">(' + pct + '%)</span></td>' +
-      '<td><div style="display:flex; gap:6px; flex-wrap:wrap;"><button type="button" style="padding:5px 10px; font-size:12px;" onclick="copiarEnlacePaquete(${p.id}, this)">Copiar enlace</button><a href="' + escapeHtml(urlEnlace) + '" target="_blank" style="padding:5px 10px; font-size:12px; background:#0f172a; color:#fff; border-radius:6px; text-decoration:none;">Abrir ↗</a>' + btnMail + '</div></td>' +
+      (p.token
+        ? '<td><div style="display:flex; gap:6px; flex-wrap:wrap;"><button type="button" style="padding:5px 10px; font-size:12px;" onclick="copiarEnlacePaquete(' + Number(p.id) + ', this)">Copiar enlace</button><a href="' + escapeHtml(urlEnlace) + '" target="_blank" style="padding:5px 10px; font-size:12px; background:#0f172a; color:#fff; border-radius:6px; text-decoration:none;">Abrir ↗</a>' + btnMail + '</div></td>'
+        : '<td><span class="muted" style="font-size:12px;">Enlace visible solo para SUPER_ADMIN</span></td>') +
       '<td><div style="margin-bottom:4px;">' + (p.activo ? '<span class="badge aprobada">Activo</span>' : '<span class="badge">Cerrado</span>') + '</div>' + btnToggle + '</td>' +
       '</tr>';
   }).join('') : '<tr><td colspan="5" class="muted">No hay áreas que coincidan con este filtro.</td></tr>';
@@ -3224,7 +3252,7 @@ window.renderTablaEmpleadosPublico = function() {
       '<td><span class="codigo">' + escapeHtml(e.codigo_dp || '') + '</span> ' + escapeHtml(e.titulo_puesto || '') + '</td>' +
       '<td>' + escapeHtml(e.turno || 'N/D') + '<div style="margin-top:2px;">' + badgeTipoEvaluacionHtml(e.tipo_evaluacion, e.fecha_ingreso, false) + '</div></td>' +
       '<td>' + evalTag + '</td>' +
-      '<td><button type="button" style="padding:5px 12px; font-size:12px;" data-emp="${escapeHtml(e.id_empleado)}" onclick="abrirEvaluacionPublicaEmpleado(this.dataset.emp)">' + (e.folio ? 'Editar' : 'Evaluar') + '</button></td>' +
+      '<td><button type="button" style="padding:5px 12px; font-size:12px;" data-emp="' + escapeHtml(e.id_empleado) + '" onclick="abrirEvaluacionPublicaEmpleado(this.dataset.emp)">' + (e.folio ? 'Editar' : 'Evaluar') + '</button></td>' +
       '</tr>';
   }).join('') : '<tr><td colspan="7" class="muted">No se encontraron trabajadores en este filtro.</td></tr>';
 };
@@ -3266,7 +3294,7 @@ window.abrirEvaluacionPublicaEmpleado = async function(idEmp) {
         '<button type="button" style="background:#dc2626;" onclick="limpiarEvaluacionPublicaActual()">Limpiar evaluación</button>' +
         '<button type="button" style="background:#64748b;" onclick="cerrarPubEvalForm()">Cancelar</button>' +
         '<button type="button" style="background:#0f172a;" onclick="imprimirEvaluacionPublicaActual()">Imprimir / PDF</button>' +
-        '<button type="button" class="secondary" data-emp="${escapeHtml(emp.id_empleado)}" onclick="guardarEvaluacionPublicaEmpleado(this.dataset.emp)">Guardar evaluación</button>' +
+        '<button type="button" class="secondary" data-emp="' + escapeHtml(emp.id_empleado) + '" onclick="guardarEvaluacionPublicaEmpleado(this.dataset.emp)">Guardar evaluación</button>' +
       '</div>';
   } catch (err) {
     box.innerHTML = '';

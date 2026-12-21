@@ -351,7 +351,8 @@ MODAL GESTIÓN DE EXPEDIENTES
 <script>
 let privilegiosGlobales = [];
 let medicosGestion = [];
-function esc(s) { return s == null ? '' : String(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+// Escape HTML completo (texto y atributos): & < > " '. Antes solo escapaba comillas.
+function esc(s) { return s == null ? '' : String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 
 // 🔴 CORRECCIÓN GLOBAL: Pasar identidad a TODAS las llamadas
 window.getOperadorAdmin = function() { return window.USUARIO_ACTUAL ? window.USUARIO_ACTUAL.correo : 'consulta@psicmeizoso.com'; };
@@ -359,13 +360,13 @@ window.getOperadorAdmin = function() { return window.USUARIO_ACTUAL ? window.USU
 window.cargarAdminUsuarios = function() {
   document.getElementById('tbAdminUsuarios').innerHTML = '<tr><td colspan="6" class="text-center py-4"><span class="spinner-border spinner-border-sm"></span> Cargando...</td></tr>';
   google.script.run.withSuccessHandler(res => {
-    if(!res.exito) { document.getElementById('tbAdminUsuarios').innerHTML = `<tr><td colspan="6" class="text-center py-4 text-danger fw-bold"><i class="bi bi-x-circle-fill"></i> ${res.mensaje}</td></tr>`; return; }
+    if(!res.exito) { document.getElementById('tbAdminUsuarios').innerHTML = `<tr><td colspan="6" class="text-center py-4 text-danger fw-bold"><i class="bi bi-x-circle-fill"></i> ${esc(res.mensaje)}</td></tr>`; return; }
     let html = '';
     res.datos.forEach(u => {
       html += `<tr><td class="fw-bold">${esc(u.correo_usuario)}</td><td>${esc(u.nombre_completo || u.nombre)}</td><td><code>${esc(u.pin)}</code></td>
         <td><span class="badge bg-secondary">${esc(u.area || u.rol)}</span></td><td><span class="badge ${u.estatus==='ACTIVO'?'bg-success':'bg-danger'}">${esc(u.estatus)}</span></td>
-        <td><button class="btn btn-sm btn-primary py-0" onclick='window.modalUsuario(${JSON.stringify(u).replace(/'/g, "&apos;")})'><i class="bi bi-pencil"></i></button>
-        <button class="btn btn-sm btn-outline-danger py-0" onclick="window.eliminarUsuario('${esc(u.correo_usuario)}')"><i class="bi bi-trash"></i></button></td></tr>`;
+        <td><button type="button" class="btn btn-sm btn-primary py-0" ${window.attrAccion('modalUsuario', u)}><i class="bi bi-pencil"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-danger py-0" ${window.attrAccion('eliminarUsuario', u.correo_usuario)}><i class="bi bi-trash"></i></button></td></tr>`;
     });
     document.getElementById('tbAdminUsuarios').innerHTML = html || '<tr><td colspan="6" class="text-center py-4 text-muted">No hay usuarios.</td></tr>';
   }).adminObtenerUsuarios(window.getOperadorAdmin());
@@ -401,7 +402,7 @@ window.eliminarUsuario = function(correo) { Swal.fire({ title: '¿Eliminar?', ic
 window.cargarAdminDirectorio = function() {
   document.getElementById('tbAdminDirectorio').innerHTML = '<tr><td colspan="6" class="text-center py-4"><span class="spinner-border spinner-border-sm"></span> Cargando...</td></tr>';
   google.script.run.withSuccessHandler(res => {
-    if(!res.exito) { document.getElementById('tbAdminDirectorio').innerHTML = `<tr><td colspan="6" class="text-center py-4 text-danger fw-bold">${res.mensaje}</td></tr>`; return; }
+    if(!res.exito) { document.getElementById('tbAdminDirectorio').innerHTML = `<tr><td colspan="6" class="text-center py-4 text-danger fw-bold">${esc(res.mensaje)}</td></tr>`; return; }
     let html = '';
     res.datos.forEach(d => {
       html += `<tr>
@@ -410,7 +411,7 @@ window.cargarAdminDirectorio = function() {
         <td>${esc(d.nombramiento || '')}</td>
         <td>${esc(d.nombre_titulo)}</td>
         <td>${esc(d.correo_jefatura || 'N/A')}</td>
-        <td><button class="btn btn-sm btn-primary py-0" onclick='window.modalDirectorio(${JSON.stringify(d).replace(/'/g, "&apos;")})'><i class="bi bi-pencil"></i></button></td>
+        <td><button type="button" class="btn btn-sm btn-primary py-0" ${window.attrAccion('modalDirectorio', d)}><i class="bi bi-pencil"></i></button></td>
       </tr>`;
     });
     document.getElementById('tbAdminDirectorio').innerHTML = html;
@@ -447,7 +448,7 @@ window.modalDirectorio = function(d=null) {
 window.cargarAdminPrivilegios = function() {
   document.getElementById('tbAdminPrivilegios').innerHTML = '<tr><td colspan="5" class="text-center py-4"><span class="spinner-border spinner-border-sm"></span> Cargando base de datos...</td></tr>';
   google.script.run.withSuccessHandler(res => {
-    if(!res.exito) { document.getElementById('tbAdminPrivilegios').innerHTML = `<tr><td colspan="5" class="text-center text-danger">${res.mensaje}</td></tr>`; return; }
+    if(!res.exito) { document.getElementById('tbAdminPrivilegios').innerHTML = `<tr><td colspan="5" class="text-center text-danger">${esc(res.mensaje)}</td></tr>`; return; }
     privilegiosGlobales = res.datos;
     poblarFiltrosPrivilegios();
     aplicarFiltrosPrivilegios();
@@ -465,7 +466,7 @@ function poblarFiltrosPrivilegios() {
   let htmlOpts = '<option value="TODOS">-- SELECCIONE UN DPM --</option>';
   Array.from(dpms).sort().forEach(item => {
     let parts = item.split('|||');
-    htmlOpts += `<option value="${parts[0]}">${parts[0]} - ${parts[1]}</option>`;
+    htmlOpts += `<option value="${esc(parts[0])}">${esc(parts[0])} - ${esc(parts[1])}</option>`;
   });
   selectDPM.innerHTML = htmlOpts;
   if(valDpmAnterior) selectDPM.value = valDpmAnterior;
@@ -507,7 +508,7 @@ window.aplicarFiltrosPrivilegios = function() {
     let sub = subcategoriasMap[cat];
     html += `<tr class="table-secondary border-bottom border-dark">
       <td colspan="4" class="fw-bold text-dark pt-3 pb-2"><i class="bi bi-diagram-3-fill me-2 text-primary"></i>SUBCATEGORÍA: ${esc(cat)}</td>
-      <td class="text-center pt-3 pb-2"><button class="btn btn-sm btn-success fw-bold py-0 shadow-sm" onclick="window.modalAgregarItemPrivilegio(false, '${esc(sub.prefijo)}', '${esc(cat)}')"><i class="bi bi-plus-lg"></i> Privilegio</button></td>
+      <td class="text-center pt-3 pb-2"><button type="button" class="btn btn-sm btn-success fw-bold py-0 shadow-sm" ${window.attrAccion('modalAgregarItemPrivilegio', false, sub.prefijo, cat)}><i class="bi bi-plus-lg"></i> Privilegio</button></td>
     </tr>`;
 
     sub.privilegios.sort((a,b) => (a.CODIGO_P || a.codigo_p || a.codigo_priv || '').localeCompare(b.CODIGO_P || b.codigo_p || b.codigo_priv || '')).forEach(p => {
@@ -516,13 +517,13 @@ window.aplicarFiltrosPrivilegios = function() {
       html += `<tr class="bg-white">
         <td class="font-monospace fw-bold ps-4 text-primary"><i class="bi bi-arrow-return-right text-muted me-2"></i>${esc(cod)}</td>
         <td colspan="3">${esc(nomP)}</td>
-        <td class="text-center"><button class="btn btn-sm btn-outline-danger py-0" title="Eliminar Permanentemente" onclick="window.desactivarPrivilegio('${esc(cod)}')"><i class="bi bi-trash"></i></button></td>
+        <td class="text-center"><button type="button" class="btn btn-sm btn-outline-danger py-0" title="Eliminar Permanentemente" ${window.attrAccion('desactivarPrivilegio', cod)}><i class="bi bi-trash"></i></button></td>
       </tr>`;
     });
   }
 
   html += `<tr><td colspan="5" class="text-center py-4 bg-light border-top">
-    <button class="btn btn-outline-primary fw-bold px-4 shadow-sm" onclick="window.modalAgregarItemPrivilegio(true, '', '')"><i class="bi bi-node-plus-fill me-2"></i>Agregar Nueva Subcategoría al Bloque ${vDPM}</button>
+    <button class="btn btn-outline-primary fw-bold px-4 shadow-sm" onclick="window.modalAgregarItemPrivilegio(true, '', '')"><i class="bi bi-node-plus-fill me-2"></i>Agregar Nueva Subcategoría al Bloque ${esc(vDPM)}</button>
   </td></tr>`;
   tbody.innerHTML = html;
 };
@@ -548,7 +549,7 @@ window.modalAgregarItemPrivilegio = function(esNuevaSubcat, prefijoSubcat, nombr
     `;
   } else {
     htmlInputs = `
-      <div class="alert alert-primary small text-start border-0 shadow-sm"><i class="bi bi-diagram-3-fill me-1"></i> Agregando a subcategoría:<br><b>${nombreSubcatActual}</b></div>
+      <div class="alert alert-primary small text-start border-0 shadow-sm"><i class="bi bi-diagram-3-fill me-1"></i> Agregando a subcategoría:<br><b>${esc(nombreSubcatActual)}</b></div>
       <div class="text-start mt-3">
         <label class="form-label small fw-bold text-secondary">Nombre del Nuevo Procedimiento/Privilegio:</label>
         <input type="text" id="swalNuevoPriv" class="swal2-input m-0 w-100 fs-6 text-uppercase border-success" placeholder="Ej: BLOQUEO EPIDURAL">
@@ -684,7 +685,7 @@ function poblarFiltrosGestion() {
 window.cargarAdminGestion = function() {
   document.getElementById('tbAdminGestion').innerHTML = '<tr><td colspan="6" class="text-center py-4"><span class="spinner-border spinner-border-sm text-primary"></span> Consultando BD...</td></tr>';
   google.script.run.withSuccessHandler(res => {
-    if(!res.exito) { document.getElementById('tbAdminGestion').innerHTML = `<tr><td colspan="6" class="text-center py-4 text-danger fw-bold">${res.mensaje}</td></tr>`; return; }
+    if(!res.exito) { document.getElementById('tbAdminGestion').innerHTML = `<tr><td colspan="6" class="text-center py-4 text-danger fw-bold">${esc(res.mensaje)}</td></tr>`; return; }
     medicosGestion = res.datos || [];
     medicosGestion.sort((a, b) => {
       let numA = parseInt(String(a.folio).replace(/\D/g, '')) || 0;
@@ -723,7 +724,6 @@ window.filtrarAdminGestion = function() {
     var nom = ((m.a_paterno||'') + ' ' + (m.a_materno||'') + ' ' + (m.nombre||'')).trim();
     var st = String(m.estatus_medico || m.estatus || 'ACTIVO').toUpperCase();
     var isActivo = (st !== 'BAJA');
-    var objStr = JSON.stringify(m).replace(/'/g, "&apos;");
     var ubiFisica = m.ub || m.ubicacion_fisica || m.ubic || m.ubicacion || 'ARCHIVO RRHH';
     var dptoEspecialidad = m.dpm_esp || m.area_priv || 'ÁREA GENERAL';
     html += `<tr class="${isActivo ? '' : 'table-secondary opacity-75'}">
@@ -735,7 +735,7 @@ window.filtrarAdminGestion = function() {
       <td><span class="badge ${m.rel_hosp==='HU'?'bg-primary':(m.rel_hosp==='FAC'?'bg-success':'bg-warning text-dark')}">${esc(m.rel_hosp || m.relacion)}</span></td>
       <td class="font-monospace small text-primary fw-bold">${esc(ubiFisica)}</td>
       <td class="text-center"><span class="badge ${isActivo ? 'bg-success' : 'bg-danger'}">${esc(st)}</span></td>
-      <td class="text-center"><button class="btn btn-sm btn-outline-primary fw-bold py-0 shadow-sm" onclick='window.abrirModalGestion(${objStr})'><i class="bi bi-gear-fill me-1"></i> Gestionar</button></td>
+      <td class="text-center"><button type="button" class="btn btn-sm btn-outline-primary fw-bold py-0 shadow-sm" ${window.attrAccion('abrirModalGestion', m)}><i class="bi bi-gear-fill me-1"></i> Gestionar</button></td>
     </tr>`;
   });
   tbody.innerHTML = html;

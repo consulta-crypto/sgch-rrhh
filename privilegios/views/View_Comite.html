@@ -343,7 +343,6 @@
   var esModoSoloLectura = false;
 
   function escapeHTMLComite(str) { return str == null ? '' : String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;'); }
-  function escapeJSArg(str) { return str == null ? '' : String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"'); }
 
   window.cargarSesionesComiteDisponibles = function() {
     var select = document.getElementById('selectSesionesComite');
@@ -396,7 +395,6 @@
         
         var html = '';
         lista.forEach(function(m) {
-          var fArg = escapeJSArg(m.folio), nArg = escapeJSArg(m.nombreCompleto), dArg = escapeJSArg(m.dpm), vArg = escapeJSArg(m.vigenciaCertificados);
           var esEspecial = m.observaciones.includes('[⭐ CASO ESPECIAL');
           var tagEspecial = esEspecial ? '<div class="mt-1" style="color:#d9534f; font-size:0.85rem;">★ ' + escapeHTMLComite(m.observaciones.match(/\[⭐ CASO ESPECIAL:(.*?)\]/)?.[1]||'') + '</div>' : '';
           var btnClase = esEspecial ? 'btn-light border-secondary text-secondary' : 'btn-warning text-dark';
@@ -417,9 +415,9 @@
           if (tieneRelacion || esTablaEspecial) html += '<td class="small">' + escapeHTMLComite(m.relacion) + '</td>';
           
           html += '<td class="text-center pe-2"><div class="d-flex flex-column gap-1">';
-          html += '<button type="button" class="btn btn-sm btn-primary fw-bold px-2 py-0 w-100" onclick="window.abrirModalDictamen(\''+fArg+'\',\''+nArg+'\',\''+dArg+'\',false,\''+vArg+'\')"><i class="bi bi-pencil-square"></i> Dictaminar</button>';
-          html += '<button type="button" class="btn btn-sm '+btnClase+' fw-bold px-2 py-0 w-100" onclick="window.marcarComoEspecial(\''+fArg+'\', '+estadoEspecial+')"><i class="bi '+btnIcon+'"></i> '+btnTexto+'</button>';
-          html += '<button type="button" class="btn btn-sm btn-outline-danger fw-bold px-2 py-0 w-100" onclick="window.quitarMedicoDeSesion(\''+fArg+'\')"><i class="bi bi-trash"></i> Quitar</button>';
+          html += '<button type="button" class="btn btn-sm btn-primary fw-bold px-2 py-0 w-100" ' + window.attrAccion('abrirModalDictamen', m.folio, m.nombreCompleto, m.dpm, false, m.vigenciaCertificados) + '><i class="bi bi-pencil-square"></i> Dictaminar</button>';
+          html += '<button type="button" class="btn btn-sm '+btnClase+' fw-bold px-2 py-0 w-100" ' + window.attrAccion('marcarComoEspecial', m.folio, !esEspecial) + '><i class="bi '+btnIcon+'"></i> '+btnTexto+'</button>';
+          html += '<button type="button" class="btn btn-sm btn-outline-danger fw-bold px-2 py-0 w-100" ' + window.attrAccion('quitarMedicoDeSesion', m.folio) + '><i class="bi bi-trash"></i> Quitar</button>';
           html += '</div></td></tr>';
         });
         tbody.innerHTML = html;
@@ -430,12 +428,11 @@
         if (!lista.length) return tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted p-3">Sin dictámenes.</td></tr>';
         var html = '';
         lista.forEach(function(m) {
-          var fArg = escapeJSArg(m.folio), nArg = escapeJSArg(m.nombreCompleto), dArg = escapeJSArg(m.dpm), vArg = escapeJSArg(m.vigenciaCertificados);
           var tagEspecial = m.observaciones.includes('[⭐ CASO ESPECIAL') ? '<div class="mt-1" style="color:#d9534f; font-size:0.85rem;">★ ' + escapeHTMLComite(m.observaciones.match(/\[⭐ CASO ESPECIAL:(.*?)\]/)?.[1]||'') + '</div>' : '';
           html += '<tr><td class="font-monospace fw-bold"><span class="badge bg-secondary">' + escapeHTMLComite(m.folio) + '</span></td>';
           html += '<td><div class="fw-bold text-success"><i class="bi bi-check-circle-fill me-1"></i>' + escapeHTMLComite(m.nombreCompleto) + '</div>' + tagEspecial + '</td>';
           html += '<td class="small">' + escapeHTMLComite(m.dpm) + '</td><td class="small"><span class="badge bg-light text-dark border">' + escapeHTMLComite(m.relacion) + '</span></td>';
-          html += '<td class="text-center"><button class="btn btn-sm btn-outline-success fw-bold px-2 py-0" onclick="window.abrirModalDictamen(\''+fArg+'\',\''+nArg+'\',\''+dArg+'\',true,\''+vArg+'\')"><i class="bi bi-eye-fill"></i> Ver</button></td></tr>';
+          html += '<td class="text-center"><button type="button" class="btn btn-sm btn-outline-success fw-bold px-2 py-0" ' + window.attrAccion('abrirModalDictamen', m.folio, m.nombreCompleto, m.dpm, true, m.vigenciaCertificados) + '><i class="bi bi-eye-fill"></i> Ver</button></td></tr>';
         });
         tbody.innerHTML = html;
       };

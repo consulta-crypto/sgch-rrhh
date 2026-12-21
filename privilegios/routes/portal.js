@@ -1,4 +1,5 @@
 const express = require("express");
+const crypto = require("crypto");
 const router = express.Router();
 const {
   pool,
@@ -8,13 +9,58 @@ const {
   registrarHistorialVigencia,
 } = require("../db");
 const { enviarCorreoInstitucional } = require("../mailer");
+const { escaparHtml } = require("../lib/html");
+const { exigirPermiso, esAdministrador, operadorDe, rolDeSesion } = require("../lib/autorizacion");
+const { validarCuerpo, LIMITES } = require("../lib/validacion");
+const R_FOLIO = { etiqueta: "Folio", max: 50 };
 
 const CORREO_REMITENTE_CALIDAD = "calidad.rh.hu@gmail.com";
+
+// Token de refrendo: "TK-" + 10 caracteres de un alfabeto sin caracteres ambiguos (0/O, 1/I/L),
+// generado con crypto (≈50 bits). /autenticar lo normaliza a mayúsculas y sin espacios.
+const ALFABETO_TOKEN = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+function generarTokenRefrendo() {
+  let t = "";
+  for (let i = 0; i < 10; i++) t += ALFABETO_TOKEN[crypto.randomInt(ALFABETO_TOKEN.length)];
+  return "TK-" + t;
+}
+
+// Autorización por módulo (lib/autorizacion.js). El router se monta detrás de verificarJWT (index.js).
+// Basta con tener uno de los módulos indicados; con { escritura: true } además se rechazan los roles
+// de solo lectura.
+const exigirModulos = (modulos, { escritura = false } = {}) => exigirPermiso(modulos, { escritura });
+
+// Ámbito de jefaturas: administradores (SUPER_ADMIN o módulo admin) ven todos los servicios; cualquier
+// otro usuario solo su propio servicio, deducido de su rol DEP-xxx o de su área (cod_dep o nombre del
+// servicio en directorio_jefaturas). Devuelve null = sin restricción, o un Set de cod_dep permitidos.
+async function serviciosPermitidos(req) {
+  if (await esAdministrador(req)) return null;
+  const rol = rolDeSesion(req);
+  const area = String((req.usuarioSesion && req.usuarioSesion.area) || "").trim().toUpperCase();
+  const codigos = [rol, area].filter((v) => /^DEP[-_]/.test(v)).map((v) => v.replace(/^DEP_/, "DEP-"));
+  const r = await pool.query(
+    `SELECT DISTINCT UPPER(TRIM(cod_dep)) AS cod FROM directorio_jefaturas
+     WHERE UPPER(TRIM(cod_dep)) = ANY($1::text[]) OR ($2 <> '' AND UPPER(TRIM(servicio_departamento)) = $2)`,
+    [codigos, area]
+  );
+  return new Set(r.rows.map((x) => x.cod).filter(Boolean));
+}
+async function exigirServicioPropio(req, res, codigo) {
+  const permitidos = await serviciosPermitidos(req);
+  if (permitidos === null) return true;
+  const cod = String(codigo || "").trim().toUpperCase().replace(/^DEP_/, "DEP-");
+  if (cod && cod !== "TODOS" && permitidos.has(cod)) return true;
+  res.status(403).json({ exito: false, mensaje: "Acceso denegado: solo puede consultar su propio servicio." });
+  return false;
+}
 
 // ============================================================================
 // 1. AUTENTICAR MÉDICO POR FOLIO Y TOKEN DE REFRENDO
 // ============================================================================
-router.post("/autenticar", async (req, res) => {
+router.post("/autenticar", exigirModulos(["portal", "consulta"]), validarCuerpo({
+  folio: { ...R_FOLIO, requerido: true },
+  token: { etiqueta: "Clave de refrendo", requerido: true, max: 50 },
+}), async (req, res) => {
   try {
     const folClean = String(req.body.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
     const tokenClean = String(req.body.token || "").trim().toUpperCase().replace(/\s+/g, "");
@@ -71,14 +117,19 @@ router.post("/autenticar", async (req, res) => {
       },
     });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: "Error de servidor: " + err.message });
+    console.error("[portal] POST /autenticar:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
 // ============================================================================
 // 2. PROCESAR REFRENDO Y CONSUMIR TOKEN
 // ============================================================================
-router.post("/refrendo", async (req, res) => {
+router.post("/refrendo", exigirModulos(["portal"], { escritura: true }), validarCuerpo({
+  folio: { ...R_FOLIO, requerido: true },
+  correo: { tipo: "correo", etiqueta: "Correo electrónico", requerido: true },
+  telefono: { tipo: "telefono", etiqueta: "Teléfono" },
+}, { maxTextoLibre: LIMITES.texto }), async (req, res) => {
   const client = await pool.connect();
   try {
     const folClean = String(req.body.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
@@ -130,7 +181,8 @@ router.post("/refrendo", async (req, res) => {
     });
   } catch (err) {
     await client.query("ROLLBACK");
-    res.status(500).json({ exito: false, mensaje: "Error de servidor al refrendar en BD: " + err.message });
+    console.error("[portal] POST /refrendo:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor al registrar el refrendo." });
   } finally {
     client.release();
   }
@@ -139,10 +191,12 @@ router.post("/refrendo", async (req, res) => {
 // ============================================================================
 // 3. GENERAR TOKEN INDIVIDUAL PARA MÉDICO
 // ============================================================================
-router.post("/generar-token", async (req, res) => {
+router.post("/generar-token", exigirModulos(["consulta", "portal", "jefaturas"], { escritura: true }), validarCuerpo({
+  folio: { ...R_FOLIO, requerido: true },
+}), async (req, res) => {
   try {
     const folClean = String(req.body.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
-    const creador = req.body.usuarioCreador || CORREO_REMITENTE_CALIDAD;
+    const creador = operadorDe(req, CORREO_REMITENTE_CALIDAD);
     const fechaHora = obtenerFechaHoraLocal();
 
     await pool.query(
@@ -152,7 +206,7 @@ router.post("/generar-token", async (req, res) => {
       [folClean]
     );
 
-    const nuevoToken = "TK-" + Math.random().toString(36).substring(2, 7).toUpperCase();
+    const nuevoToken = generarTokenRefrendo();
 
     await pool.query(
       `INSERT INTO tokens_refrendo (folio, token_acceso, estatus_token, fecha_genera, fecha_consum, creado_por)
@@ -167,7 +221,8 @@ router.post("/generar-token", async (req, res) => {
       mensaje: `Nuevo Token ${nuevoToken} generado exitosamente para el Folio ${folClean}`,
     });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: "Error al generar token en DB: " + err.message });
+    console.error("[portal] POST /generar-token:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor al generar el token." });
   }
 });
 
@@ -227,9 +282,10 @@ async function obtenerMedicosDeServicio(codigoTarget) {
   return medicosFiltrados;
 }
 
-router.get("/servicios-jefaturas", async (req, res) => {
+router.get("/servicios-jefaturas", exigirModulos("jefaturas"), async (req, res) => {
   try {
     const dirRes = await pool.query("SELECT * FROM directorio_jefaturas ORDER BY servicio_departamento ASC");
+    const permitidos = await serviciosPermitidos(req);
     const listaServicios = [];
     const vistos = new Set();
 
@@ -239,6 +295,7 @@ router.get("/servicios-jefaturas", async (req, res) => {
       const nomJefe = String(row.nombre_titulo || "").trim() || "Jefe de Servicio";
       const correoJefe = String(row.correo_jefatura || "").trim().toLowerCase() || CORREO_REMITENTE_CALIDAD;
 
+      if (permitidos !== null && !permitidos.has(codDep)) return;
       if (codDep && nomServ && !vistos.has(codDep)) {
         vistos.add(codDep);
         listaServicios.push({
@@ -252,30 +309,36 @@ router.get("/servicios-jefaturas", async (req, res) => {
 
     res.json({ exito: true, servicios: listaServicios });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[portal] GET /servicios-jefaturas:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
-router.get("/medicos-servicio/:codigo", async (req, res) => {
+router.get("/medicos-servicio/:codigo", exigirModulos("jefaturas"), async (req, res) => {
   try {
+    if (!(await exigirServicioPropio(req, res, req.params.codigo))) return;
     const medicos = await obtenerMedicosDeServicio(req.params.codigo);
     res.json({ exito: true, total: medicos.length, medicos });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[portal] GET /medicos-servicio/:codigo:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
-router.post("/tokens-masivos", async (req, res) => {
+router.post("/tokens-masivos", exigirModulos("jefaturas", { escritura: true }), validarCuerpo({
+  codigoTarget: { etiqueta: "Código de servicio", max: 30 },
+}), async (req, res) => {
   try {
-    const { codigoTarget, usuarioCreador } = req.body;
+    const { codigoTarget } = req.body;
+    if (!(await exigirServicioPropio(req, res, codigoTarget))) return;
     const medicos = await obtenerMedicosDeServicio(codigoTarget);
     const fechaHora = obtenerFechaHoraLocal();
-    const creador = usuarioCreador || CORREO_REMITENTE_CALIDAD;
+    const creador = operadorDe(req, CORREO_REMITENTE_CALIDAD);
     let generados = 0;
 
     for (const m of medicos) {
       if (m.tokenAcceso === "SIN_TOKEN") {
-        const nuevoToken = "TK-" + Math.random().toString(36).substring(2, 7).toUpperCase();
+        const nuevoToken = generarTokenRefrendo();
         await pool.query(
           `INSERT INTO tokens_refrendo (folio, token_acceso, estatus_token, fecha_genera, fecha_consum, creado_por)
            VALUES ($1, $2, 'ACTIVO', $3, NULL, $4)`,
@@ -287,13 +350,32 @@ router.post("/tokens-masivos", async (req, res) => {
 
     res.json({ exito: true, mensaje: `Se generaron ${generados} nuevos Tokens de acceso.` });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[portal] POST /tokens-masivos:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
-router.post("/enviar-reporte-jefatura", async (req, res) => {
+router.post("/enviar-reporte-jefatura", exigirModulos("jefaturas", { escritura: true }), validarCuerpo({
+  codigoDep: { etiqueta: "Código de servicio", requerido: true, max: 30 },
+  nombreServicio: { etiqueta: "Nombre del servicio", max: 200 },
+  correoJefeTarget: { tipo: "correo", etiqueta: "Correo de la jefatura", requerido: true },
+  mensajePersonalizado: { etiqueta: "Mensaje personalizado", max: LIMITES.comentario },
+}), async (req, res) => {
   try {
     const { codigoDep, nombreServicio, correoJefeTarget, mensajePersonalizado } = req.body;
+    if (!(await exigirServicioPropio(req, res, codigoDep))) return;
+    // Una jefatura (no administrador) solo puede enviar el reporte, que incluye los tokens de refrendo,
+    // al correo registrado de su propio servicio en directorio_jefaturas.
+    if (!(await esAdministrador(req))) {
+      const dir = await pool.query(
+        "SELECT LOWER(TRIM(correo_jefatura)) AS correo FROM directorio_jefaturas WHERE UPPER(TRIM(cod_dep)) = $1",
+        [String(codigoDep || "").trim().toUpperCase().replace(/^DEP_/, "DEP-")]
+      );
+      const registrados = new Set(dir.rows.map((x) => x.correo).filter(Boolean));
+      if (!registrados.has(String(correoJefeTarget || "").trim().toLowerCase())) {
+        return res.status(403).json({ exito: false, mensaje: "Solo puede enviar el reporte al correo registrado de su jefatura." });
+      }
+    }
     const medicos = await obtenerMedicosDeServicio(codigoDep);
 
     if (medicos.length === 0) {
@@ -311,12 +393,12 @@ router.post("/enviar-reporte-jefatura", async (req, res) => {
     let html = `<div style="font-family: Arial, sans-serif; color: #333; max-width: 850px; margin: auto;">
       <h2 style="color:#0d6efd; border-bottom: 2px solid #0d6efd; padding-bottom: 5px;">Subdirección de Asistencia Hospitalaria</h2>
       <h4>Reporte Oficial de Privilegios Médicos y Claves Token de Refrendo</h4>
-      <p><strong>Servicio / Departamento:</strong> ${nombreServicio}<br>
+      <p><strong>Servicio / Departamento:</strong> ${escaparHtml(nombreServicio)}<br>
       <strong>Fecha de Emisión:</strong> ${fechaFormat}</p>`;
 
     if (mensajePersonalizado && mensajePersonalizado.trim() !== "") {
       html += `<div style="background-color:#e7f1ff; border-left:4px solid #0d6efd; padding:12px; margin-bottom:20px; font-size:13px;">
-        <strong>Aviso del Departamento de Calidad:</strong><br>${mensajePersonalizado.replace(/\n/g, "<br>")}</div>`;
+        <strong>Aviso del Departamento de Calidad:</strong><br>${escaparHtml(mensajePersonalizado).replace(/\n/g, "<br>")}</div>`;
     }
 
     html += `<p style="font-size:13px;">Estimado(a) Jefe(a) de Servicio:</p>
@@ -337,14 +419,14 @@ router.post("/enviar-reporte-jefatura", async (req, res) => {
 
       const txtToken =
         m.tokenAcceso !== "SIN_TOKEN"
-          ? `<span style="font-family:monospace; font-weight:bold; color:#0d6efd; font-size:14px;">${m.tokenAcceso}</span>`
+          ? `<span style="font-family:monospace; font-weight:bold; color:#0d6efd; font-size:14px;">${escaparHtml(m.tokenAcceso)}</span>`
           : `<span style="color:#999; font-style:italic;">Sin Token Activo</span>`;
 
       html += `<tr>
-        <td style="padding:8px; border:1px solid #ccc; text-align:center;"><strong>${m.folio}</strong></td>
-        <td style="padding:8px; border:1px solid #ccc;">${m.nombreCompleto}</td>
-        <td style="padding:8px; border:1px solid #ccc; text-align:center;">${m.relacion}</td>
-        <td style="padding:8px; border:1px solid #ccc; text-align:center; font-weight:bold; color:${colorBadge};">${m.estatusOperativo}</td>
+        <td style="padding:8px; border:1px solid #ccc; text-align:center;"><strong>${escaparHtml(m.folio)}</strong></td>
+        <td style="padding:8px; border:1px solid #ccc;">${escaparHtml(m.nombreCompleto)}</td>
+        <td style="padding:8px; border:1px solid #ccc; text-align:center;">${escaparHtml(m.relacion)}</td>
+        <td style="padding:8px; border:1px solid #ccc; text-align:center; font-weight:bold; color:${colorBadge};">${escaparHtml(m.estatusOperativo)}</td>
         <td style="padding:8px; border:1px solid #ccc; text-align:center;">${txtToken}</td>
       </tr>`;
     });
@@ -360,7 +442,8 @@ router.post("/enviar-reporte-jefatura", async (req, res) => {
     await enviarCorreoInstitucional(correoDestino, asunto, html, { envolverPlantilla: false });
     res.json({ exito: true, mensaje: "Informe oficial enviado correctamente." });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[portal] POST /enviar-reporte-jefatura:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 

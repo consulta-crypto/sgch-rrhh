@@ -70,7 +70,20 @@
     </div>
   </header>
 
-  <div class="container">
+  <div class="container hidden" id="loginPanel">
+    <div class="card" style="max-width:360px; margin:40px auto;">
+      <h2>Iniciar sesión</h2>
+      <p class="muted">Usa tu cuenta del módulo de Evaluación del Desempeño (SUPER_ADMIN o CONSULTA_RRHH).</p>
+      <form onsubmit="iniciarSesion(event)">
+        <input id="loginUser" type="text" autocomplete="username" placeholder="Usuario" style="width:100%; box-sizing:border-box; margin-bottom:8px;" required />
+        <input id="loginPass" type="password" autocomplete="current-password" placeholder="Contraseña" style="width:100%; box-sizing:border-box; margin-bottom:8px;" required />
+        <button type="submit">Entrar</button>
+        <div id="loginError" class="muted" style="margin-top:8px; color:#b91c1c;"></div>
+      </form>
+    </div>
+  </div>
+
+  <div class="container hidden" id="appPanel">
     <section id="tab-expediente">
       <div class="card">
         <h2>Buscar Expediente</h2>
@@ -111,6 +124,65 @@
 
   <script>
     const hostIP = window.location.hostname || 'localhost';
+    const TOKEN_KEY = 'portal_sgc_token';
+    const ROL_KEY = 'portal_sgc_rol';
+    const puedeEditar = () => sessionStorage.getItem(ROL_KEY) === 'SUPER_ADMIN';
+
+    function mostrarLogin(msg) {
+      sessionStorage.removeItem(TOKEN_KEY);
+      sessionStorage.removeItem(ROL_KEY);
+      document.getElementById('appPanel').classList.add('hidden');
+      document.getElementById('loginPanel').classList.remove('hidden');
+      document.getElementById('statusBar').textContent = 'Sesión requerida';
+      document.getElementById('loginError').textContent = msg || '';
+    }
+
+    // Todas las llamadas a /api llevan el JWT; un 401/403 devuelve al login.
+    async function api(url, opts = {}) {
+      const token = sessionStorage.getItem(TOKEN_KEY);
+      if (!token) { mostrarLogin(); throw new Error('Sesión requerida'); }
+      const headers = { ...(opts.headers || {}), Authorization: `Bearer ${token}` };
+      const r = await fetch(url, { ...opts, headers });
+      if (r.status === 401 || r.status === 403) {
+        const d = await r.clone().json().catch(() => ({}));
+        // 403 por falta de permiso de escritura: la sesión sigue válida, no se cierra.
+        if (r.status === 403 && d.codigo === 'SIN_PERMISO_ESCRITURA') return r;
+        mostrarLogin(d.error || 'Sesión expirada');
+        throw new Error(d.error || 'Sesión requerida');
+      }
+      return r;
+    }
+
+    async function iniciarSesion(ev) {
+      ev.preventDefault();
+      const errBox = document.getElementById('loginError');
+      errBox.textContent = '';
+      try {
+        const r = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: document.getElementById('loginUser').value.trim(),
+            password: document.getElementById('loginPass').value,
+          }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.token) { errBox.textContent = d.error || 'No se pudo iniciar sesión'; return; }
+        sessionStorage.setItem(TOKEN_KEY, d.token);
+        sessionStorage.setItem(ROL_KEY, (d.usuario && d.usuario.rol) || '');
+        document.getElementById('loginPass').value = '';
+        arrancarApp();
+      } catch (e) {
+        errBox.textContent = 'Error de conexión';
+      }
+    }
+
+    function arrancarApp() {
+      document.getElementById('loginPanel').classList.add('hidden');
+      document.getElementById('appPanel').classList.remove('hidden');
+      cargarSalud();
+      cargarAreas();
+    }
     function cambiarTab(tab) {
       document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
       document.getElementById('tab-expediente').classList.toggle('hidden', tab !== 'expediente');
@@ -123,11 +195,11 @@
 
     async function cargarSalud() {
       try {
-        const r = await fetch('/api/health');
+        const r = await api('/api/health');
         const d = await r.json();
         if (d.status === 'ok') {
           document.getElementById('statusBar').textContent =
-            `BD: ${d.db.base_datos} · Rol: ${d.db.usuario_bd} · Plantilla: ${d.db.total_empleados} · Evaluaciones: ${d.db.total_evaluaciones} · PMID: ${d.db.total_pmid}`;
+            `BD: ${d.db.base_datos} · Plantilla: ${d.db.total_empleados} · Evaluaciones: ${d.db.total_evaluaciones} · PMID: ${d.db.total_pmid}`;
           renderModulos(d.modulos_en_bd || {});
         }
       } catch (e) {
@@ -137,7 +209,7 @@
 
     async function cargarAreas() {
       try {
-        const r = await fetch('/api/areas');
+        const r = await api('/api/areas');
         const d = await r.json();
         if (!d.ok) return;
         const sel = document.getElementById('areaSelect');
@@ -189,7 +261,7 @@
       }
 
       const url = `/api/expediente/buscar?q=${encodeURIComponent(q)}&codigo_area=${encodeURIComponent(codigoArea)}`;
-      const r = await fetch(url);
+      const r = await api(url);
       const d = await r.json();
 
       if (!d.ok || !d.resultados.length) {
@@ -212,7 +284,7 @@
     }
 
     async function cargarExpediente(id) {
-      const r = await fetch(`/api/expediente/${encodeURIComponent(id)}`);
+      const r = await api(`/api/expediente/${encodeURIComponent(id)}`);
       const d = await r.json();
       if (!d.ok) {
         alert(d.error || 'No se pudo cargar el expediente');
@@ -241,10 +313,10 @@
             <div class="kv"><b>Puesto / DP:</b> ${esc(emp.codigo_dp || 'Sin DP')} — ${esc(emp.titulo_puesto || emp.dp_titulo_original || 'N/D')}</div>
             <div class="kv"><b>Exclusión evaluación:</b> ${emp.excluido_evaluacion || emp.exclusion_manual ? `<span class="badge warn">Sí (${esc(emp.tipo_exclusion || emp.motivo_exclusion || 'Excluido')})</span>` : '<span class="badge ok">No</span>'}</div>
             <div class="kv"><b>Ubicación física expediente:</b> <span id="ubActual">${esc(emp.ubicacion_expediente || 'Sin registrar')}</span></div>
-            <div class="inline-edit">
-              <input id="ubInput" type="text" value="${esc(emp.ubicacion_expediente || '')}" placeholder="Ej. Archivero 3, Cajón B, Carpeta 12" />
+            ${puedeEditar() ? `<div class="inline-edit">
+              <input id="ubInput" type="text" maxlength="200" value="${esc(emp.ubicacion_expediente || '')}" placeholder="Ej. Archivero 3, Cajón B, Carpeta 12" />
               <button onclick="guardarUbicacion('${esc(emp.id_empleado)}')">Guardar ubicación</button>
-            </div>
+            </div>` : '<div class="muted">Solo lectura (la edición requiere rol SUPER_ADMIN).</div>'}
           </div>
         </div>
       `;
@@ -322,10 +394,10 @@
 
     async function guardarUbicacion(idEmpleado) {
       const ubicacion = document.getElementById('ubInput').value;
-      const r = await fetch(`/api/expediente/${encodeURIComponent(idEmpleado)}/ubicacion`, {
+      const r = await api(`/api/expediente/${encodeURIComponent(idEmpleado)}/ubicacion`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ubicacion_expediente: ubicacion, usuario: 'SGC_PORTAL' }),
+        body: JSON.stringify({ ubicacion_expediente: ubicacion }),
       });
       const d = await r.json();
       if (!d.ok) {
@@ -335,8 +407,7 @@
       cargarExpediente(idEmpleado);
     }
 
-    cargarSalud();
-    cargarAreas();
+    if (sessionStorage.getItem(TOKEN_KEY)) arrancarApp(); else mostrarLogin();
   </script>
 </body>
 </html>

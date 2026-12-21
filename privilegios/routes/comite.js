@@ -7,6 +7,12 @@ const {
   registrarCambioExpediente,
   registrarHistorialVigencia,
 } = require("../db");
+const { operadorDe } = require("../lib/autorizacion");
+const { escaparHtml } = require("../lib/html");
+const { validarCuerpo, LIMITES } = require("../lib/validacion");
+
+const R_FECHA = (etiqueta, requerido = false) => ({ tipo: "fechaFlexible", etiqueta, requerido });
+const R_FOLIO = { etiqueta: "Folio", max: 50 };
 
 // ============================================================================
 // UTILIDADES DE FECHAS (Soporta DD/MM/YYYY y YYYY-MM-DD indistintamente)
@@ -58,13 +64,15 @@ router.get("/sesiones", async (req, res) => {
     }));
     res.json({ exito: true, sesiones });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: "Error DB: " + err.message, sesiones: [] });
+    console.error("[comite] GET /sesiones:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor.", sesiones: [] });
   }
 });
 
-router.post("/sesiones", async (req, res) => {
+router.post("/sesiones", validarCuerpo({ fecha: R_FECHA("Fecha de la sesión", true) }), async (req, res) => {
   try {
-    const { fecha, usuarioOperador } = req.body;
+    const { fecha } = req.body;
+    const usuarioOperador = operadorDe(req);
     const fechaISO = aYYYYMMDD(fecha);
     const fechaDDMM = aDDMMYYYY(fecha);
     if (!fechaISO) return res.json({ exito: false, mensaje: "Fecha inválida." });
@@ -91,19 +99,25 @@ router.post("/sesiones", async (req, res) => {
     await registrarEventoAuditoria(
       "CREAR_SESION_COMITE",
       usuarioOperador || "COMITE",
-      `Sesión aperturada: ${idGenerado} (${fechaDDMM})`
+      `Sesión aperturada: ${idGenerado} (${fechaDDMM})`,
+      req
     );
 
     res.json({ exito: true, idSesion: idGenerado, fecha: fechaDDMM, mensaje: "La agenda para la sesión fue creada exitosamente." });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[comite] POST /sesiones:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
-router.post("/reprogramar", async (req, res) => {
+router.post("/reprogramar", validarCuerpo({
+  fechaOriginal: R_FECHA("Fecha original", true),
+  fechaNueva: R_FECHA("Fecha nueva", true),
+}), async (req, res) => {
   const client = await pool.connect();
   try {
-    const { fechaOriginal, fechaNueva, usuarioOperador } = req.body;
+    const { fechaOriginal, fechaNueva } = req.body;
+    const usuarioOperador = operadorDe(req);
     const origDDMM = aDDMMYYYY(fechaOriginal);
     const origISO = aYYYYMMDD(fechaOriginal);
     const nuevaDDMM = aDDMMYYYY(fechaNueva);
@@ -122,22 +136,25 @@ router.post("/reprogramar", async (req, res) => {
     await registrarEventoAuditoria(
       "REPROGRAMAR_COMITE",
       usuarioOperador || "COMITE",
-      `Sesión reprogramada de ${origDDMM} a ${nuevaDDMM}`
+      `Sesión reprogramada de ${origDDMM} a ${nuevaDDMM}`,
+      req
     );
 
     res.json({ exito: true, mensaje: "Sesión reprogramada correctamente." });
   } catch (err) {
     await client.query("ROLLBACK");
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[comite] POST /reprogramar:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   } finally {
     client.release();
   }
 });
 
-router.post("/cancelar", async (req, res) => {
+router.post("/cancelar", validarCuerpo({ fechaSesion: R_FECHA("Fecha de la sesión", true) }), async (req, res) => {
   const client = await pool.connect();
   try {
-    const { fechaSesion, usuarioOperador } = req.body;
+    const { fechaSesion } = req.body;
+    const usuarioOperador = operadorDe(req);
     const fDDMM = aDDMMYYYY(fechaSesion);
     const fISO = aYYYYMMDD(fechaSesion);
 
@@ -152,11 +169,12 @@ router.post("/cancelar", async (req, res) => {
     );
     await client.query("COMMIT");
 
-    await registrarEventoAuditoria("CANCELAR_COMITE", usuarioOperador || "COMITE", `Sesión cancelada: ${fDDMM}`);
+    await registrarEventoAuditoria("CANCELAR_COMITE", usuarioOperador || "COMITE", `Sesión cancelada: ${fDDMM}`, req);
     res.json({ exito: true, mensaje: "Sesión cancelada y expedientes liberados." });
   } catch (err) {
     await client.query("ROLLBACK");
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[comite] POST /cancelar:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   } finally {
     client.release();
   }
@@ -304,19 +322,23 @@ router.get("/agenda", async (req, res) => {
     const data = await construirAgendaSesion(fechaSesion);
     res.json(data);
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[comite] GET /agenda:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
 // ============================================================================
 // 3. PROGRAMAR / RETIRAR MÉDICOS Y CASOS ESPECIALES
 // ============================================================================
-router.post("/programar", async (req, res) => {
+router.post("/programar", validarCuerpo({
+  folio: { ...R_FOLIO, requerido: true },
+  fechaSesion: R_FECHA("Fecha de la sesión", true),
+}), async (req, res) => {
   try {
-    const { folio, fechaSesion, usuarioEjecuta } = req.body;
+    const { folio, fechaSesion } = req.body;
     const folClean = String(folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
     const fDDMM = aDDMMYYYY(fechaSesion);
-    const operador = usuarioEjecuta || "SISTEMA";
+    const operador = operadorDe(req);
 
     if (!folClean || !fDDMM) return res.json({ exito: false, mensaje: "Folio y fecha obligatorios." });
 
@@ -325,14 +347,15 @@ router.post("/programar", async (req, res) => {
       [fDDMM, folClean]
     );
 
-    await registrarEventoAuditoria("PROGRAMAR_COMITE", operador, `Folio #${folClean} programado para sesión ${fDDMM}`);
+    await registrarEventoAuditoria("PROGRAMAR_COMITE", operador, `Folio #${folClean} programado para sesión ${fDDMM}`, req);
     res.json({ exito: true, fechaSesion: fDDMM, mensaje: "Médico programado exitosamente." });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[comite] POST /programar:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
-router.post("/quitar-medico", async (req, res) => {
+router.post("/quitar-medico", validarCuerpo({ folio: { ...R_FOLIO, requerido: true } }), async (req, res) => {
   try {
     const folClean = String(req.body.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
     await pool.query(
@@ -341,11 +364,14 @@ router.post("/quitar-medico", async (req, res) => {
     );
     res.json({ exito: true, mensaje: "Médico retirado de la sesión." });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[comite] POST /quitar-medico:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
-router.post("/quitar-multiples", async (req, res) => {
+router.post("/quitar-multiples", validarCuerpo({
+  folios: { tipo: "lista", etiqueta: "Folios", maxElementos: 500, maxElemento: 50 },
+}), async (req, res) => {
   try {
     const folios = Array.isArray(req.body.folios) ? req.body.folios : [];
     if (folios.length === 0) return res.json({ exito: false, mensaje: "No se seleccionó ningún médico." });
@@ -357,11 +383,15 @@ router.post("/quitar-multiples", async (req, res) => {
     );
     res.json({ exito: true, mensaje: `${limpios.length} médicos retirados de la sesión.` });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[comite] POST /quitar-multiples:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
-router.post("/caso-especial", async (req, res) => {
+router.post("/caso-especial", validarCuerpo({
+  folio: { ...R_FOLIO, requerido: true },
+  notaEspecial: { etiqueta: "Nota del caso especial", max: LIMITES.motivo },
+}), async (req, res) => {
   try {
     const { folio, notaEspecial, marcar } = req.body;
     const folClean = String(folio || "").trim().toUpperCase();
@@ -378,7 +408,8 @@ router.post("/caso-especial", async (req, res) => {
     await pool.query("UPDATE medicos SET observaciones = $1 WHERE UPPER(TRIM(folio)) = $2", [obsLimpia, folClean]);
     res.json({ exito: true, mensaje: marcar ? "Expediente marcado como Caso Especial." : "Etiqueta especial removida." });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[comite] POST /caso-especial:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -405,17 +436,27 @@ router.get("/procedimientos/:folio", async (req, res) => {
 
     res.json({ exito: true, procedimientos });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message, procedimientos: [] });
+    console.error("[comite] GET /procedimientos/:folio:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor.", procedimientos: [] });
   }
 });
 
-router.post("/dictamen", async (req, res) => {
+// Cada dictamen es { codigo, estatus, motivo }: el motivo de denegación queda acotado por el tamaño
+// serializado del elemento (LIMITES.motivo + margen para código y estatus).
+router.post("/dictamen", validarCuerpo({
+  folio: R_FOLIO,
+  folioMedico: R_FOLIO,
+  fechaSesion: R_FECHA("Fecha de la sesión"),
+  fechaInicio: R_FECHA("Inicio de vigencia"),
+  fechaFin: R_FECHA("Fin de vigencia"),
+  dictamenes: { tipo: "lista", etiqueta: "Dictámenes", maxElementos: 2000, maxElemento: LIMITES.motivo + 300, objetos: true },
+}, { maxTextoLibre: LIMITES.comentario }), async (req, res) => {
   const client = await pool.connect();
   try {
     const p = req.body;
     const folTarget = String(p.folio || p.folioMedico || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
     const dictamenes = Array.isArray(p.dictamenes) ? p.dictamenes : [];
-    const operador = p.usuario || p.usuarioOperador || "COMITE";
+    const operador = operadorDe(req);
     const fechaSesion = p.fechaSesion ? aDDMMYYYY(p.fechaSesion) : null;
     const fechaSesionISO = p.fechaSesion ? aYYYYMMDD(p.fechaSesion) : null;
     const fechaIniISO = aYYYYMMDD(p.fechaInicio);
@@ -483,7 +524,8 @@ router.post("/dictamen", async (req, res) => {
     });
   } catch (err) {
     await client.query("ROLLBACK");
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[comite] POST /dictamen:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   } finally {
     client.release();
   }
@@ -502,7 +544,8 @@ router.get("/orden-dia", async (req, res) => {
 
     const generarTabla = (titulo, lista) => {
       if (!lista || lista.length === 0) return "";
-      let t = `<div class="sec-title">${titulo} (${lista.length} especialistas)</div>`;
+      const e = escaparHtml;
+      let t = `<div class="sec-title">${e(titulo)} (${lista.length} especialistas)</div>`;
       t += `<table><thead><tr>
         <th style="width:7%; text-align:center;">FOLIO</th>
         <th style="width:23%">NOMBRE DE ESPECIALISTA</th>
@@ -513,13 +556,13 @@ router.get("/orden-dia", async (req, res) => {
       lista.forEach((m) => {
         const esEsp = m.observaciones.includes("CASO ESPECIAL");
         const nota = esEsp ? (m.observaciones.match(/\[⭐\s*CASO ESPECIAL:(.*?)\]/) || [])[1] || "" : "";
-        const tag = esEsp ? `<br><span class="badge-es">★ ${nota}</span>` : "";
+        const tag = esEsp ? `<br><span class="badge-es">★ ${e(nota)}</span>` : "";
         t += `<tr>
-          <td style="text-align:center;"><strong>${m.folio}</strong></td>
-          <td><strong>${m.nombreCompleto}</strong>${tag}</td>
-          <td>${m.dpmListText || "N/A"}</td>
-          <td>${m.depListText || ""}</td>
-          <td>${m.especialidadSolicitada || "N/A"}</td>
+          <td style="text-align:center;"><strong>${e(m.folio)}</strong></td>
+          <td><strong>${e(m.nombreCompleto)}</strong>${tag}</td>
+          <td>${e(m.dpmListText || "N/A")}</td>
+          <td>${e(m.depListText || "")}</td>
+          <td>${e(m.especialidadSolicitada || "N/A")}</td>
         </tr>`;
       });
       t += "</tbody></table>";
@@ -527,7 +570,7 @@ router.get("/orden-dia", async (req, res) => {
     };
 
     const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
-      <title>Orden del Día - Sesión ${data.fechaSesion}</title>
+      <title>Orden del Día - Sesión ${escaparHtml(data.fechaSesion)}</title>
       <style>
         body { font-family: Helvetica, Arial, sans-serif; font-size: 11px; color: #000; margin: 20px; }
         h2 { color: #0d6efd; margin: 0 0 4px 0; }
@@ -543,7 +586,7 @@ router.get("/orden-dia", async (req, res) => {
         <button onclick="window.print()" style="padding: 8px 16px; background: #0d6efd; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-weight: bold;">🖨️ Imprimir / Guardar PDF</button>
       </div>
       <h2>Comité de Credenciales y Privilegios</h2>
-      <h3>Orden del Día — Sesión Programada: ${data.fechaSesion}</h3>
+      <h3>Orden del Día — Sesión Programada: ${escaparHtml(data.fechaSesion)}</h3>
       <div style="border-bottom: 2px solid #000; margin-bottom: 15px;"></div>
       ${generarTabla("1. Cuerpo Médico (Internos) — Nuevo Ingreso", L.intNuevos)}
       ${generarTabla("2. Especialistas Externos — Nuevo Ingreso", L.extNuevos)}
@@ -555,7 +598,8 @@ router.get("/orden-dia", async (req, res) => {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.send(html);
   } catch (err) {
-    res.status(500).send("Error generando Orden del Día: " + err.message);
+    console.error("[comite] GET /orden-dia:", err);
+    res.status(500).send("Error generando Orden del Día.");
   }
 });
 

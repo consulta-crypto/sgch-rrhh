@@ -1,9 +1,71 @@
 const fs = require("fs");
 const path = require("path");
 const { enviarCorreoInstitucional } = require("../mailer");
+const { escaparHtml } = require("../lib/html");
 const express = require("express");
 const router = express.Router();
-const { pool, registrarCambioExpediente } = require("../db");
+const { pool, registrarCambioExpediente, registrarEventoAuditoria: registrarEventoAcceso } = require("../db");
+const { validarCuerpo, LIMITES } = require("../lib/validacion");
+const {
+  ErrorSubida,
+  validarFolio,
+  validarSubcarpeta,
+  sanitizarNombreBase,
+  rutaDentroDeExpedientes,
+  decodificarArchivo,
+  responderErrorSubida,
+} = require("../lib/subidas");
+
+const crypto = require("crypto");
+const { exigirPermiso, operadorDe, rolDeSesion, denegar } = require("../lib/autorizacion");
+
+// Permisos por grupo de rutas (ver lib/autorizacion.js). Las lecturas generales del padrón solo exigen
+// sesión y se filtran por área para roles DEP-*; las escrituras exigen módulo y rechazan solo lectura.
+const permEscrituraExpedientes = exigirPermiso("expedientes", { escritura: true });
+const permAuditoria = exigirPermiso("auditoria");
+const permAuditoriaEscritura = exigirPermiso("auditoria", { escritura: true });
+const permLecturaExpedientes = exigirPermiso("expedientesLectura");
+
+// Roles departamentales (DEP-xxx / DEP_xxx) solo ven médicos de su área; el resto, todo el padrón.
+const esRolDepartamental = (rol) => /^DEP[-_]/.test(String(rol || "").toUpperCase());
+function filaEnAreaDeRol(row, rol) {
+  const area = String(rol || "").toUpperCase();
+  const areaNorm = area.replace("_", "-");
+  const codDepRaw = String(row.area_priv || row.dpm_esp || "").toUpperCase().trim();
+  const rowText = Object.values(row).join(" ").toUpperCase();
+  return codDepRaw.includes(area) || codDepRaw.includes(areaNorm) || rowText.includes(areaNorm);
+}
+async function folioVisibleParaSesion(req, folio) {
+  const rol = rolDeSesion(req);
+  if (!esRolDepartamental(rol)) return true;
+  const r = await pool.query("SELECT * FROM medicos WHERE UPPER(TRIM(folio)) = $1 LIMIT 1", [String(folio || "").trim().toUpperCase()]);
+  return r.rows.length > 0 && filaEnAreaDeRol(r.rows[0], rol);
+}
+function responderFueraDeArea(res, req) {
+  return denegar(req, res, "Expediente fuera del área del rol", "Acceso denegado: el expediente no pertenece a su área.");
+}
+
+// Subidas de archivos al expediente: cada una (y cada rechazo 400/413) queda en bitacora_accesos con
+// el operador de la sesión y req.ip. Las descargas/listados se registran en index.js.
+function registrarSubida(req, folio, documentos, destino) {
+  return registrarEventoAcceso(
+    "SUBIDA_ARCHIVO",
+    operadorDe(req),
+    `Folio: ${folio} | Documento(s): ${[].concat(documentos).join(", ")}${destino ? ` | Destino: ${destino}` : ""}`,
+    req
+  );
+}
+function responderErrorSubidaRegistrada(req, res, err, contexto) {
+  if (!(err instanceof ErrorSubida)) return false;
+  registrarEventoAcceso("SUBIDA_RECHAZADA", operadorDe(req), `${contexto} | HTTP ${err.status}: ${err.message}`, req);
+  return responderErrorSubida(res, err);
+}
+
+// Respuesta 500 genérica: el detalle real solo queda en el log del servidor.
+function responderError500(res, contexto, err, extra = {}) {
+  console.error(`[medicos] ${contexto}:`, err);
+  return res.status(500).json({ exito: false, mensaje: "Error interno del servidor.", ...extra });
+}
 
 async function registrarEventoAuditoria(tipoEvento, usuario, detalle) {
   try {
@@ -63,7 +125,7 @@ function construirMapaDocsLocales(folioStr) {
   return docs;
 }
 
-router.get("/inventario/auditoria", async (req, res) => {
+router.get("/inventario/auditoria", permAuditoria, async (req, res) => {
   try {
     const result = await pool.query("SELECT * FROM medicos");
     const expedientes = [];
@@ -110,7 +172,7 @@ router.get("/inventario/auditoria", async (req, res) => {
     res.json({ exito: true, expedientes });
   } catch (error) {
     console.error("Error en Inventario SQL:", error.message);
-    res.status(500).json({ exito: false, mensaje: error.message });
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -293,8 +355,9 @@ res.json([{ folio: "ERR-03", nombreCompleto: "Sesión no válida o expirada." }]
     const hoy = new Date();
     hoy.setHours(0, 0, 0, 0);
 
-    const rolesGlobales = ["TOTAL", "TODAS", "", "SUPER_ADMIN", "ADMIN", "COMITE", "ANALISTA", "CONSULTA_PRO", "CONSULTA"];
-    const aplicarFiltroArea = !rolesGlobales.includes(areaPermitida);
+    // Solo los roles departamentales (DEP-xxx) se limitan a su área; los roles del catálogo
+    // (SUPER_ADMIN, ADMINISTRADOR, ANALISTA, CONSULTA, ...) ven el padrón completo.
+    const aplicarFiltroArea = esRolDepartamental(areaPermitida);
 
     const dicDpmTitulos = {};
     try {
@@ -321,13 +384,7 @@ res.json([{ folio: "ERR-03", nombreCompleto: "Sesión no válida o expirada." }]
 
       const codDepRaw = String(row.area_priv || row.dpm_esp || "").toUpperCase().trim();
 
-      if (aplicarFiltroArea) {
-        const rowText = Object.values(row).join(" ").toUpperCase();
-        const areaNorm = areaPermitida.replace("_", "-");
-        if (!codDepRaw.includes(areaPermitida) && !codDepRaw.includes(areaNorm) && !rowText.includes(areaNorm)) {
-          return;
-        }
-      }
+      if (aplicarFiltroArea && !filaEnAreaDeRol(row, areaPermitida)) return;
 
       const nombreCompleto = `${row.nombre || ""} ${row.a_paterno || ""} ${row.a_materno || ""}`
         .replace(/\s+/g, " ")
@@ -518,7 +575,8 @@ res.json([{ folio: "ERR-03", nombreCompleto: "Sesión no válida o expirada." }]
 
     res.json(medicosValidos);
   } catch (error) {
-    res.status(500).json([{ folio: "ERR-CODIGO", nombreCompleto: "Fallo interno: " + error.message }]);
+    console.error("[medicos] POST /directorio:", error);
+    res.status(500).json([{ folio: "ERR-CODIGO", nombreCompleto: "Fallo interno del servidor." }]);
   }
 });
 
@@ -528,6 +586,7 @@ res.json([{ folio: "ERR-03", nombreCompleto: "Sesión no válida o expirada." }]
 router.get("/:folio/privilegios", async (req, res) => {
   try {
     const folClean = String(req.params.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
+    if (!(await folioVisibleParaSesion(req, folClean))) return responderFueraDeArea(res, req);
     const result = await pool.query("SELECT * FROM registro_privilegios WHERE UPPER(TRIM(folio)) = $1", [folClean]);
 
     const privilegios = result.rows.map((row) => ({
@@ -541,7 +600,8 @@ router.get("/:folio/privilegios", async (req, res) => {
 
     res.json({ exito: true, datos: privilegios, privilegios });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message, datos: [], privilegios: [] });
+    console.error("[medicos] GET /:folio/privilegios:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor.", datos: [], privilegios: [] });
   }
 });
 
@@ -565,18 +625,21 @@ router.get("/catalogo/completo", async (req, res) => {
 
     res.json({ exito: true, procedimientos });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message, procedimientos: [] });
+    console.error("[medicos] GET /catalogo/completo:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor.", procedimientos: [] });
   }
 });
 
 // ============================================================================
 // 3. AGREGAR COMENTARIO / NOTA INTERNA AL EXPEDIENTE
 // ============================================================================
-router.post("/:folio/comentarios", async (req, res) => {
+router.post("/:folio/comentarios", permEscrituraExpedientes, validarCuerpo({
+  comentario: { etiqueta: "Comentario", max: LIMITES.comentario },
+}), async (req, res) => {
   try {
     const folClean = String(req.params.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
     const nuevoComentario = String(req.body.comentario || "").trim();
-    const usuarioOperador = String(req.body.usuarioOperador || "SISTEMA").trim();
+    const usuarioOperador = operadorDe(req);
 
     if (!nuevoComentario) return res.json({ exito: false, mensaje: "El comentario no puede estar vacío." });
 
@@ -594,19 +657,23 @@ router.post("/:folio/comentarios", async (req, res) => {
 
     res.json({ exito: true, comentariosActuales: obsFinal });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[medicos] POST /:folio/comentarios:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
 // ============================================================================
 // 4. ACTUALIZAR UBICACIÓN FÍSICA / PRÉSTAMO DE EXPEDIENTE
 // ============================================================================
-router.post("/:folio/ubicacion", async (req, res) => {
+router.post("/:folio/ubicacion", permEscrituraExpedientes, validarCuerpo({
+  ubicacion: { etiqueta: "Ubicación", max: LIMITES.corto },
+  notas: { etiqueta: "Notas", max: LIMITES.motivo },
+}), async (req, res) => {
   try {
     const folClean = String(req.params.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
     const nuevaUbicacion = String(req.body.ubicacion || "ARCHIVO DE RH").trim().toUpperCase();
     const notas = String(req.body.notas || "").trim();
-    const usuarioOperador = String(req.body.usuarioOperador || "SISTEMA").trim();
+    const usuarioOperador = operadorDe(req);
 
     await pool.query("UPDATE medicos SET ub = $1 WHERE UPPER(TRIM(folio)) = $2", [nuevaUbicacion, folClean]);
     const detalle = notas ? `UBICACIÓN: ${nuevaUbicacion} | NOTA: ${notas}` : `EXPEDIENTE MOVIDO A: ${nuevaUbicacion}`;
@@ -614,18 +681,25 @@ router.post("/:folio/ubicacion", async (req, res) => {
 
     res.json({ exito: true, mensaje: `Ubicación actualizada a ${nuevaUbicacion}` });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[medicos] POST /:folio/ubicacion:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
 // ============================================================================
 // 5. RENOVACIÓN EXPRESS DE CERTIFICADO DE ESPECIALIDAD + CORREO AUTOMÁTICO
 // ============================================================================
-router.post("/:folio/renovar-certificado", async (req, res) => {
+router.post("/:folio/renovar-certificado", permEscrituraExpedientes, validarCuerpo({
+  titCons: { etiqueta: "Consejo certificador", max: LIMITES.texto },
+  titCert: { etiqueta: "Título del certificado", max: LIMITES.texto },
+  folioCert: { etiqueta: "Folio del certificado", max: LIMITES.texto },
+  inicio: { etiqueta: "Inicio de vigencia", max: LIMITES.texto },
+  fin: { etiqueta: "Fin de vigencia", max: LIMITES.texto },
+}), async (req, res) => {
   try {
-    const folClean = String(req.params.folio || "").toUpperCase().trim();
-    const { titCons, titCert, folioCert, inicio, fin, archivoB64, usuarioOperador } = req.body;
-    const operador = usuarioOperador || "SISTEMA";
+    const folClean = validarFolio(req.params.folio);
+    const { titCons, titCert, folioCert, inicio, fin, archivoB64 } = req.body;
+    const operador = operadorDe(req);
 
     const medRes = await pool.query("SELECT * FROM medicos WHERE UPPER(TRIM(folio)) = $1 LIMIT 1", [folClean]);
     if (medRes.rows.length === 0) return res.json({ exito: false, mensaje: "Folio no encontrado en BD." });
@@ -639,6 +713,7 @@ router.post("/:folio/renovar-certificado", async (req, res) => {
     if (archivoB64 && (archivoB64.base64 || archivoB64.data)) {
       const guardado = guardarArchivoLocal(folClean, nombreMed, "01_ENTRADA", "RENOVACION CERTIFICADO VFO", archivoB64);
       if (guardado) {
+        await registrarSubida(req, folClean, "RENOVACION CERTIFICADO VFO", guardado.fileUrl);
         urlCertGuardado = guardado.fileUrl;
         if (!urlFolder) urlFolder = guardado.folderUrl;
       }
@@ -676,12 +751,12 @@ router.post("/:folio/renovar-certificado", async (req, res) => {
         const asuntoConfirmacion = "Confirmación de Actualización de Certificado - Hospital Universitario";
         const htmlConfirmacion = `
           <h3 style="color: #198754; margin-top: 0;">Actualización Exitosa</h3>
-          <p>Estimado(a) Dr(a). <strong>${nombreMed}</strong>,</p>
+          <p>Estimado(a) Dr(a). <strong>${escaparHtml(nombreMed)}</strong>,</p>
           <p>Le informamos que su Certificado de Especialidad ha sido actualizado correctamente en nuestro sistema institucional.</p>
           <div style="background-color: #f8f9fa; border-left: 4px solid #198754; padding: 15px; margin: 20px 0;">
             <strong style="color: #198754;">Nuevas fechas de vigencia registradas:</strong><br>
-            Inicio: <strong>${inicioClean || "N/A"}</strong><br>
-            Vencimiento: <strong>${finClean || "N/A"}</strong>
+            Inicio: <strong>${escaparHtml(inicioClean || "N/A")}</strong><br>
+            Vencimiento: <strong>${escaparHtml(finClean || "N/A")}</strong>
           </div>
           <div style="background-color: #fff3cd; border-left: 4px solid #ffc107; padding: 15px; margin: 20px 0; color: #664d03;">
             <strong>Recordatorio Importante:</strong><br>
@@ -697,18 +772,22 @@ router.post("/:folio/renovar-certificado", async (req, res) => {
 
     res.json({ exito: true, mensaje: "Vigencias de especialidad actualizadas correctamente." });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: "Error al renovar: " + err.message });
+    if (responderErrorSubidaRegistrada(req, res, err, "renovar-certificado")) return;
+    responderError500(res, "renovar-certificado", err);
   }
 });
 
 // ============================================================================
 // 6. ENVIAR RECORDATORIO INDIVIDUAL DE VENCIMIENTO DE CERTIFICADO
 // ============================================================================
-router.post("/:folio/recordatorio-certificado", async (req, res) => {
+router.post("/:folio/recordatorio-certificado", permEscrituraExpedientes, validarCuerpo({
+  correo: { tipo: "correo", etiqueta: "Correo del médico" },
+  nombre: { etiqueta: "Nombre", max: 150 },
+}), async (req, res) => {
   try {
     const folClean = String(req.params.folio || "").toUpperCase().trim();
-    const { correo, nombre, usuarioOperador } = req.body;
-    const operador = usuarioOperador || "SISTEMA";
+    const { correo, nombre } = req.body;
+    const operador = operadorDe(req);
 
     if (!correo || !String(correo).includes("@")) {
       return res.json({ exito: false, mensaje: "El médico no tiene un correo válido registrado." });
@@ -739,7 +818,7 @@ router.post("/:folio/recordatorio-certificado", async (req, res) => {
 
     const htmlBody = `
       <div style="border-top: 5px solid ${colorAlerta}; padding-top: 10px;">
-        <p>Estimado(a) Dr(a). <strong>${nombre}</strong>,</p>
+        <p>Estimado(a) Dr(a). <strong>${escaparHtml(nombre)}</strong>,</p>
         <p>${mensajePrincipal}</p>
         <p>Con el propósito de mantener actualizado su expediente médico y dar cumplimiento a la normatividad institucional, le agradecemos enviar su certificación renovada en formato <strong>PDF legible</strong> al correo <strong>calidad.rh.hu@gmail.com</strong>.</p>
         <div style="background-color: #f8f9fa; border-left: 4px solid ${colorAlerta}; padding: 15px; margin: 20px 0;">
@@ -755,17 +834,18 @@ router.post("/:folio/recordatorio-certificado", async (req, res) => {
     const ahoraFmt = new Date().toLocaleString("es-MX", { timeZone: "America/Monterrey", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).replace(",", "");
     res.json({ exito: true, mensaje: "Correo enviado exitosamente a " + correo , fechaEnvio: ahoraFmt, tipoAviso });
   } catch (err) {
-    res.json({ exito: false, mensaje: "Error al enviar correo: " + err.message });
+    console.error("[medicos] POST /:folio/recordatorio-certificado:", err);
+    res.json({ exito: false, mensaje: "No se pudo enviar el correo. Intente de nuevo más tarde." });
   }
 });
 
 // ============================================================================
 // 7. DETALLE DE AUDITORÍA, ACTUALIZACIÓN INTEGRAL / ALTA DIRECTA Y PDFs LOCALES
 // ============================================================================
-router.get("/:folio/auditoria", async (req, res) => {
+router.get("/:folio/auditoria", permAuditoria, async (req, res) => {
   try {
     const folClean = String(req.params.folio || "").replace(/^FOLIO[\s\:\-]*/i, "").trim().toUpperCase();
-    const usuarioOp = String(req.query.usuario || "SISTEMA");
+    const usuarioOp = operadorDe(req);
 
     const result = await pool.query("SELECT * FROM medicos WHERE UPPER(TRIM(folio)) = $1 LIMIT 1", [folClean]);
     if (result.rows.length === 0) {
@@ -818,19 +898,32 @@ router.get("/:folio/auditoria", async (req, res) => {
       },
     });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[medicos] GET /:folio/auditoria:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
-router.post("/auditoria/guardar", async (req, res) => {
+// Campos libres del expediente (nombres, cédulas, folios, fechas en varios formatos, listas de
+// privilegios): reglas para los que tienen formato y tope genérico para el resto.
+const validarDatosExpediente = validarCuerpo({
+  folio: { etiqueta: "Folio", requerido: true, max: 50 },
+  nombre: { etiqueta: "Nombre", max: 150 },
+  curp: { tipo: "curp", etiqueta: "CURP" },
+  correo: { tipo: "correo", etiqueta: "Correo" },
+  telefono: { tipo: "telefono", etiqueta: "Teléfono" },
+  privilegiosSol: { etiqueta: "Privilegios solicitados", max: 20000 },
+  privilegiosAuth: { etiqueta: "Privilegios autorizados", max: 20000 },
+  procedimientos: { tipo: "lista", etiqueta: "Procedimientos", maxElementos: 2000, maxElemento: 2000, objetos: true },
+}, { raiz: "datos", maxTextoLibre: LIMITES.textoLargo });
+
+router.post("/auditoria/guardar", permAuditoriaEscritura, validarDatosExpediente, async (req, res) => {
   const client = await pool.connect();
   try {
     const datos = req.body.datos || req.body;
     const archivosB64 = req.body.archivosB64 || {};
-    const usuarioOperador = req.body.usuarioOperador || datos.usuarioOperador || "SISTEMA";
-    const folioClean = String(datos.folio || "").toUpperCase().trim();
-
-    if (!folioClean) return res.json({ exito: false, mensaje: "Folio obligatorio." });
+    const usuarioOperador = operadorDe(req);
+    if (!String(datos.folio || "").trim()) return res.json({ exito: false, mensaje: "Folio obligatorio." });
+    const folioClean = validarFolio(datos.folio);
 
     const prevRes = await client.query("SELECT * FROM medicos WHERE UPPER(TRIM(folio)) = $1 LIMIT 1", [folioClean]);
     const existeEnBD = prevRes.rows.length > 0;
@@ -863,28 +956,30 @@ router.post("/auditoria/guardar", async (req, res) => {
       { key: "cartaAuthDocs", folder: "01_ENTRADA", titulo: "CARTA DE AUTORIZACION DE DOCUMENTOS", col: null },
     ];
 
+    // Fase 1: validar TODOS los archivos (folio, subcarpeta, tamaño, magic bytes) antes de escribir
+    // ninguno; si uno es inválido se responde 400/413 sin dejar archivos a medias en disco.
+    const tieneContenido = (o) => Boolean(o && (o.base64 || o.data));
+    const planes = [];
     for (const item of mapaDocs) {
-      if (archivosB64[item.key]) {
-        const resFile = guardarArchivoLocal(folioClean, nombreMed, item.folder, item.titulo, archivosB64[item.key]);
-        if (resFile) {
-          urlExpediente = resFile.folderUrl;
-          if (item.col) urlsDocs[item.col] = resFile.fileUrl;
-          archivosSubidosLog.push(item.titulo);
-        }
+      if (tieneContenido(archivosB64[item.key])) {
+        planes.push({ titulo: item.titulo, col: item.col, plan: prepararArchivoLocal(folioClean, nombreMed, item.folder, item.titulo, archivosB64[item.key]) });
       }
     }
     const keysMapeadas = new Set(mapaDocs.map((m) => m.key));
     for (const [extraKey, extraObj] of Object.entries(archivosB64 || {})) {
-      if (!keysMapeadas.has(extraKey) && extraObj && (extraObj.base64 || extraObj.data)) {
-        const carpetaExtra = extraObj.folder || "01_ENTRADA";
+      if (!keysMapeadas.has(extraKey) && tieneContenido(extraObj)) {
         const tituloExtra = extraObj.titulo || extraKey.toUpperCase();
-        const resExtra = guardarArchivoLocal(folioClean, nombreMed, carpetaExtra, tituloExtra, extraObj);
-        if (resExtra) {
-          urlExpediente = resExtra.folderUrl;
-          archivosSubidosLog.push(tituloExtra);
-        }
+        planes.push({ titulo: tituloExtra, col: null, plan: prepararArchivoLocal(folioClean, nombreMed, extraObj.folder, tituloExtra, extraObj) });
       }
     }
+    // Fase 2: escribir.
+    for (const p of planes) {
+      const resFile = escribirArchivoPreparado(p.plan);
+      urlExpediente = resFile.folderUrl;
+      if (p.col) urlsDocs[p.col] = resFile.fileUrl;
+      archivosSubidosLog.push(p.titulo);
+    }
+    if (archivosSubidosLog.length > 0) await registrarSubida(req, folioClean, archivosSubidosLog, urlExpediente);
 
     await client.query("BEGIN");
 
@@ -1086,8 +1181,9 @@ router.post("/auditoria/guardar", async (req, res) => {
       urlExpediente,
     });
   } catch (err) {
-    await client.query("ROLLBACK");
-    res.status(500).json({ exito: false, mensaje: "Error de ejecución: " + err.message });
+    await client.query("ROLLBACK").catch(() => {});
+    if (responderErrorSubidaRegistrada(req, res, err, "auditoria/guardar")) return;
+    responderError500(res, "auditoria/guardar", err);
   } finally {
     client.release();
   }
@@ -1097,7 +1193,7 @@ router.post("/auditoria/guardar", async (req, res) => {
 // 8. INVENTARIO DE AUDITORÍA E HISTORIALES (CAMBIOS Y CORREOS)
 // ============================================================================
 
-router.get("/historial/cambios", async (req, res) => {
+router.get("/historial/cambios", permAuditoria, async (req, res) => {
   try {
     const result = await pool.query("SELECT * FROM cambios ORDER BY fecha DESC LIMIT 500");
     res.json(
@@ -1110,11 +1206,12 @@ router.get("/historial/cambios", async (req, res) => {
       }))
     );
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[medicos] GET /historial/cambios:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
-router.get("/historial/correos", async (req, res) => {
+router.get("/historial/correos", permAuditoria, async (req, res) => {
   try {
     const folioFiltro = String(req.query.folio || "").trim();
     const result = folioFiltro
@@ -1122,7 +1219,8 @@ router.get("/historial/correos", async (req, res) => {
       : await pool.query("SELECT * FROM historial_correos ORDER BY fecha_envio DESC LIMIT 500");
     res.json({ exito: true, datos: result.rows });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[medicos] GET /historial/correos:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -1134,19 +1232,15 @@ router.get("/historial/correos", async (req, res) => {
 // ============================================================================
 const cacheFichasPDF = new Map();
 
-function escaparHtmlPDF(str) {
-  return str == null ? "" : String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
+// Escape completo (incluye comilla simple) compartido con el resto del servidor (lib/html.js).
+const escaparHtmlPDF = escaparHtml;
 
 router.post("/pdf/ficha-individual", async (req, res) => {
   try {
     const m = req.body.medico || {};
     const folio = String(m.folio || "").trim();
     if (!folio) return res.json({ exito: false, url: "ERROR: Folio no especificado." });
+    if (!(await folioVisibleParaSesion(req, folio))) return responderFueraDeArea(res, req);
 
     const privRes = await pool.query(
       "SELECT * FROM registro_privilegios WHERE UPPER(TRIM(folio)) = $1 ORDER BY CASE WHEN REPLACE(UPPER(TRIM(dpm)), '-', '') = 'DPM30' THEN NULLIF(regexp_replace(split_part(codigo_priv, '-', 2), '[^0-9]', '', 'g'), '')::int END ASC NULLS LAST, CASE WHEN REPLACE(UPPER(TRIM(dpm)), '-', '') = 'DPM30' THEN NULLIF(regexp_replace(split_part(codigo_priv, '-', 3), '[^0-9]', '', 'g'), '')::int END ASC NULLS LAST, subcategoria, codigo_priv",
@@ -1290,13 +1384,14 @@ router.post("/pdf/ficha-individual", async (req, res) => {
 </body>
 </html>`;
 
-    const id = "ficha_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
-    cacheFichasPDF.set(id, html);
+    const id = "ficha_" + crypto.randomBytes(16).toString("hex");
+    cacheFichasPDF.set(id, { html, correo: operadorDe(req, "") });
     setTimeout(() => cacheFichasPDF.delete(id), 10 * 60 * 1000);
 
     res.json({ exito: true, url: `/api/medicos/pdf/ver/${id}` });
   } catch (err) {
-    res.status(500).json({ exito: false, url: "ERROR: " + err.message });
+    console.error("[medicos] POST /pdf/ficha-individual:", err);
+    res.status(500).json({ exito: false, url: "ERROR: Error interno del servidor." });
   }
 });
 
@@ -1356,17 +1451,20 @@ router.post("/pdf/listado", (req, res) => {
 </body>
 </html>`;
 
-    const id = "lista_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
-    cacheFichasPDF.set(id, html);
+    const id = "listado_" + crypto.randomBytes(16).toString("hex");
+    cacheFichasPDF.set(id, { html, correo: operadorDe(req, "") });
     setTimeout(() => cacheFichasPDF.delete(id), 10 * 60 * 1000);
     res.json({ exito: true, url: `/api/medicos/pdf/ver/${id}` });
   } catch (err) {
-    res.status(500).json({ exito: false, url: "ERROR: " + err.message });
+    console.error("[medicos] POST /pdf/listado:", err);
+    res.status(500).json({ exito: false, url: "ERROR: Error interno del servidor." });
   }
 });
 
 router.get("/pdf/ver/:id", (req, res) => {
-  const html = cacheFichasPDF.get(req.params.id);
+  // La ficha temporal solo la puede abrir quien la generó (id aleatorio de 128 bits, ligado al correo).
+  const entrada = cacheFichasPDF.get(req.params.id);
+  const html = entrada && entrada.correo && entrada.correo === operadorDe(req, "") ? entrada.html : null;
   if (!html) return res.status(404).send("<h3>La ficha temporal expiró. Vuelve a generar el PDF desde el expediente.</h3>");
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.send(html);
@@ -1485,33 +1583,43 @@ function calcularVigenciaRC(finRC, hoy = new Date()) {
   return "VIGENTE";
 }
 
-function guardarArchivoLocal(folio, nombreMed, subcarpeta, tituloDoc, archivoObj) {
-  try {
-    if (!archivoObj) return null;
-    const b64Raw = archivoObj.base64 || archivoObj.data || "";
-    if (!b64Raw) return null;
+// Fase 1: valida todo SIN tocar disco. Lanza ErrorSubida (400/413) si el folio, la subcarpeta,
+// el tamaño o el tipo real (magic bytes) no son válidos, o si la ruta escaparía de expedientes/.
+function prepararArchivoLocal(folio, nombreMed, subcarpeta, tituloDoc, archivoObj) {
+  const folioSeguro = validarFolio(folio);
+  const subSegura = validarSubcarpeta(subcarpeta);
+  const { buffer, ext } = decodificarArchivo(archivoObj);
 
-    const cleanB64 = b64Raw.includes(",") ? b64Raw.split(",")[1] : b64Raw;
-    const nombreLimpio = String(nombreMed || "MEDICO").replace(/[^a-zA-Z0-9]/g, "_").replace(/_+/g, "_").substring(0, 40);
-    const carpetaNombre = `${folio}_${nombreLimpio}`;
-    const baseDir = path.join(__dirname, "..", "expedientes", carpetaNombre, subcarpeta || "01_ENTRADA");
-    fs.mkdirSync(baseDir, { recursive: true });
+  const nombreLimpio = sanitizarNombreBase(nombreMed, "MEDICO", 40);
+  const carpetaNombre = `${folioSeguro}_${nombreLimpio}`;
+  const tituloSeguro = sanitizarNombreBase(tituloDoc, "DOCUMENTO", 80);
+  // La extensión sale del tipo detectado, nunca de archivoObj.fileName.
+  const fileName = `${folioSeguro}_${tituloSeguro}_${Date.now()}${ext}`;
 
-    const ext = (archivoObj.fileName && path.extname(archivoObj.fileName)) || ".pdf";
-    const tituloSeguro = String(tituloDoc || "DOCUMENTO").replace(/[^a-zA-Z0-9_-]/g, "_");
-    const fileName = `${folio}_${tituloSeguro}_${Date.now()}${ext}`;
-    const fullPath = path.join(baseDir, fileName);
-
-    fs.writeFileSync(fullPath, Buffer.from(cleanB64, "base64"));
-
-    return {
-      folderUrl: `/expedientes/${encodeURIComponent(carpetaNombre)}`,
-      fileUrl: `/expedientes/${encodeURIComponent(carpetaNombre)}/${encodeURIComponent(subcarpeta || "01_ENTRADA")}/${encodeURIComponent(fileName)}`,
-    };
-  } catch (e) {
-    console.error("Error guardando archivo local:", e.message);
-    return null;
+  const baseDir = rutaDentroDeExpedientes(carpetaNombre, subSegura);
+  const fullPath = rutaDentroDeExpedientes(carpetaNombre, subSegura, fileName);
+  if (!fullPath.startsWith(baseDir + path.sep)) {
+    throw new ErrorSubida(400, "Ruta de archivo fuera del directorio de expedientes.");
   }
+
+  return {
+    buffer,
+    baseDir,
+    fullPath,
+    folderUrl: `/expedientes/${encodeURIComponent(carpetaNombre)}`,
+    fileUrl: `/expedientes/${encodeURIComponent(carpetaNombre)}/${encodeURIComponent(subSegura)}/${encodeURIComponent(fileName)}`,
+  };
+}
+
+// Fase 2: escribe un archivo ya validado. Un fallo de disco lanza un Error normal (500 genérico).
+function escribirArchivoPreparado(plan) {
+  fs.mkdirSync(plan.baseDir, { recursive: true });
+  fs.writeFileSync(plan.fullPath, plan.buffer);
+  return { folderUrl: plan.folderUrl, fileUrl: plan.fileUrl };
+}
+
+function guardarArchivoLocal(folio, nombreMed, subcarpeta, tituloDoc, archivoObj) {
+  return escribirArchivoPreparado(prepararArchivoLocal(folio, nombreMed, subcarpeta, tituloDoc, archivoObj));
 }
 
 async function registrarHistorialVigencia(folio, tipoDoc, fechaFin, folioDoc) {
@@ -1533,7 +1641,7 @@ async function registrarHistorialCorreo(folio, correo, tipoAviso, operador) {
 }
 
 
-router.get("/expediente-archivos/:folio", async (req, res) => {
+router.get("/expediente-archivos/:folio", permLecturaExpedientes, async (req, res) => {
   try {
     const folClean = String(req.params.folio || "").toUpperCase().trim();
     if (!folClean) return res.json({ exito: false, archivos: [] });
@@ -1571,20 +1679,35 @@ router.get("/expediente-archivos/:folio", async (req, res) => {
     }
     res.json({ exito: true, archivos });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message, archivos: [] });
+    console.error("[medicos] GET /expediente-archivos/:folio:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor.", archivos: [] });
   }
 });
 
 
-router.post("/auditoria/guardar-documento", async (req, res) => {
+router.post("/auditoria/guardar-documento", permAuditoriaEscritura, validarCuerpo({
+  folio: { etiqueta: "Folio", requerido: true, max: 50 },
+  nombre: { etiqueta: "Nombre", max: 150 },
+  key: { etiqueta: "Tipo de documento", max: 60 },
+}), async (req, res) => {
   try {
-    const { folio, nombre, key, archivoObj } = req.body || {};
-    const folioClean = String(folio || "").toUpperCase().trim();
-    if (!folioClean || !archivoObj) {
+    const { folio, nombre, key, archivoObj, altaDirecta } = req.body || {};
+    if (!String(folio || "").trim() || !archivoObj) {
       return res.status(400).json({ exito: false, mensaje: "Folio o archivo faltante." });
     }
+    const folioClean = validarFolio(folio);
 
+    // Se verifica en BD ANTES de escribir en disco. En un alta directa (View_Auditoria) los documentos
+    // se suben antes de crear el registro, así que el folio NO debe existir todavía; en cualquier otro
+    // caso el médico debe existir.
     const prevRes = await pool.query("SELECT nombre FROM medicos WHERE UPPER(TRIM(folio)) = $1 LIMIT 1", [folioClean]);
+    const existeEnBD = prevRes.rows.length > 0;
+    if (altaDirecta === true && existeEnBD) {
+      return res.status(409).json({ exito: false, mensaje: `El folio ${folioClean} ya existe en la base de datos.` });
+    }
+    if (altaDirecta !== true && !existeEnBD) {
+      return res.status(404).json({ exito: false, mensaje: `El folio ${folioClean} NO existe en la base de datos.` });
+    }
     const nombreMed = String(nombre || (prevRes.rows[0] && prevRes.rows[0].nombre) || "MEDICO").toUpperCase().trim();
 
     const mapaConfig = {
@@ -1610,11 +1733,9 @@ router.post("/auditoria/guardar-documento", async (req, res) => {
     };
 
     const resFile = guardarArchivoLocal(folioClean, nombreMed, cfg.folder, cfg.titulo, archivoObj);
-    if (!resFile) {
-      return res.status(500).json({ exito: false, mensaje: "No se pudo escribir el archivo en disco." });
-    }
+    await registrarSubida(req, folioClean, cfg.titulo, resFile.fileUrl);
 
-    if (prevRes.rows.length > 0) {
+    if (existeEnBD) {
       if (cfg.col) {
         await pool.query(
           `UPDATE medicos SET enlace_exp = $1, ${cfg.col} = $2 WHERE UPPER(TRIM(folio)) = $3`,
@@ -1630,12 +1751,12 @@ router.post("/auditoria/guardar-documento", async (req, res) => {
 
     res.json({ exito: true, titulo: cfg.titulo, folderUrl: resFile.folderUrl, fileUrl: resFile.fileUrl });
   } catch (err) {
-    console.error("Error en /auditoria/guardar-documento:", err);
-    res.status(500).json({ exito: false, mensaje: err.message });
+    if (responderErrorSubidaRegistrada(req, res, err, "auditoria/guardar-documento")) return;
+    responderError500(res, "auditoria/guardar-documento", err);
   }
 });
 
-router.get("/expediente-archivos/:folio", async (req, res) => {
+router.get("/expediente-archivos/:folio", permLecturaExpedientes, async (req, res) => {
   try {
     const folClean = String(req.params.folio || "").toUpperCase().trim();
     if (!folClean) return res.json({ exito: false, archivos: [] });
@@ -1674,12 +1795,16 @@ router.get("/expediente-archivos/:folio", async (req, res) => {
     }
     res.json({ exito: true, archivos });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message, archivos: [] });
+    console.error("[medicos] GET /expediente-archivos/:folio:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor.", archivos: [] });
   }
 });
 
 
-router.post("/actualizar-ubicacion", async (req, res) => {
+router.post("/actualizar-ubicacion", permEscrituraExpedientes, validarCuerpo({
+  folio: { etiqueta: "Folio", max: 50 },
+  ubicacion: { etiqueta: "Ubicación", max: LIMITES.corto },
+}), async (req, res) => {
   try {
     const folio = String(req.body.folio || "").trim().toUpperCase();
     const ubicacion = String(req.body.ubicacion || "").trim().toUpperCase();
@@ -1696,7 +1821,7 @@ router.post("/actualizar-ubicacion", async (req, res) => {
     res.json({ exito: true, folio: upd.rows[0].folio, ubicacion: upd.rows[0].ub });
   } catch (error) {
     console.error("Error actualizando ubicación:", error.message);
-    res.status(500).json({ exito: false, mensaje: error.message });
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 

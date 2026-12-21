@@ -371,10 +371,10 @@ window.cargarBandejaCandidatos = function() {
           return '<span class="badge bg-warning bg-opacity-25 text-dark border border-warning"><i class="bi bi-hourglass-split me-1"></i>Pendiente de recoger</span>';
         })() + '</td>' +
         '<td class="text-center pe-4 text-nowrap">' +
-          '<button type="button" class="btn btn-sm ' + (String(c.recogioSolicitud || '').toUpperCase() === 'SI' ? 'btn-success' : 'btn-outline-success') + ' fw-bold shadow-sm me-2" onclick="window.registrarEntregaSolicitudModal(\'' + folClean + '\')" title="Seguimiento: Registrar entrega de solicitud de privilegios"><i class="bi bi-clipboard2-check-fill"></i></button>' +
-          '<button type="button" class="btn btn-sm btn-outline-danger fw-bold shadow-sm me-2" onclick="window.cancelarFolioAdmin(\'' + folClean + '\')" title="Cancelar y Eliminar Folio"><i class="bi bi-trash-fill"></i></button>' +
-          '<button type="button" class="btn btn-sm btn-outline-secondary fw-bold shadow-sm me-2" onclick="window.abrirModalEditarAdmin(\'' + folClean + '\')" title="Editar Datos Personales"><i class="bi bi-pencil-square"></i></button>' +
-          '<button type="button" class="btn btn-sm btn-outline-danger fw-bold shadow-sm me-2" onclick="window.imprimirFormatoOficialAdmin(\'' + folClean + '\', this)" title="Imprimir Carta y Formato"><i class="bi bi-printer-fill"></i></button>' +
+          '<button type="button" class="btn btn-sm ' + (String(c.recogioSolicitud || '').toUpperCase() === 'SI' ? 'btn-success' : 'btn-outline-success') + ' fw-bold shadow-sm me-2" ' + window.attrAccion('registrarEntregaSolicitudModal', c.folio || '') + ' title="Seguimiento: Registrar entrega de solicitud de privilegios"><i class="bi bi-clipboard2-check-fill"></i></button>' +
+          '<button type="button" class="btn btn-sm btn-outline-danger fw-bold shadow-sm me-2" ' + window.attrAccion('cancelarFolioAdmin', c.folio || '') + ' title="Cancelar y Eliminar Folio"><i class="bi bi-trash-fill"></i></button>' +
+          '<button type="button" class="btn btn-sm btn-outline-secondary fw-bold shadow-sm me-2" ' + window.attrAccion('abrirModalEditarAdmin', c.folio || '') + ' title="Editar Datos Personales"><i class="bi bi-pencil-square"></i></button>' +
+          '<button type="button" class="btn btn-sm btn-outline-danger fw-bold shadow-sm me-2" ' + window.attrAccion('imprimirFormatoOficialAdmin', c.folio || '', window.ELEMENTO_ACCION) + ' title="Imprimir Carta y Formato"><i class="bi bi-printer-fill"></i></button>' +
           '<button type="button" class="btn btn-sm btn-primary fw-bold shadow-sm btn-abrir-modal" data-folio="' + folClean + '"><i class="bi bi-folder-plus"></i></button>' +
         '</td></tr>';
     });
@@ -384,7 +384,7 @@ window.cargarBandejaCandidatos = function() {
 
 window.cancelarFolioAdmin = function(folio) {
   if (typeof Swal !== 'undefined') {
-    Swal.fire({ title: '¿Cancelar Pre-Registro?', html: `Se eliminará el folio <b>${folio}</b>.<br><small class="text-muted">Utilice esta opción si el médico omitió privilegios y necesita que se le envíe un nuevo enlace.</small>`, icon: 'warning', showCancelButton: true, confirmButtonColor: '#dc3545', cancelButtonColor: '#6c757d', confirmButtonText: '<i class="bi bi-trash me-1"></i> Sí, cancelar folio', cancelButtonText: 'No, regresar'
+    Swal.fire({ title: '¿Cancelar Pre-Registro?', html: `Se eliminará el folio <b>${escapeHTML(folio)}</b>.<br><small class="text-muted">Utilice esta opción si el médico omitió privilegios y necesita que se le envíe un nuevo enlace.</small>`, icon: 'warning', showCancelButton: true, confirmButtonColor: '#dc3545', cancelButtonColor: '#6c757d', confirmButtonText: '<i class="bi bi-trash me-1"></i> Sí, cancelar folio', cancelButtonText: 'No, regresar'
     }).then((result) => { if (result.isConfirmed) procesarCancelacion(folio); });
   } else { if (confirm(`¿Está seguro de cancelar y eliminar el folio ${folio}?`)) procesarCancelacion(folio); }
 };
@@ -783,17 +783,25 @@ window.imprimirFormatoOficialAdmin = function(folio, btnElement) {
       ? res.departamentos
       : [{ depNombre: depTexto, jefeNombre: res.jefe || "Jefe de Servicio", privilegios: res.privilegios || [] }];
 
+    // Todo lo que sigue se escribe con document.write en una ventana del MISMO origen: los datos (muchos
+    // capturados por el médico en el preregistro público) se escapan aquí, una sola vez, tras armar "deptos"
+    // con los valores originales. Los campos de "deptos" se escapan donde se interpolan.
+    nombreCompleto = escapeHTML(nombreCompleto); folioMostrar = escapeHTML(folioMostrar); fechaNacPdf = escapeHTML(fechaNacPdf);
+    dirCons = escapeHTML(dirCons); telCons = escapeHTML(telCons); dirPart = escapeHTML(dirPart); telPart = escapeHTML(telPart);
+    estCivil = escapeHTML(estCivil); telCel = escapeHTML(telCel); correoUser = escapeHTML(correoUser); privSol = escapeHTML(privSol);
+    depTexto = escapeHTML(depTexto); relTexto = escapeHTML(relTexto); hoy = escapeHTML(hoy);
+
     var anchoColSec1 = Math.floor(100 / (deptos.length + 1));
     var htmlFirmasSec1 = "";
     deptos.forEach(function(d) {
-      htmlFirmasSec1 += `<td style="width:${anchoColSec1}%; vertical-align:bottom; padding:10px;">________________________________________<br><strong>${d.jefeNombre}</strong><br>Jefe del ${d.depNombre}</td>`;
+      htmlFirmasSec1 += `<td style="width:${anchoColSec1}%; vertical-align:bottom; padding:10px;">________________________________________<br><strong>${escapeHTML(d.jefeNombre)}</strong><br>Jefe del ${escapeHTML(d.depNombre)}</td>`;
     });
     htmlFirmasSec1 += `<td style="width:${anchoColSec1}%; vertical-align:bottom; padding:10px;">________________________________________<br><strong>Firma del solicitante</strong><br>${nombreCompleto}</td>`;
 
     var htmlCedulasPorServicio = "";
     deptos.forEach(function(deptoObj) {
-      var depNom = deptoObj.depNombre;
-      var jfNom = deptoObj.jefeNombre;
+      var depNom = escapeHTML(deptoObj.depNombre);
+      var jfNom = escapeHTML(deptoObj.jefeNombre);
       var listaPrivs = deptoObj.privilegios || [];
       var agSub = {};
       listaPrivs.forEach(function(item) {
@@ -805,9 +813,9 @@ window.imprimirFormatoOficialAdmin = function(folio, btnElement) {
       var numFila = 1;
 
       for (var sub in agSub) {
-        htmlFilasDepto += `<tbody style="page-break-inside: avoid;"><tr><td colspan="5" style="background-color:#e9ecef; font-weight:bold; padding:5px 8px; font-size:10px; text-transform:uppercase;">SUBCATEGORÍA: ${sub}</td></tr></tbody>`;
+        htmlFilasDepto += `<tbody style="page-break-inside: avoid;"><tr><td colspan="5" style="background-color:#e9ecef; font-weight:bold; padding:5px 8px; font-size:10px; text-transform:uppercase;">SUBCATEGORÍA: ${escapeHTML(sub)}</td></tr></tbody>`;
         agSub[sub].forEach(function(item) {
-          htmlFilasDepto += `<tbody style="page-break-inside: avoid;"><tr><td style="border:1px solid #000; padding:4px; text-align:center;">${numFila++}</td><td style="border:1px solid #000; padding:4px; font-family:monospace;">${item.codigo_priv || item.codigo_p || ""}</td><td style="border:1px solid #000; padding:4px;">${item.privilegio || ""}</td><td style="border:1px solid #000; padding:4px; text-align:center; font-size:9px;">[ &nbsp; ] Sí &nbsp; [ &nbsp; ] No</td><td style="border:1px solid #000; padding:4px; text-align:center; font-size:9px;">[ &nbsp; ] Sí &nbsp; [ &nbsp; ] No</td></tr></tbody>`;
+          htmlFilasDepto += `<tbody style="page-break-inside: avoid;"><tr><td style="border:1px solid #000; padding:4px; text-align:center;">${numFila++}</td><td style="border:1px solid #000; padding:4px; font-family:monospace;">${escapeHTML(item.codigo_priv || item.codigo_p || "")}</td><td style="border:1px solid #000; padding:4px;">${escapeHTML(item.privilegio || "")}</td><td style="border:1px solid #000; padding:4px; text-align:center; font-size:9px;">[ &nbsp; ] Sí &nbsp; [ &nbsp; ] No</td><td style="border:1px solid #000; padding:4px; text-align:center; font-size:9px;">[ &nbsp; ] Sí &nbsp; [ &nbsp; ] No</td></tr></tbody>`;
         });
       }
 

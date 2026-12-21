@@ -10,15 +10,74 @@ const {
   registrarEventoAuditoria,
 } = require("../db");
 const { enviarCorreoInstitucional } = require("../mailer");
+const { escaparHtml } = require("../lib/html");
+const {
+  validarFolio,
+  sanitizarNombreBase,
+  rutaDentroDeExpedientes,
+  decodificarArchivo,
+  responderErrorSubida,
+} = require("../lib/subidas");
+const { operadorDe } = require("../lib/autorizacion");
+const { validarCuerpo, LIMITES } = require("../lib/validacion");
+const { ErrorSubida } = require("../lib/subidas");
 
-const EXPEDIENTES_DIR = path.join(__dirname, "..", "expedientes");
+// Reglas compartidas de datos personales del candidato.
+const R_NOMBRE = { etiqueta: "Nombre(s)", max: LIMITES.nombre };
+const R_APELLIDO = (etiqueta) => ({ etiqueta, max: LIMITES.apellido });
+const R_DIRECCION = (etiqueta) => ({ etiqueta, max: LIMITES.direccion });
+
+// Ruta PÚBLICA /guardar: todos los obligatorios y formatos se validan antes de abrir transacción.
+const validarPreregistroPublico = validarCuerpo({
+  nombres: { ...R_NOMBRE, requerido: true },
+  apePat: { ...R_APELLIDO("Apellido paterno"), requerido: true },
+  apeMat: R_APELLIDO("Apellido materno"),
+  fechaNac: { tipo: "fecha", etiqueta: "Fecha de nacimiento", requerido: true },
+  correo: { tipo: "correo", etiqueta: "Correo electrónico", requerido: true },
+  telefono: { tipo: "telefono", etiqueta: "Teléfono celular", requerido: true },
+  telParticular: { tipo: "telefono", etiqueta: "Teléfono particular" },
+  telConsultorio: { tipo: "telefono", etiqueta: "Teléfono del consultorio" },
+  dirParticular: R_DIRECCION("Dirección particular"),
+  dirConsultorio: R_DIRECCION("Dirección del consultorio"),
+  estadoCivil: { etiqueta: "Estado civil", max: 30 },
+  idEmpl: { etiqueta: "Número de empleado", max: 30 },
+  tipoRelacion: { etiqueta: "Tipo de relación", max: 30 },
+  relHosp: { etiqueta: "Relación hospitalaria", max: 30 },
+  depSolicitado: { etiqueta: "Departamentos solicitados", max: 1000 },
+  dpmInstitucional: { etiqueta: "Áreas solicitadas", max: 2000 },
+  privSolicitadosCarta: { etiqueta: "Privilegios solicitados", max: LIMITES.textoLargo },
+  privilegiosList: { tipo: "lista", etiqueta: "Procedimientos seleccionados", requerido: true, maxElementos: 500, maxElemento: 600 },
+  tokenUtilizado: { etiqueta: "Clave de invitación", requerido: true, max: 100 },
+}, { maxTextoLibre: 1000 });
+
+// Subidas al expediente en bitacora_accesos (operador + req.ip), incluidos los rechazos 400/413.
+function registrarSubida(req, carpeta, archivo, destino) {
+  return registrarEventoAuditoria("SUBIDA_ARCHIVO", operadorDe(req), `Carpeta: ${carpeta} | Archivo: ${archivo} | Destino: ${destino}`, req);
+}
+function responderErrorSubidaRegistrada(req, res, err, contexto) {
+  if (!(err instanceof ErrorSubida)) return false;
+  registrarEventoAuditoria("SUBIDA_RECHAZADA", operadorDe(req, "ANONIMO"), `${contexto} | HTTP ${err.status}: ${err.message}`, req);
+  return responderErrorSubida(res, err);
+}
+
+// Respuesta 500 genérica: el detalle real solo queda en el log del servidor.
+function responderError500(res, contexto, err, extra = {}) {
+  console.error(`[preregistro] ${contexto}:`, err);
+  return res.status(500).json({ exito: false, mensaje: "Error interno del servidor.", ...extra });
+}
 
 // La carpeta del expediente se crea SOLO después de confirmar la escritura en BD, para no dejar
 // carpetas huérfanas si el INSERT/UPDATE falla. Un fallo de disco se registra en el log y no
 // revierte una transacción ya confirmada.
 function crearCarpetaExpediente(nombreCarpeta) {
   try {
-    fs.mkdirSync(path.join(EXPEDIENTES_DIR, nombreCarpeta), { recursive: true });
+    // Un único segmento de carpeta, contenido estrictamente en expedientes/ (defensa en profundidad:
+    // los folios ya se validan antes de llegar aquí).
+    const nombre = String(nombreCarpeta || "");
+    if (!nombre || nombre !== path.basename(nombre) || nombre.includes("..")) {
+      throw new Error("nombre de carpeta inválido");
+    }
+    fs.mkdirSync(rutaDentroDeExpedientes(nombre), { recursive: true });
   } catch (e) {
     console.error(`No se pudo crear la carpeta de expediente "${nombreCarpeta}":`, e.message);
   }
@@ -113,7 +172,8 @@ router.post("/verificar-token", async (req, res) => {
 
     res.json({ valido: false, mensaje: "Clave de acceso incorrecta o no encontrada." });
   } catch (err) {
-    res.status(500).json({ valido: false, mensaje: "Error de BD: " + err.message });
+    console.error("[preregistro] POST /verificar-token:", err);
+    res.status(500).json({ valido: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -144,11 +204,16 @@ router.get("/areas-invitaciones", async (req, res) => {
 
     res.json({ exito: true, servicios });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[preregistro] GET /areas-invitaciones:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
-router.post("/invitaciones", async (req, res) => {
+router.post("/invitaciones", validarCuerpo({
+  correo: { tipo: "correo", etiqueta: "Correo del médico", requerido: true },
+  dpmSeleccionados: { etiqueta: "DPM seleccionados", max: 1000 },
+  privilegiosPaquete: { tipo: "lista", etiqueta: "Paquete de privilegios", maxElementos: 1000, maxElemento: 600 },
+}), async (req, res) => {
   try {
     const correoDoctor = String(req.body.correo || "").trim().toLowerCase();
     const rawPaquete = Array.isArray(req.body.privilegiosPaquete) ? req.body.privilegiosPaquete : [];
@@ -180,21 +245,22 @@ router.post("/invitaciones", async (req, res) => {
     const cuerpoHtml = `
       <p>Estimado/a Especialista,</p>
       <p>Se ha generado una invitación para que inicie su proceso de solicitud de privilegios médicos en nuestra institución.</p>
-      <p>Se le ha habilitado el acceso exclusivamente a los departamentos correspondientes a su perfil. Haga clic en el siguiente enlace seguro para acceder a su formulario personalizado (o ingrese la clave <strong>${tokenGenerado}</strong>):</p>
+      <p>Se le ha habilitado el acceso exclusivamente a los departamentos correspondientes a su perfil. Haga clic en el siguiente enlace seguro para acceder a su formulario personalizado (o ingrese la clave <strong>${escaparHtml(tokenGenerado)}</strong>):</p>
       <div style="text-align: center; margin: 28px 0;">
-        <a href="${enlaceMagico}" style="background-color: #198754; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; font-weight: bold; font-size: 15px;">Acceder al Portal de Registro</a>
+        <a href="${escaparHtml(enlaceMagico)}" style="background-color: #198754; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; font-weight: bold; font-size: 15px;">Acceder al Portal de Registro</a>
       </div>
       <div style="text-align: center; margin: 16px 0 24px 0;">
         <p style="font-size: 13px; color: #555; margin-bottom: 10px;">Antes de comenzar, puede consultar la guía paso a paso para completar su solicitud:</p>
         <a href="https://drive.google.com/file/d/1BgCLw-18qlf7wh1kF77mgSrbs_R8lML0/view?usp=drive_link" target="_blank" style="background-color: #0d6efd; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px; font-weight: bold; font-size: 14px;">Ver Instructivo de Pre-Registro</a>
       </div>
-      <p style="font-size: 12px; color: #777;">* Este enlace es de un solo uso y está vinculado exclusivamente a la cuenta: ${correoDoctor}</p>
+      <p style="font-size: 12px; color: #777;">* Este enlace es de un solo uso y está vinculado exclusivamente a la cuenta: ${escaparHtml(correoDoctor)}</p>
     `;
 
     await enviarCorreoInstitucional(correoDoctor, asunto, cuerpoHtml);
     res.json({ exito: true, token: tokenGenerado, enlace: enlaceMagico, mensaje: "Invitación enviada correctamente a " + correoDoctor });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: "No se pudo generar/enviar la invitación: " + err.message });
+    console.error("[preregistro] POST /invitaciones:", err);
+    res.status(500).json({ exito: false, mensaje: "No se pudo generar/enviar la invitación. Intente de nuevo o contacte al Administrador." });
   }
 });
 
@@ -214,7 +280,8 @@ router.get("/invitaciones/historial", async (req, res) => {
     }));
     res.json({ exito: true, invitaciones });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[preregistro] GET /invitaciones/historial:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -223,7 +290,8 @@ router.delete("/invitaciones/:id", async (req, res) => {
     await pool.query("DELETE FROM accesos_portal WHERE id = $1 AND tipo = 'TOKEN_CORREO'", [req.params.id]);
     res.json({ exito: true, mensaje: "Invitación eliminada correctamente." });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[preregistro] DELETE /invitaciones/:id:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -263,17 +331,15 @@ router.get("/catalogos", async (req, res) => {
     servicios.sort((a, b) => a.dpmNombre.localeCompare(b.dpmNombre));
     res.json({ exito: true, servicios, procedimientos });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: "Error de BD: " + err.message });
+    console.error("[preregistro] GET /catalogos:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
-router.post("/guardar", async (req, res) => {
+router.post("/guardar", validarPreregistroPublico, async (req, res) => {
   const client = await pool.connect();
   try {
     const p = req.body;
-    if (!p || !p.nombres || !p.apePat) {
-      return res.json({ exito: false, mensaje: "Datos incompletos." });
-    }
 
     const anioActual = new Date().getFullYear();
     const ultRes = await client.query(
@@ -340,13 +406,13 @@ router.post("/guardar", async (req, res) => {
 
         if (!agrupacionDeptos[deptoNom]) agrupacionDeptos[deptoNom] = {};
         if (!agrupacionDeptos[deptoNom][subCatNom]) agrupacionDeptos[deptoNom][subCatNom] = [];
-        agrupacionDeptos[deptoNom][subCatNom].push(`<strong>${codPriv}</strong> - ${nomP}`);
+        agrupacionDeptos[deptoNom][subCatNom].push(`<strong>${escaparHtml(codPriv)}</strong> - ${escaparHtml(nomP)}`);
       });
 
       for (const depKey in agrupacionDeptos) {
-        htmlListaPrivilegios += `<div style="margin-top: 15px; margin-bottom: 8px; background-color: #0d6efd; color: white; padding: 6px 10px; border-radius: 4px; font-weight: bold; font-size: 13px; text-transform: uppercase;">${depKey}</div>`;
+        htmlListaPrivilegios += `<div style="margin-top: 15px; margin-bottom: 8px; background-color: #0d6efd; color: white; padding: 6px 10px; border-radius: 4px; font-weight: bold; font-size: 13px; text-transform: uppercase;">${escaparHtml(depKey)}</div>`;
         for (const subKey in agrupacionDeptos[depKey]) {
-          htmlListaPrivilegios += `<h4 style="margin: 10px 0 4px 10px; color: #495057; font-size: 12px; border-bottom: 1px dashed #bbb; padding-bottom: 2px;">${subKey}</h4><ul style="margin: 0 0 10px 10px; padding-left: 20px; font-size: 12px; color: #444;">`;
+          htmlListaPrivilegios += `<h4 style="margin: 10px 0 4px 10px; color: #495057; font-size: 12px; border-bottom: 1px dashed #bbb; padding-bottom: 2px;">${escaparHtml(subKey)}</h4><ul style="margin: 0 0 10px 10px; padding-left: 20px; font-size: 12px; color: #444;">`;
           agrupacionDeptos[depKey][subKey].forEach((item) => {
             htmlListaPrivilegios += `<li style="margin-bottom: 3px;">${item}</li>`;
           });
@@ -479,12 +545,12 @@ router.post("/guardar", async (req, res) => {
       try {
         const htmlMedico = `
           <h3 style="color: #198754; margin-top: 0;">¡Pre-Registro Exitoso!</h3>
-          <p>Estimado(a) Dr(a). <strong>${p.nombres} ${p.apePat}</strong>,</p>
+          <p>Estimado(a) Dr(a). <strong>${escaparHtml(p.nombres)} ${escaparHtml(p.apePat)}</strong>,</p>
           <p>Su solicitud como candidato a privilegios médicos ha sido registrada correctamente en el sistema.</p>
-          <p><strong>Folio Asignado:</strong> <span style="font-size: 16px; font-weight: bold; color: #0d6efd;">${folioGenerado}</span></p>
+          <p><strong>Folio Asignado:</strong> <span style="font-size: 16px; font-weight: bold; color: #0d6efd;">${escaparHtml(folioGenerado)}</span></p>
           <div style="background-color: #f8f9fa; border-left: 4px solid #0d6efd; padding: 15px; margin: 20px 0;">
             <strong style="color: #0d6efd;">Título de Privilegios Solicitados:</strong><br>
-            <span style="font-weight: bold; text-transform: uppercase;">${p.privSolicitadosCarta}</span><br><br>
+            <span style="font-weight: bold; text-transform: uppercase;">${escaparHtml(p.privSolicitadosCarta)}</span><br><br>
             <strong style="color: #0d6efd;">Detalle de Procedimientos por Servicio Clínico:</strong>
             ${htmlListaPrivilegios}
           </div>
@@ -502,14 +568,14 @@ router.post("/guardar", async (req, res) => {
       const htmlAdmin = `
         <h3 style="color: #0d6efd; margin-top: 0;">Aviso de Nuevo Pre-Registro</h3>
         <ul style="line-height: 1.6;">
-          <li><strong>Folio:</strong> ${folioGenerado}</li>
-          <li><strong>Médico:</strong> ${p.nombres} ${p.apePat} ${p.apeMat || ""}</li>
-          <li><strong>Relación/Estatus:</strong> ${String(p.relHosp || p.tipoRelacion || "No Definida").replace(/_/g, " ")}</li>
-          <li><strong>Correo:</strong> ${p.correo}</li>
-          <li><strong>Teléfono:</strong> ${p.telefono}</li>
+          <li><strong>Folio:</strong> ${escaparHtml(folioGenerado)}</li>
+          <li><strong>Médico:</strong> ${escaparHtml(p.nombres)} ${escaparHtml(p.apePat)} ${escaparHtml(p.apeMat || "")}</li>
+          <li><strong>Relación/Estatus:</strong> ${escaparHtml(String(p.relHosp || p.tipoRelacion || "No Definida").replace(/_/g, " "))}</li>
+          <li><strong>Correo:</strong> ${escaparHtml(p.correo)}</li>
+          <li><strong>Teléfono:</strong> ${escaparHtml(p.telefono)}</li>
         </ul>
         <div style="background-color: #f8f9fa; padding: 15px; border-radius: 6px; border: 1px solid #dee2e6;">
-          <strong>Título Solicitado:</strong> ${p.privSolicitadosCarta}
+          <strong>Título Solicitado:</strong> ${escaparHtml(p.privSolicitadosCarta)}
           ${htmlListaPrivilegios}
         </div>
       `;
@@ -521,7 +587,8 @@ router.post("/guardar", async (req, res) => {
     res.json({ exito: true, folio: folioGenerado });
   } catch (err) {
     await client.query("ROLLBACK");
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[preregistro] POST /guardar:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   } finally {
     client.release();
   }
@@ -591,7 +658,8 @@ router.get("/candidatos", async (req, res) => {
 
     res.json({ exito: true, candidatos });
   } catch (err) {
-    res.status(500).json({ exito: false, error: err.message });
+    console.error("[preregistro] GET /candidatos:", err);
+    res.status(500).json({ exito: false, error: "Error interno del servidor." });
   }
 });
 
@@ -613,11 +681,23 @@ router.get("/siguiente-folio", async (req, res) => {
     const folio = await calcularSiguienteFolioNumerico(pool);
     res.json({ exito: true, folio });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[preregistro] GET /siguiente-folio:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
-router.post("/ventanilla/alta-manual", async (req, res) => {
+router.post("/ventanilla/alta-manual", validarCuerpo({
+  nombre: { ...R_NOMBRE, requerido: true },
+  apPaterno: { ...R_APELLIDO("Apellido paterno"), requerido: true },
+  apMaterno: R_APELLIDO("Apellido materno"),
+  curp: { tipo: "curp", etiqueta: "CURP" },
+  correo: { tipo: "correo", etiqueta: "Correo electrónico" },
+  telefono: { tipo: "telefono", etiqueta: "Teléfono" },
+  fechaSolicitud: { tipo: "fechaFlexible", etiqueta: "Fecha de solicitud" },
+  folio: { etiqueta: "Folio", max: 20 },
+  idEmpleado: { etiqueta: "Número de empleado", max: 30 },
+  nacionalidad: { etiqueta: "Nacionalidad", max: 50 },
+}, { maxTextoLibre: LIMITES.texto }), async (req, res) => {
   const client = await pool.connect();
   try {
     const p = req.body || {};
@@ -625,9 +705,14 @@ router.post("/ventanilla/alta-manual", async (req, res) => {
       return res.json({ exito: false, mensaje: "Nombre y Apellido Paterno son obligatorios." });
     }
 
-    await client.query("BEGIN");
     let folioFinal = String(p.folio || "").trim().toUpperCase();
-    if (!folioFinal || folioFinal === "GENERANDO...") {
+    const folioAutomatico = !folioFinal || folioFinal === "GENERANDO...";
+    // El folio de padrón asignado en Ventanilla es numérico (ver calcularSiguienteFolioNumerico):
+    // cualquier otro valor (p. ej. con "/", "\\" o "..") se rechaza antes de tocar BD o disco.
+    if (!folioAutomatico) folioFinal = validarFolio(folioFinal, { soloNumerico: true });
+
+    await client.query("BEGIN");
+    if (folioAutomatico) {
       folioFinal = await calcularSiguienteFolioNumerico(client);
     } else {
       const existe = await client.query("SELECT 1 FROM medicos WHERE UPPER(TRIM(folio)) = $1 LIMIT 1", [folioFinal]);
@@ -692,15 +777,17 @@ router.post("/ventanilla/alta-manual", async (req, res) => {
 
     await registrarEventoAuditoria(
       "ALTA_MANUAL_VENTANILLA",
-      p.usuarioOperador || "VENTANILLA",
-      `Alta manual en Ventanilla: Folio #${folioFinal} - ${nombreComp}`
+      operadorDe(req, "VENTANILLA"),
+      `Alta manual en Ventanilla: Folio #${folioFinal} - ${nombreComp}`,
+      req
     );
 
     res.json({ exito: true, folioAsignado: folioFinal, folderUrl });
   } catch (err) {
-    await client.query("ROLLBACK");
+    await client.query("ROLLBACK").catch(() => {});
+    if (responderErrorSubida(res, err)) return;
     if (responderDuplicado(res, err)) return;
-    res.status(500).json({ exito: false, mensaje: err.message });
+    responderError500(res, "ventanilla/alta-manual", err);
   } finally {
     client.release();
   }
@@ -710,7 +797,7 @@ router.post("/ventanilla/aprobar", async (req, res) => {
   const client = await pool.connect();
   try {
     const idSol = String(req.body.idSolicitud || "").trim().toUpperCase();
-    const usuarioOp = req.body.usuarioOperador || "VENTANILLA";
+    const usuarioOp = operadorDe(req, "VENTANILLA");
     if (!idSol) return res.json({ exito: false, mensaje: "Folio de solicitud no recibido." });
 
     await client.query("BEGIN");
@@ -784,7 +871,8 @@ router.post("/ventanilla/aprobar", async (req, res) => {
     await registrarEventoAuditoria(
       "APROBACION_VENTANILLA",
       usuarioOp,
-      `Pre-solicitud ${idSol} aprobada en Ventanilla. Folio oficial asignado: #${folioOficial} (${nombreComp}).`
+      `Pre-solicitud ${idSol} aprobada en Ventanilla. Folio oficial asignado: #${folioOficial} (${nombreComp}).`,
+      req
     );
 
     res.json({
@@ -795,13 +883,26 @@ router.post("/ventanilla/aprobar", async (req, res) => {
   } catch (err) {
     await client.query("ROLLBACK");
     if (responderDuplicado(res, err)) return;
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[preregistro] POST /ventanilla/aprobar:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   } finally {
     client.release();
   }
 });
 
-router.put("/candidatos/:folio", async (req, res) => {
+router.put("/candidatos/:folio", validarCuerpo({
+  nombres: { ...R_NOMBRE, requerido: true },
+  a_paterno: { ...R_APELLIDO("Apellido paterno"), requerido: true },
+  a_materno: R_APELLIDO("Apellido materno"),
+  correo: { tipo: "correo", etiqueta: "Correo electrónico" },
+  telefono: { tipo: "telefono", etiqueta: "Teléfono" },
+  tel_particular: { tipo: "telefono", etiqueta: "Teléfono particular" },
+  tel_consultorio: { tipo: "telefono", etiqueta: "Teléfono del consultorio" },
+  dir_particular: R_DIRECCION("Dirección particular"),
+  dir_consultorio: R_DIRECCION("Dirección del consultorio"),
+  priv_sol: { etiqueta: "Privilegios solicitados", max: LIMITES.textoLargo },
+  relacion: { etiqueta: "Relación", max: 30 },
+}), async (req, res) => {
   const client = await pool.connect();
   try {
     const folio = String(req.params.folio || "").trim().toUpperCase();
@@ -833,7 +934,8 @@ router.put("/candidatos/:folio", async (req, res) => {
     res.json({ exito: true, mensaje: "Datos actualizados correctamente." });
   } catch (err) {
     await client.query("ROLLBACK");
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[preregistro] PUT /candidatos/:folio:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   } finally {
     client.release();
   }
@@ -850,7 +952,8 @@ router.delete("/candidatos/:folio", async (req, res) => {
     res.json({ exito: true, mensaje: "Folio eliminado de la bandeja exitosamente." });
   } catch (err) {
     await client.query("ROLLBACK");
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[preregistro] DELETE /candidatos/:folio:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   } finally {
     client.release();
   }
@@ -941,14 +1044,23 @@ router.get("/formato-impresion/:folio", async (req, res) => {
       dep: listaDeptos.length > 0 ? listaDeptos.map((d) => d.depNombre).join(" / ") : depFallback,
     });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[preregistro] GET /formato-impresion/:folio:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
 // PASOS DE CREACIÓN OFICIAL DE EXPEDIENTE
-router.post("/expediente/paso1", async (req, res) => {
+router.post("/expediente/paso1", validarCuerpo({
+  folioTemporal: { etiqueta: "Folio temporal", requerido: true, max: 50 },
+  folioDefinitivo: { etiqueta: "Folio definitivo", max: 50 },
+  idEmpleado: { etiqueta: "Número de empleado", max: 30 },
+  nacion: { etiqueta: "Nacionalidad", max: 50 },
+  relacionDetalle: { etiqueta: "Relación", max: LIMITES.corto },
+  curpDetectada: { tipo: "curp", etiqueta: "CURP" },
+}), async (req, res) => {
   try {
-    const { folioTemporal, folioDefinitivo, idEmpleado, nacion, relacionDetalle, curpDetectada, usuarioOperador } = req.body;
+    const { folioTemporal, folioDefinitivo, idEmpleado, nacion, relacionDetalle, curpDetectada } = req.body;
+    const usuarioOperador = operadorDe(req);
     const candRes = await pool.query("SELECT * FROM candidatos WHERE UPPER(TRIM(folio_candidato)) = $1 LIMIT 1", [
       String(folioTemporal).trim().toUpperCase(),
     ]);
@@ -990,7 +1102,8 @@ router.post("/expediente/paso1", async (req, res) => {
      reutilizado: true,
    });
  }
-    const folDefClean = String(folioDefinitivo).trim().toUpperCase();
+    // Folio oficial capturado en el wizard: letras, números y guiones (sin "/", "\\" ni "..").
+    const folDefClean = validarFolio(folioDefinitivo);
 
     const folderName = `${folDefClean} - ${nombreCompleto.replace(/[^a-zA-Z0-9 _-]/g, "").substring(0, 45)}`;
     const folderUrl = `/expedientes/${encodeURIComponent(folderName)}`;
@@ -1035,16 +1148,19 @@ router.post("/expediente/paso1", async (req, res) => {
     await registrarEventoAuditoria(
       "CREACION_EXPEDIENTE_PASO1",
       usuarioOperador || "SISTEMA",
-      `Paso 1 completado. Folio Oficial #${folDefClean} aperturado para ${nombreCompleto}.`
+      `Paso 1 completado. Folio Oficial #${folDefClean} aperturado para ${nombreCompleto}.`,
+      req
     );
 
     res.json({ exito: true, folderId: folderName, folioOficial: folDefClean, folderUrl });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    if (responderErrorSubida(res, err)) return;
+    if (responderDuplicado(res, err)) return;
+    responderError500(res, "expediente/paso1", err);
   }
 });
 
-router.patch("/expediente/paso2", async (req, res) => {
+router.patch("/expediente/paso2", validarCuerpo({}, { maxTextoLibre: LIMITES.texto }), async (req, res) => {
   try {
     const { folioOficial, cedMcp, foTitEsp, tituloEsp, cedEsp } = req.body;
     await pool.query(
@@ -1053,11 +1169,12 @@ router.patch("/expediente/paso2", async (req, res) => {
     );
     res.json({ exito: true });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[preregistro] PATCH /expediente/paso2:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
-router.patch("/expediente/paso3", async (req, res) => {
+router.patch("/expediente/paso3", validarCuerpo({}, { maxTextoLibre: LIMITES.texto }), async (req, res) => {
   try {
     const { folioOficial, titCons, titCert, inicioCert, finCert, folioCert } = req.body;
     await pool.query(
@@ -1066,11 +1183,12 @@ router.patch("/expediente/paso3", async (req, res) => {
     );
     res.json({ exito: true });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[preregistro] PATCH /expediente/paso3:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
-router.patch("/expediente/paso4", async (req, res) => {
+router.patch("/expediente/paso4", validarCuerpo({}, { maxTextoLibre: LIMITES.texto }), async (req, res) => {
   try {
     const { folioOficial, expRc, numCont, inicioRc, finRc } = req.body;
     await pool.query(
@@ -1079,7 +1197,8 @@ router.patch("/expediente/paso4", async (req, res) => {
     );
     res.json({ exito: true });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[preregistro] PATCH /expediente/paso4:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 
@@ -1089,19 +1208,41 @@ router.post("/expediente/subir-archivo", async (req, res) => {
     if (!folderId || !archivoObj || !archivoObj.data) {
       return res.json({ exito: false, mensaje: "Archivo o carpeta inválida." });
     }
-    const cleanB64 = archivoObj.data.includes(",") ? archivoObj.data.split(",")[1] : archivoObj.data;
-    const safeFile = String(archivoObj.name || "documento.pdf").replace(/[^a-zA-Z0-9._-]/g, "_");
-    const targetDir = path.join(EXPEDIENTES_DIR, folderId);
+    // folderId debe ser un único nombre de carpeta de expediente (p. ej. "101 - APELLIDO NOMBRE" o
+    // "19_NOMBRE_APELLIDO"): sin separadores de ruta ni puntos, para impedir path traversal.
+    const folderRaw = String(folderId);
+    const folderSeguro = path.basename(folderRaw);
+    if (folderSeguro !== folderRaw || !/^[A-Za-z0-9][A-Za-z0-9 _\-ÑñÁÉÍÓÚáéíóúÜü]{0,119}$/.test(folderSeguro)) {
+      return res.status(400).json({ exito: false, mensaje: "Identificador de carpeta de expediente inválido." });
+    }
+    // Tipo real por magic bytes (PDF/JPEG/PNG) y límite de 20 MB; la extensión sale del tipo
+    // detectado, nunca de archivoObj.name (un .html/.svg nunca llega a disco).
+    const { buffer, ext } = decodificarArchivo(archivoObj);
+    const safeFile = sanitizarNombreBase(archivoObj.name, "documento", 100) + ext;
+    const targetDir = rutaDentroDeExpedientes(folderSeguro);
+    const targetFile = rutaDentroDeExpedientes(folderSeguro, safeFile);
+    if (!targetFile.startsWith(targetDir + path.sep)) {
+      return res.status(400).json({ exito: false, mensaje: "Ruta de archivo fuera del directorio de expedientes." });
+    }
     fs.mkdirSync(targetDir, { recursive: true });
-    fs.writeFileSync(path.join(targetDir, safeFile), Buffer.from(cleanB64, "base64"));
+    fs.writeFileSync(targetFile, buffer);
+    await registrarSubida(req, folderSeguro, safeFile, `/expedientes/${encodeURIComponent(folderSeguro)}/${encodeURIComponent(safeFile)}`);
 
-    res.json({ exito: true, url: `/expedientes/${encodeURIComponent(folderId)}/${encodeURIComponent(safeFile)}` });
+    res.json({ exito: true, url: `/expedientes/${encodeURIComponent(folderSeguro)}/${encodeURIComponent(safeFile)}` });
   } catch (err) {
-    res.status(500).json({ exito: false, mensaje: err.message });
+    if (responderErrorSubidaRegistrada(req, res, err, "expediente/subir-archivo")) return;
+    responderError500(res, "expediente/subir-archivo", err);
   }
 });
 
-router.post("/expediente/finalizar", async (req, res) => {
+router.post("/expediente/finalizar", validarCuerpo({
+  folioTemporal: { etiqueta: "Folio temporal", requerido: true, max: 50 },
+  folioOficial: { etiqueta: "Folio oficial", requerido: true, max: 50 },
+  entregadoAPriv: { etiqueta: "Entregado a", max: 150 },
+  profesor1: { etiqueta: "Profesor 1", max: 150 },
+  profesor2: { etiqueta: "Profesor 2", max: 150 },
+  privilegiosDictamen: { tipo: "lista", etiqueta: "Privilegios del dictamen", maxElementos: 2000, maxElemento: 2000, objetos: true },
+}, { maxTextoLibre: LIMITES.texto }), async (req, res) => {
   const client = await pool.connect();
   try {
     const { folioTemporal, folioOficial, fechaFormatoPriv, fechaEntregaPriv, entregadoAPriv, profesor1, profesor2, privilegiosDictamen } = req.body;
@@ -1172,10 +1313,10 @@ router.post("/expediente/finalizar", async (req, res) => {
               <p style="margin: 4px 0 0; font-size: 13px; opacity: 0.9;">Sistema de Privilegios Médicos — Jefatura de Recursos Humanos</p>
             </div>
             <div style="padding: 24px;">
-              <p>Estimado(a) <strong>Dr(a). ${nombreCompleto}</strong>,</p>
+              <p>Estimado(a) <strong>Dr(a). ${escaparHtml(nombreCompleto)}</strong>,</p>
               <p>Le confirmamos que su documentación ha sido validada y su expediente de credencialización médica ha sido creado exitosamente.</p>
               <div style="background: #f4f7fb; border-left: 4px solid #0d47a1; padding: 12px 16px; margin: 16px 0;">
-                <strong>Folio Oficial Asignado:</strong> ${folDef}<br>
+                <strong>Folio Oficial Asignado:</strong> ${escaparHtml(folDef)}<br>
                 <strong>Estatus Actual:</strong> Integración de Expediente / En turno para Comité de Credenciales
               </div>
               <p style="font-size: 13px; color: #555;">Se le notificará por este mismo medio una vez que el Comité de Credenciales emita el dictamen correspondiente sobre sus privilegios.</p>
@@ -1183,7 +1324,7 @@ router.post("/expediente/finalizar", async (req, res) => {
             </div>
           </div>`;
         await enviarCorreoInstitucional(String(med.correo).trim().toLowerCase(), asunto, html);
-        const operador = (req.body && req.body.usuarioOperador) || (req.usuarioSesion && req.usuarioSesion.correo) || "SISTEMA";
+        const operador = operadorDe(req);
         await pool.query(
           "INSERT INTO historial_correos (fecha_envio, folio, correo_destino, tipo_aviso, enviado_por) VALUES (NOW(), $1, $2, $3, $4)",
           [folDef, String(med.correo).trim().toLowerCase(), "CONFIRMACIÓN DE EXPEDIENTE CREADO", operador]
@@ -1196,14 +1337,18 @@ router.post("/expediente/finalizar", async (req, res) => {
     res.json({ exito: true, mensaje: `Expediente oficial ${folDef} aperturado y finalizado exitosamente.` });
   } catch (err) {
     await client.query("ROLLBACK");
-    res.status(500).json({ exito: false, mensaje: err.message });
+    console.error("[preregistro] POST /expediente/finalizar:", err);
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   } finally {
     client.release();
   }
 });
 
 
-router.patch("/candidatos/:folio/entrega-solicitud", async (req, res) => {
+router.patch("/candidatos/:folio/entrega-solicitud", validarCuerpo({
+  fechaRecogioSolicitud: { tipo: "fechaFlexible", etiqueta: "Fecha en que recogió la solicitud" },
+  entregadoSolicitudA: { etiqueta: "Entregado a", max: 150 },
+}), async (req, res) => {
   try {
     const folClean = String(req.params.folio || "").trim().toUpperCase();
     const { recogioSolicitud, fechaRecogioSolicitud, entregadoSolicitudA } = req.body || {};
@@ -1229,7 +1374,7 @@ router.patch("/candidatos/:folio/entrega-solicitud", async (req, res) => {
     res.json({ exito: true });
   } catch (err) {
     console.error("Error en /candidatos/:folio/entrega-solicitud:", err);
-    res.status(500).json({ exito: false, mensaje: err.message });
+    res.status(500).json({ exito: false, mensaje: "Error interno del servidor." });
   }
 });
 

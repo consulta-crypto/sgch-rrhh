@@ -4,17 +4,36 @@ require('dotenv').config({ path: path.join(__dirname, '../.env') });
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
-const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
 const pool = require('./db');
-const { verificarToken, requerirRol } = require('./middleware/auth');
+const seg = require('./lib/seguridad');
+const { verificarToken, requerirRol, firmarToken } = require('./middleware/auth');
 
 process.on('unhandledRejection', (err) => console.error('[UNHANDLED_REJECTION]', err));
 
 const app = express();
-app.use(helmet({ contentSecurityPolicy: false }));
-app.use(cors());
-app.use(express.json({ limit: '10mb' }));
+app.disable('x-powered-by');
+// Detrás de un proxy/túnel TLS definir TRUST_PROXY (n.º de saltos) para que req.ip sea el cliente real.
+const TRUST_PROXY = process.env.TRUST_PROXY;
+if (TRUST_PROXY && TRUST_PROXY !== 'false') {
+  const saltos = /^\d+$/.test(TRUST_PROXY) ? Number(TRUST_PROXY) : null;
+  app.set('trust proxy', saltos ?? (TRUST_PROXY === 'true' ? 1 : TRUST_PROXY));
+}
+app.use(helmet({
+  contentSecurityPolicy: { useDefaults: false, directives: seg.CSP_DIRECTIVAS },
+  strictTransportSecurity: process.env.ENABLE_HSTS === 'true',
+}));
+app.use(cors(seg.corsOpciones()));
+app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+// Límites de body: la importación de CSV de plantilla es la única que necesita más.
+app.use('/api/empleados/importar-csv', express.json({ limit: '8mb' }));
+app.use(express.json({ limit: '2mb' }));
+
+// Rate limiting: endpoints públicos por token de paquete; el login usa bloqueo por fallos (más abajo).
+const limitePublico = seg.crearRateLimiter({ ventanaMs: 60 * 1000, max: 300 });
+app.use('/api/public', limitePublico);
+const LIMITE_FALLOS_USUARIO = seg.crearLimiteFallos({ max: 8, ventanaMs: 15 * 60 * 1000 });
+const LIMITE_FALLOS_IP = seg.crearLimiteFallos({ max: 100, ventanaMs: 15 * 60 * 1000 });
+const LIMITE_REAUTH = seg.crearLimiteFallos({ max: 5, ventanaMs: 15 * 60 * 1000 });
 app.use((req, res, next) => {
   if (req.path === '/' || req.path.endsWith('.html')) {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
@@ -27,7 +46,7 @@ app.use(express.static(path.join(__dirname, '../public')));
 async function migrarMatriculaPersona(client, actual, nuevoId, patchObj, empCols, motivo, usuario) {
   const idAnt = String(actual.id_empleado);
   const dup = await client.query('SELECT id_empleado FROM empleados WHERE id_empleado = $1', [nuevoId]);
-  if (dup.rows.length) throw new Error(`El número de empleado "${nuevoId}" ya pertenece a otro trabajador activo.`);
+  if (dup.rows.length) throw new seg.ErrorNegocio(`El número de empleado "${nuevoId}" ya pertenece a otro trabajador activo.`);
   const nuevoReg = { ...actual, ...patchObj, id_empleado: nuevoId };
   const cols = Object.keys(nuevoReg).filter((k) => empCols.has(k) && k !== 'updated_at');
   const vals = cols.map((k) => nuevoReg[k]);
@@ -209,16 +228,20 @@ async function asegurarTablasSoporte() {
   })();
   return __promise_asegurarTablasSoporte;
 }
+// Preparación de esquema al arrancar. Antes se ejecutaba al importar el módulo; ahora solo cuando
+// el servicio arranca (require.main === module), para que importar el módulo (pruebas) no abra conexiones a la BD.
+function inicializarEsquemaAlArrancar() {
     Promise.resolve().catch(() => {});
     pool.query("INSERT INTO descripciones_puesto (codigo_dp, titulo_puesto, version_dp, activo) VALUES ('DP_PEND', 'PENDIENTE DE ASIGNAR', '1.0', TRUE) ON CONFLICT (codigo_dp) DO NOTHING").catch(() => {});
     pool.query(`
-      
+
       UPDATE empleados SET excluido_evaluacion = TRUE WHERE UPPER(COALESCE(codigo_dp, '')) LIKE 'DPM%' AND excluido_evaluacion = FALSE;
     `).catch(() => {});
     asegurarTablasSoporte().catch(() => {});
     asegurarTablaPerfilActividades().catch(() => {});
     asegurarTablaFeaAsignadas().catch(() => {});
     asegurarTablasFase2().catch(() => {});
+}
 
 function incrementarVersionTexto(versionActual) {
   const txt = String(versionActual || '').trim();
@@ -514,14 +537,24 @@ app.get('/api/health', async (req, res) => {
     res.json({ status: 'ok', puestos_cargados: Number(r.rows[0].total_dp) });
   } catch (err) {
     console.error('[GET /api/health]', err);
-    res.status(500).json({ status: 'error', detalle: err.message });
+    res.status(500).json({ status: 'error' });
   }
 });
 
 app.post('/api/auth/login', async (req, res) => {
-  const { username, password } = req.body;
-  if (!username || !password) {
-    return res.status(400).json({ error: 'Usuario y contraseña requeridos' });
+  const cred = seg.validarCredenciales(req.body);
+  if (!cred.ok) {
+    return res.status(400).json({ error: cred.error });
+  }
+  const { username, password } = cred;
+  const claveUsuario = `u:${username.toLowerCase()}`;
+  const claveIp = `ip:${req.ip}`;
+
+  const espera = Math.max(LIMITE_FALLOS_USUARIO.bloqueado(claveUsuario), LIMITE_FALLOS_IP.bloqueado(claveIp));
+  if (espera > 0) {
+    seg.bitacora('login_bloqueado', { ip: req.ip, usuario: username.slice(0, 64) });
+    res.set('Retry-After', String(espera));
+    return res.status(429).json({ error: 'Demasiados intentos fallidos. Intenta más tarde.' });
   }
 
   try {
@@ -531,22 +564,33 @@ app.post('/api/auth/login', async (req, res) => {
     );
     const user = result.rows[0];
 
-    if (!user || !user.activo) {
+    // Siempre se ejecuta bcrypt (contra un hash falso si el usuario no existe o está inactivo):
+    // el tiempo de respuesta no revela si el usuario existe.
+    const valida = await seg.compararConstante(password, user && user.activo ? user.password_hash : null);
+    if (!valida) {
+      LIMITE_FALLOS_USUARIO.fallo(claveUsuario);
+      LIMITE_FALLOS_IP.fallo(claveIp);
+      seg.bitacora('login_fallido', { ip: req.ip, usuario: username.slice(0, 64) });
       return res.status(401).json({ error: 'Credenciales inválidas' });
     }
+    LIMITE_FALLOS_USUARIO.exito(claveUsuario);
 
-    const valida = await bcrypt.compare(password, user.password_hash);
-    if (!valida) {
-      return res.status(401).json({ error: 'Credenciales inválidas' });
+    // Re-hash transparente a coste 12 cuando el hash almacenado es más débil (best effort).
+    if (seg.necesitaRehash(user.password_hash)) {
+      try {
+        const nuevo = await seg.hashear(password);
+        await pool.query('UPDATE usuarios SET password_hash = $1 WHERE id = $2', [nuevo, user.id]);
+        seg.bitacora('password_rehash', { usuario: username.slice(0, 64) });
+      } catch (e) {
+        console.error('[POST /api/auth/login] re-hash fallido:', e);
+      }
     }
 
     await pool.query('UPDATE usuarios SET ultimo_acceso = NOW() WHERE id = $1', [user.id]);
+    seg.bitacora('login_ok', { ip: req.ip, usuario: username.slice(0, 64), rol: user.rol });
 
-    const token = jwt.sign(
-      { id: user.id, username: user.username, rol: user.rol },
-      process.env.JWT_SECRET,
-      { expiresIn: '12h' }
-    );
+    // HS256 fijado, emisor y vida corta (4 h); la validez real se confirma en BD en cada petición.
+    const token = firmarToken(user);
 
     res.json({
       token,
@@ -561,6 +605,12 @@ app.post('/api/auth/login', async (req, res) => {
     console.error('[POST /api/auth/login]', err);
     res.status(500).json({ error: 'Error interno en login' });
   }
+});
+
+// Confirma que el token sigue siendo válido (usuario activo y rol vigente en BD). Útil para que otros
+// módulos (p. ej. el portal) validen la sesión en lugar de confiar solo en la firma.
+app.get('/api/auth/sesion', verificarToken, (req, res) => {
+  res.json({ ok: true, usuario: { id: req.usuario.id, username: req.usuario.username, rol: req.usuario.rol } });
 });
 
 app.get(
@@ -579,7 +629,7 @@ app.get(
         res.json(fallback.rows);
       } catch (e2) {
         console.error('[GET /api/areas]', e2);
-        res.status(500).json({ error: e2.message });
+        res.status(500).json({ error: seg.msgCliente(e2) });
       }
     }
   }
@@ -616,7 +666,7 @@ app.get(
       res.json(result.rows);
     } catch (err) {
       console.error('[GET /api/puestos]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     }
   }
 );
@@ -631,7 +681,7 @@ app.get(
       res.json({ siguiente_codigo });
     } catch (err) {
       console.error('[GET /api/puestos/siguiente-codigo]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     }
   }
 );
@@ -705,7 +755,7 @@ app.post(
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch (_) {}
       console.error('[POST /api/puestos]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     } finally {
       if (client) client.release();
     }
@@ -845,7 +895,7 @@ app.get(
       });
     } catch (err) {
       console.error('[GET /api/puestos/:codigo_dp]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     }
   }
 );
@@ -882,9 +932,10 @@ app.post(
         const k = normP(e.nombre, e.apellido_paterno, e.apellido_materno, e.nombre_completo);
         if (k) { if (!empPorNom.has(k)) empPorNom.set(k, []); empPorNom.get(k).push(e); }
       }
+      // Resolver empleados por search_path (está en rrhh_maestro, no en current_schema()).
       const empColsRes = await client.query(
-        `SELECT column_name FROM information_schema.columns
-         WHERE table_schema = current_schema() AND table_name = 'empleados'`
+        `SELECT attname AS column_name FROM pg_attribute
+         WHERE attrelid = 'empleados'::regclass AND attnum > 0 AND NOT attisdropped`
       );
 
       const dpsValidos = new Set(['DP_PEND']);
@@ -1109,7 +1160,7 @@ app.post(
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch (_) {}
       console.error('[POST /api/empleados/importar-csv]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     } finally {
       if (client) client.release();
     }
@@ -1222,7 +1273,7 @@ app.post(
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch (_) {}
       console.error('[POST /api/puestos/:codigo_dp/funciones]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     } finally {
       if (client) client.release();
     }
@@ -1282,7 +1333,7 @@ app.patch(
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch (_) {}
       console.error('[PATCH /api/actividades/:id/descripcion]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     } finally {
       if (client) client.release();
     }
@@ -1337,7 +1388,7 @@ app.post(
       res.status(201).json(ins.rows[0]);
     } catch (err) {
       console.error('[POST /api/actividades/:id/control-cambios]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     }
   }
 );
@@ -1394,7 +1445,7 @@ app.patch(
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch (_) {}
       console.error('[PATCH /api/control-cambios/:ccId/resolver]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     } finally {
       if (client) client.release();
     }
@@ -1451,7 +1502,7 @@ app.patch(
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch (_) {}
       console.error('[PATCH /api/actividades/:id/estatus]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     } finally {
       if (client) client.release();
     }
@@ -1591,7 +1642,7 @@ app.get(
       res.json({ empleado: emp, area_activa: areaActiva || null, lote, actividades, folio_actual, perfil_memoria: { configurado: perfilMem.configurado, actualizado_en: perfilMem.actualizado_en, actualizado_por: perfilMem.actualizado_por } });
     } catch (err) {
       console.error('[GET /api/empleados/:id_empleado/evaluacion]', req.params.id_empleado, err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     }
   }
 );
@@ -1704,7 +1755,7 @@ app.post(
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch (_) {}
       console.error('[POST /api/evaluaciones]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     } finally {
       if (client) client.release();
     }
@@ -1834,7 +1885,7 @@ app.get(
       });
     } catch (err) {
       console.error('[GET /api/evaluaciones/corte-firmas]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     }
   }
 );
@@ -1870,7 +1921,7 @@ app.patch('/api/empleados/:id_empleado/exclusion', verificarToken, requerirRol('
     res.json({ ok: true, id_empleado: idEmp, excluido_evaluacion: nuevoExcl, exclusion_manual: excluir });
   } catch (err) {
     console.error('[PATCH /api/empleados/:id_empleado/exclusion]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   }
 });
 
@@ -1902,7 +1953,7 @@ app.get('/api/areas/directorio', verificarToken, requerirRol('SUPER_ADMIN', 'CON
     res.json(r.rows);
   } catch (err) {
     console.error('[GET /api/areas/directorio]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   }
 });
 
@@ -1967,7 +2018,7 @@ app.patch('/api/areas/:codigo_area', verificarToken, requerirRol('SUPER_ADMIN'),
     });
   } catch (err) {
     console.error('[PATCH /api/areas/:codigo_area]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   }
 });
 
@@ -2022,7 +2073,7 @@ app.get('/api/planes-mejoramiento', verificarToken, requerirRol('SUPER_ADMIN', '
     res.json(r.rows);
   } catch (err) {
     console.error('[GET /api/planes-mejoramiento]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   }
 });
 
@@ -2085,7 +2136,7 @@ app.post('/api/planes-mejoramiento', verificarToken, requerirRol('SUPER_ADMIN', 
     res.json({ ok: true, plan: upd.rows[0] });
   } catch (err) {
     console.error('[POST /api/planes-mejoramiento]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   }
 });
 
@@ -2114,7 +2165,7 @@ app.patch('/api/planes-mejoramiento/:id', verificarToken, requerirRol('SUPER_ADM
     res.json({ ok: true, plan: r.rows[0] });
   } catch (err) {
     console.error('[PATCH /api/planes-mejoramiento/:id]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   }
 });
 
@@ -2132,13 +2183,21 @@ app.post('/api/public/paquete/:token/plan-mejoramiento', async (req, res) => {
 
   try {
     await asegurarTablasSoporte();
-    const pRes = await pool.query('SELECT * FROM paquetes_area_enlaces WHERE token = $1 AND activo = TRUE', [token]);
-    if (!pRes.rows.length) return res.status(403).json({ error: 'Enlace no valido o cerrado.' });
-    const paq = pRes.rows[0];
+    const vig = await obtenerPaquetePublicoVigente(pool, token);
+    if (vig.error) return res.status(403).json({ error: vig.error });
+    const paq = vig.paq;
 
     const empRes = await pool.query('SELECT id_empleado, codigo_dp, codigo_area FROM empleados WHERE id_empleado = $1 AND codigo_area = $2', [idEmp, paq.codigo_area]);
     if (!empRes.rows.length) return res.status(404).json({ error: 'Trabajador no pertenece a esta area.' });
     const emp = empRes.rows[0];
+
+    // Tras la negativa de firma solo se admite el PMID que acompaña a ese acto (el primero); no planes adicionales.
+    if (await folioBloqueadoPorFirma(pool, paq.lote_id, idEmp)) {
+      const pmPrev = await pool.query('SELECT 1 FROM planes_mejoramiento WHERE lote_id = $1 AND id_empleado = $2 LIMIT 1', [paq.lote_id, idEmp]);
+      if (pmPrev.rows.length) {
+        return res.status(409).json({ error: 'La evaluación ya tiene registrada la constancia de firma y su plan de mejoramiento; no puede modificarse.' });
+      }
+    }
 
     const prom = b.promedio_puntos !== undefined && b.promedio_puntos !== null ? Number(b.promedio_puntos) : null;
     const brechasJson = JSON.stringify(Array.isArray(b.brechas) ? b.brechas : []);
@@ -2183,7 +2242,7 @@ app.post('/api/public/paquete/:token/plan-mejoramiento', async (req, res) => {
     res.json({ ok: true, plan: upd.rows[0] });
   } catch (err) {
     console.error('[POST /api/public/paquete/:token/plan-mejoramiento]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   }
 });
 
@@ -2223,12 +2282,12 @@ app.post('/api/public/paquete/:token/proponer-actividad', async (req, res) => {
   try {
     client = await pool.connect();
     await client.query('BEGIN');
-    const pRes = await client.query('SELECT * FROM paquetes_area_enlaces WHERE token = $1 AND activo = TRUE', [token]);
-    if (!pRes.rows.length) {
+    const vig = await obtenerPaquetePublicoVigente(client, token);
+    if (vig.error) {
       try { await client.query('ROLLBACK'); } catch (_) {}
-      return res.status(403).json({ error: 'Enlace no válido o cerrado.' });
+      return res.status(403).json({ error: vig.error });
     }
-    const paq = pRes.rows[0];
+    const paq = vig.paq;
     const areaLimpia = String(paq.codigo_area || '').trim();
 
     const dpRes = await client.query('SELECT codigo_dp FROM descripciones_puesto WHERE codigo_dp = $1', [codigoDp]);
@@ -2274,7 +2333,7 @@ app.post('/api/public/paquete/:token/proponer-actividad', async (req, res) => {
   } catch (err) {
     try { await client.query('ROLLBACK'); } catch (_) {}
     console.error('[POST /api/public/paquete/:token/proponer-actividad]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   } finally {
     if (client) client.release();
   }
@@ -2318,7 +2377,7 @@ app.post('/api/propuestas-area', verificarToken, requerirRol('SUPER_ADMIN', 'CON
   } catch (err) {
     try { await client.query('ROLLBACK'); } catch (_) {}
     console.error('[POST /api/propuestas-area]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   } finally {
     if (client) client.release();
   }
@@ -2340,7 +2399,7 @@ app.get('/api/pendientes-dp', verificarToken, requerirRol('SUPER_ADMIN', 'CONSUL
     res.json({ total: r.rows.length, empleados: r.rows });
   } catch (err) {
     console.error('[GET /api/pendientes-dp]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   }
 });
 
@@ -2363,7 +2422,7 @@ app.get('/api/propuestas-area', verificarToken, requerirRol('SUPER_ADMIN', 'CONS
     res.json(r.rows);
   } catch (err) {
     console.error('[GET /api/propuestas-area]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   }
 });
 
@@ -2452,7 +2511,7 @@ app.patch('/api/propuestas-area/:id', verificarToken, requerirRol('SUPER_ADMIN')
   } catch (err) {
     try { await client.query('ROLLBACK'); } catch (_) {}
     console.error('[PATCH /api/propuestas-area/:id]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   } finally {
     if (client) client.release();
   }
@@ -2471,7 +2530,7 @@ app.get('/api/cortes', verificarToken, requerirRol('SUPER_ADMIN', 'CONSULTA_RRHH
     res.json(r.rows);
   } catch (err) {
     console.error('[GET /api/cortes]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   }
 });
 
@@ -2528,7 +2587,7 @@ app.post('/api/cortes', verificarToken, requerirRol('SUPER_ADMIN'), async (req, 
   } catch (err) {
     try { await client.query('ROLLBACK'); } catch (_) {}
     console.error('[POST /api/cortes]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   } finally {
     if (client) client.release();
   }
@@ -2562,10 +2621,15 @@ app.get('/api/cortes/:lote_id/paquetes', verificarToken, requerirRol('SUPER_ADMI
       ORDER BY p.codigo_area
     `, [loteId]);
 
-    res.json({ corte: lRes.rows[0], paquetes: pRes.rows });
+    // A1: el token del paquete da acceso público a la evaluación del área; solo SUPER_ADMIN lo ve.
+    const esSuperAdmin = req.usuario && req.usuario.rol === 'SUPER_ADMIN';
+    const corte = { ...lRes.rows[0] };
+    const paquetes = pRes.rows.map((p) => (esSuperAdmin ? p : { ...p, token: null }));
+    if (!esSuperAdmin) corte.token = null;
+    res.json({ corte, paquetes });
   } catch (err) {
     console.error('[GET /api/cortes/:lote_id/paquetes]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   }
 });
 
@@ -2595,7 +2659,7 @@ app.patch('/api/paquetes/:id', verificarToken, requerirRol('SUPER_ADMIN'), async
     res.json({ ok: true, id: idPaq, jefe_asignado: nuevoJefe, activo: nuevoActivo, token: nuevoToken });
   } catch (err) {
     console.error('[PATCH /api/paquetes/:id]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   }
 });
 
@@ -2606,16 +2670,16 @@ app.get('/api/public/paquete/:token', async (req, res) => {
   try {
     await asegurarTablasSoporte();
     const pRes = await pool.query(`
-      SELECT p.*, l.titulo AS lote_titulo, l.periodo AS lote_periodo, l.activo AS lote_activo,
+      SELECT p.*, l.titulo AS lote_titulo, l.periodo AS lote_periodo, l.activo AS lote_activo, l.estatus AS lote_estatus,
         a.titulo_area, a.jefe_nombre
       FROM paquetes_area_enlaces p
-      JOIN lotes_evaluacion l ON l.id = p.lote_id
+      JOIN lotes_evaluacion l ON l.id::text = p.lote_id::text
       LEFT JOIN areas a ON a.codigo_area = p.codigo_area
       WHERE p.token = $1
     `, [token]);
     if (!pRes.rows.length) return res.status(404).json({ error: 'Enlace de evaluación no válido o inexistente.' });
     const paq = pRes.rows[0];
-    if (!paq.activo || !paq.lote_activo) {
+    if (!paq.activo || !paq.lote_activo || String(paq.lote_estatus || '').trim().toUpperCase() !== 'ABIERTO') {
       return res.status(403).json({ error: 'Este enlace de evaluación se encuentra cerrado o desactivado por Recursos Humanos.' });
     }
 
@@ -2653,7 +2717,7 @@ app.get('/api/public/paquete/:token', async (req, res) => {
     });
   } catch (err) {
     console.error('[GET /api/public/paquete/:token]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   }
 });
 
@@ -2664,6 +2728,8 @@ app.patch('/api/public/paquete/:token/evaluador', async (req, res) => {
   const cargo = String((req.body && req.body.evaluador_cargo) || '').trim() || null;
   if (!nombre) return res.status(400).json({ error: 'Ingresa el nombre completo del evaluador.' });
   try {
+    const vig = await obtenerPaquetePublicoVigente(pool, token);
+    if (vig.error) return res.status(403).json({ error: vig.error });
     const r = await pool.query(
       `UPDATE paquetes_area_enlaces
        SET evaluador_confirmado = $1, evaluador_matricula = $2, evaluador_cargo = $3, ultimo_acceso = NOW()
@@ -2674,17 +2740,73 @@ app.patch('/api/public/paquete/:token/evaluador', async (req, res) => {
     res.json({ ok: true });
   } catch (err) {
     console.error('[PATCH /api/public/paquete/:token/evaluador]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   }
 });
+
+// A10: un enlace público solo es utilizable si el paquete y su corte están activos y el corte sigue ABIERTO.
+async function obtenerPaquetePublicoVigente(db, token) {
+  const r = await db.query(
+    `SELECT p.*, l.activo AS lote_activo, l.estatus AS lote_estatus
+     FROM paquetes_area_enlaces p
+     JOIN lotes_evaluacion l ON l.id::text = p.lote_id::text
+     WHERE p.token = $1`,
+    [token]
+  );
+  if (!r.rows.length) return { error: 'Enlace no válido o inactivo.' };
+  const paq = r.rows[0];
+  if (!paq.activo || !paq.lote_activo) return { error: 'Enlace no válido o inactivo.' };
+  if (String(paq.lote_estatus || '').trim().toUpperCase() !== 'ABIERTO') {
+    return { error: 'El corte de evaluación está cerrado o expirado.' };
+  }
+  return { paq };
+}
+
+// A10: tras registrar la negativa de firma ante testigos (Política 5.7) el folio queda bloqueado.
+async function folioBloqueadoPorFirma(db, loteId, idEmp) {
+  const r = await db.query(
+    'SELECT negativa_firma FROM evaluaciones_folios WHERE lote_id = $1::text AND id_empleado = $2',
+    [String(loteId), idEmp]
+  );
+  return r.rows.some((f) => f.negativa_firma === true);
+}
+
+// A11: catálogo de actividades evaluables del trabajador (mismas reglas que se muestran al evaluador).
+async function obtenerActividadesPublicas(db, codigoArea, codigoDp) {
+  const actGen = await db.query(
+    `SELECT a.codigo_actividad, a.descripcion, a.estatus_aprobacion, f.codigo_funcion, f.descripcion AS funcion_clave_desc, 'GENERAL' AS alcance
+     FROM dp_actividades a
+     LEFT JOIN dp_funciones f ON f.id = a.funcion_id
+     WHERE a.codigo_dp = $1 AND a.activa = TRUE AND a.estatus_aprobacion = 'APROBADA'
+     ORDER BY a.codigo_actividad, a.id`,
+    [codigoDp]
+  );
+  let actAreaRows = [];
+  try {
+    const actArea = await db.query(
+      `SELECT aa.codigo_actividad, aa.descripcion, aa.estatus_aprobacion,
+              COALESCE(aa.codigo_funcion, f.codigo_funcion) AS codigo_funcion,
+              f.descripcion AS funcion_clave_desc, 'AREA' AS alcance
+       FROM area_dp_actividades aa
+       LEFT JOIN dp_funciones f ON f.id = aa.funcion_id
+       WHERE aa.codigo_area = $1 AND aa.codigo_dp = $2 AND aa.activa = TRUE AND aa.estatus_aprobacion IN ('APROBADA', 'PENDIENTE')
+       ORDER BY aa.codigo_actividad, aa.id`,
+      [codigoArea, codigoDp]
+    );
+    actAreaRows = actArea.rows;
+  } catch (_) {}
+  return [...actGen.rows, ...actAreaRows];
+}
+
+const CALIFICACIONES_VALIDAS = new Set(['S', 'A', 'B', 'C', 'D']);
 
 app.get('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) => {
   const token = String(req.params.token || '').trim();
   const idEmp = String(req.params.id_empleado || '').trim();
   try {
-    const pRes = await pool.query('SELECT * FROM paquetes_area_enlaces WHERE token = $1 AND activo = TRUE', [token]);
-    if (!pRes.rows.length) return res.status(403).json({ error: 'Enlace no válido o inactivo.' });
-    const paq = pRes.rows[0];
+    const vig = await obtenerPaquetePublicoVigente(pool, token);
+    if (vig.error) return res.status(403).json({ error: vig.error });
+    const paq = vig.paq;
 
     const empRes = await pool.query(`
       SELECT e.*, d.titulo_puesto, a.titulo_area
@@ -2700,29 +2822,7 @@ app.get('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) => 
       `SELECT id, codigo_funcion, descripcion FROM dp_funciones WHERE codigo_dp = $1 ORDER BY codigo_funcion, id`,
       [emp.codigo_dp]
     );
-    const actGen = await pool.query(
-      `SELECT a.codigo_actividad, a.descripcion, a.estatus_aprobacion, f.codigo_funcion, f.descripcion AS funcion_clave_desc, 'GENERAL' AS alcance
-       FROM dp_actividades a
-       LEFT JOIN dp_funciones f ON f.id = a.funcion_id
-       WHERE a.codigo_dp = $1 AND a.activa = TRUE AND a.estatus_aprobacion = 'APROBADA'
-       ORDER BY a.codigo_actividad, a.id`,
-      [emp.codigo_dp]
-    );
-    let actAreaRows = [];
-    try {
-      const actArea = await pool.query(
-        `SELECT aa.codigo_actividad, aa.descripcion, aa.estatus_aprobacion,
-                COALESCE(aa.codigo_funcion, f.codigo_funcion) AS codigo_funcion,
-                f.descripcion AS funcion_clave_desc, 'AREA' AS alcance
-         FROM area_dp_actividades aa
-         LEFT JOIN dp_funciones f ON f.id = aa.funcion_id
-         WHERE aa.codigo_area = $1 AND aa.codigo_dp = $2 AND aa.activa = TRUE AND aa.estatus_aprobacion IN ('APROBADA', 'PENDIENTE')
-         ORDER BY aa.codigo_actividad, aa.id`,
-        [paq.codigo_area, emp.codigo_dp]
-      );
-      actAreaRows = actArea.rows;
-    } catch (_) {}
-    const actividades = [...actGen.rows, ...actAreaRows];
+    const actividades = await obtenerActividadesPublicas(pool, paq.codigo_area, emp.codigo_dp);
 
     const detRes = await pool.query(
       `SELECT codigo_actividad, calificacion_habilidades, calificacion_conocimientos, calificacion_resultados, observaciones
@@ -2739,8 +2839,10 @@ app.get('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) => 
       if (fRes.rows.length) folio_actual = fRes.rows[0];
     } catch (_) {}
     const perfilMem = await obtenerPerfilMemoriaEmpleado(pool, emp, paq.codigo_area);
+    const bloqueadoFirma = await folioBloqueadoPorFirma(pool, paq.lote_id, idEmp);
     res.json({
       empleado: emp,
+      bloqueado_firma: bloqueadoFirma,
       folio: folRes.rows[0] || null,
       funciones_clave: funcRes.rows,
       actividades: actividades.map((a) => ({
@@ -2754,7 +2856,7 @@ app.get('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) => 
       })), folio_actual, perfil_memoria: { configurado: perfilMem.configurado, actualizado_en: perfilMem.actualizado_en, actualizado_por: perfilMem.actualizado_por }, perfil_mapa: perfilMem.mapa });
   } catch (err) {
     console.error('[GET /api/public/paquete/:token/empleado/:id_empleado]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   }
 });
 
@@ -2770,12 +2872,12 @@ app.post('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) =>
   try {
     client = await pool.connect();
     await client.query('BEGIN');
-    const pRes = await client.query('SELECT * FROM paquetes_area_enlaces WHERE token = $1 AND activo = TRUE', [token]);
-    if (!pRes.rows.length) {
+    const vig = await obtenerPaquetePublicoVigente(client, token);
+    if (vig.error) {
       try { await client.query('ROLLBACK'); } catch (_) {}
-      return res.status(403).json({ error: 'Enlace no válido o cerrado.' });
+      return res.status(403).json({ error: vig.error });
     }
-    const paq = pRes.rows[0];
+    const paq = vig.paq;
 
     const empRes = await client.query('SELECT id_empleado, persona_id, codigo_dp, codigo_area FROM empleados WHERE id_empleado = $1 AND codigo_area = $2', [idEmp, paq.codigo_area]);
     if (!empRes.rows.length) {
@@ -2784,13 +2886,73 @@ app.post('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) =>
     }
     const emp = empRes.rows[0];
 
+    if (await folioBloqueadoPorFirma(client, paq.lote_id, idEmp)) {
+      try { await client.query('ROLLBACK'); } catch (_) {}
+      return res.status(409).json({ error: 'La evaluación ya tiene registrada la constancia de firma y no puede modificarse.' });
+    }
+
+    // A11: solo actividades asignadas al trabajador, sin duplicados, con calificaciones del catálogo S/A/B/C/D,
+    // y sin omitir ninguna actividad indispensable (evita esquivar el candado de seguridad).
+    const actividadesPermitidas = await obtenerActividadesPublicas(client, paq.codigo_area, emp.codigo_dp);
+    const codigosPermitidos = new Set(actividadesPermitidas.map((a) => String(a.codigo_actividad)));
+    const excluidas = new Set();
+    const perfilBody = req.body && req.body.perfil_actividades;
+    if (Array.isArray(perfilBody) && perfilBody.length) {
+      for (const p of perfilBody) {
+        const cod = String((p && p.codigo_actividad) || '').trim();
+        if (codigosPermitidos.has(cod) && p.incluida === false) excluidas.add(cod);
+      }
+    } else {
+      const perfilMem = await obtenerPerfilMemoriaEmpleado(client, emp, paq.codigo_area);
+      for (const [cod, inc] of Object.entries(perfilMem.mapa)) {
+        if (codigosPermitidos.has(cod) && !inc) excluidas.add(cod);
+      }
+    }
+
+    const evaluacionesLimpias = [];
+    const vistos = new Set();
+    for (const item of evaluaciones) {
+      const cod = String((item && item.codigo_actividad) || '').trim();
+      if (!codigosPermitidos.has(cod)) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        return res.status(400).json({ error: `La actividad "${cod}" no está asignada a este trabajador.` });
+      }
+      if (excluidas.has(cod)) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        return res.status(400).json({ error: `La actividad "${cod}" está marcada como no indispensable y no debe calificarse.` });
+      }
+      if (vistos.has(cod)) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        return res.status(400).json({ error: `La actividad "${cod}" viene duplicada.` });
+      }
+      vistos.add(cod);
+      const cals = ['calificacion_habilidades', 'calificacion_conocimientos', 'calificacion_resultados']
+        .map((k) => String((item && item[k]) || '').trim().toUpperCase());
+      if (!cals.every((c) => CALIFICACIONES_VALIDAS.has(c))) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        return res.status(400).json({ error: `Calificación inválida en "${cod}": solo se admiten S, A, B, C o D.` });
+      }
+      evaluacionesLimpias.push({
+        codigo_actividad: cod,
+        calificacion_habilidades: cals[0],
+        calificacion_conocimientos: cals[1],
+        calificacion_resultados: cals[2],
+        observaciones: String((item && item.observaciones) || '').trim() || null
+      });
+    }
+    const faltantes = [...codigosPermitidos].filter((c) => !excluidas.has(c) && !vistos.has(c));
+    if (faltantes.length) {
+      try { await client.query('ROLLBACK'); } catch (_) {}
+      return res.status(400).json({ error: `Faltan calificar actividades asignadas: ${faltantes.join(', ')}` });
+    }
+
     const nombreEval = String(evaluador_nombre || paq.evaluador_confirmado || paq.jefe_asignado || 'Jefe de Servicio').trim();
     if (evaluador_nombre && !paq.evaluador_confirmado) {
       await client.query('UPDATE paquetes_area_enlaces SET evaluador_confirmado = $1 WHERE id = $2', [nombreEval, paq.id]);
     }
 
     await client.query('DELETE FROM evaluaciones_detalle WHERE lote_id = $1 AND id_empleado = $2', [paq.lote_id, idEmp]);
-    for (const item of evaluaciones) {
+    for (const item of evaluacionesLimpias) {
       await client.query(
         `INSERT INTO evaluaciones_detalle (lote_id, id_empleado, codigo_dp, codigo_actividad, calificacion_habilidades, calificacion_conocimientos, calificacion_resultados, observaciones)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
@@ -2798,18 +2960,18 @@ app.post('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) =>
           paq.lote_id,
           idEmp,
           emp.codigo_dp,
-          String(item.codigo_actividad || '').trim(),
-          String(item.calificacion_habilidades || 'B').trim().toUpperCase(),
-          String(item.calificacion_conocimientos || 'B').trim().toUpperCase(),
-          String(item.calificacion_resultados || 'B').trim().toUpperCase(),
-          String(item.observaciones || '').trim() || null
+          item.codigo_actividad,
+          item.calificacion_habilidades,
+          item.calificacion_conocimientos,
+          item.calificacion_resultados,
+          item.observaciones
         ]
       );
     }
 
     const folExist = await client.query('SELECT folio FROM evaluaciones_folios WHERE lote_id = $1 AND id_empleado = $2', [paq.lote_id, idEmp]);
     let folio = folExist.rows[0] ? folExist.rows[0].folio : `EV-${paq.lote_id}-${paq.codigo_area}-${idEmp}`;
-    const res8020 = calcularResumen8020Backend(evaluaciones, ahv);
+    const res8020 = calcularResumen8020Backend(evaluacionesLimpias, ahv);
     const negFlag = Boolean(negativa_firma);
     const fRetro = fecha_retroalimentacion ? String(fecha_retroalimentacion).slice(0, 10) : null;
     const t1 = testigo1_nombre ? String(testigo1_nombre).trim() : null;
@@ -2849,7 +3011,7 @@ app.post('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) =>
   } catch (err) {
     try { await client.query('ROLLBACK'); } catch (_) {}
     console.error('[POST /api/public/paquete/:token/empleado/:id_empleado]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   } finally {
     if (client) client.release();
   }
@@ -2970,7 +3132,7 @@ app.get('/api/empleados/directorio',
       });
     } catch (err) {
       console.error('[GET /api/empleados/directorio]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     }
   }
 );
@@ -2998,7 +3160,7 @@ app.get(
       res.json({ total: r.rows.length, filas: r.rows });
     } catch (err) {
       console.error('[GET /api/empleados/auditoria-dp]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     }
   }
 );
@@ -3037,7 +3199,7 @@ app.get(
           res.json(r.rows);
         } catch (err) {
           console.error('[GET /api/empleados/buscar]', err);
-          res.status(500).json({ error: err.message });
+          res.status(500).json({ error: seg.msgCliente(err) });
         }
       }
     );
@@ -3203,7 +3365,7 @@ app.get(
           });
         } catch (err) {
           console.error('[GET /api/empleados/:id_empleado/historial]', req.params.id_empleado, err);
-          res.status(500).json({ error: err.message });
+          res.status(500).json({ error: seg.msgCliente(err) });
         }
       }
     );
@@ -3216,8 +3378,15 @@ app.get(
         const idEmp = String(req.params.id_empleado || '').trim();
         const { codigo_dp, codigo_area, turno, tipo_nomina, nuevo_id_empleado, fecha_ingreso, ubicacion_expediente, motivo, admin_password } = req.body;
 
-        if (!admin_password || !String(admin_password)) {
+        if (!seg.validarPassword(admin_password)) {
           return res.status(400).json({ error: 'Debes confirmar con la contraseña de SUPER_ADMIN para aplicar cambios.' });
+        }
+        const claveReauth = `reauth:${req.usuario.id}`;
+        const esperaReauth = LIMITE_REAUTH.bloqueado(claveReauth);
+        if (esperaReauth > 0) {
+          seg.bitacora('reauth_bloqueada', { usuario: String(req.usuario.username || '').slice(0, 64) });
+          res.set('Retry-After', String(esperaReauth));
+          return res.status(429).json({ error: 'Demasiados intentos fallidos. Intenta más tarde.' });
         }
 
         try {
@@ -3229,13 +3398,16 @@ app.get(
           if (!adminUser || !adminUser.activo || adminUser.rol !== 'SUPER_ADMIN') {
             return res.status(403).json({ error: 'Solo una cuenta SUPER_ADMIN activa puede modificar el perfil del trabajador.' });
           }
-          const claveValida = await bcrypt.compare(String(admin_password), adminUser.password_hash);
+          const claveValida = await seg.compararConstante(admin_password, adminUser.password_hash);
           if (!claveValida) {
+            LIMITE_REAUTH.fallo(claveReauth);
+            seg.bitacora('reauth_fallida', { usuario: String(req.usuario.username || '').slice(0, 64) });
             return res.status(401).json({ error: 'Contraseña de SUPER_ADMIN incorrecta. No se guardó ningún cambio.' });
           }
+          LIMITE_REAUTH.exito(claveReauth);
         } catch (authErr) {
           console.error('[PATCH /api/empleados/:id_empleado]', authErr);
-          return res.status(500).json({ error: 'Error validando credenciales de SUPER_ADMIN: ' + authErr.message });
+          return res.status(500).json({ error: 'Error validando credenciales de SUPER_ADMIN' });
         }
 
         let client;
@@ -3254,9 +3426,11 @@ app.get(
           }
 
           const actual = empRes.rows[0];
+          // M1: resolver la tabla igual que el resto de consultas (search_path); current_schema() no es
+          // el esquema de empleados (rrhh_maestro), lo que dejaba empCols vacío y "sets" sin columnas.
           const colsRes = await client.query(
-            `SELECT column_name FROM information_schema.columns
-             WHERE table_schema = current_schema() AND table_name = 'empleados'`
+            `SELECT attname AS column_name FROM pg_attribute
+             WHERE attrelid = 'empleados'::regclass AND attnum > 0 AND NOT attisdropped`
           );
           const empCols = new Set(colsRes.rows.map((r) => r.column_name));
 
@@ -3358,11 +3532,14 @@ app.get(
             return res.json({ ok: true, sin_cambios: true });
           }
 
-          vals.push(idEmp);
-          await client.query(
-            `UPDATE empleados SET ${sets.join(', ')} WHERE id_empleado = $${vals.length}`,
-            vals
-          );
+          // M1: si solo cambia la matrícula no hay columnas que actualizar; evitar "UPDATE ... SET  WHERE".
+          if (sets.length) {
+            vals.push(idEmp);
+            await client.query(
+              `UPDATE empleados SET ${sets.join(', ')} WHERE id_empleado = $${vals.length}`,
+              vals
+            );
+          }
 
           if (nuevoIdLimpio && nuevoIdLimpio !== idEmp) {
             const actUpd = (await client.query('SELECT * FROM empleados WHERE id_empleado = $1', [idEmp])).rows[0];
@@ -3379,7 +3556,7 @@ app.get(
         } catch (err) {
           try { await client.query('ROLLBACK'); } catch (_) {}
           console.error('[PATCH /api/empleados/:id_empleado]', err);
-          res.status(500).json({ error: err.message });
+          res.status(500).json({ error: seg.msgCliente(err) });
         } finally {
           if (client) client.release();
         }
@@ -3508,7 +3685,7 @@ app.get(
       });
     } catch (err) {
       console.error('[GET /api/evaluaciones-iniciales]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     }
   }
 );
@@ -3591,7 +3768,7 @@ app.post(
       res.json({ ok: true, evaluacion: upd.rows[0] });
     } catch (err) {
       console.error('[POST /api/evaluaciones-iniciales]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     }
   }
 );
@@ -3826,7 +4003,7 @@ app.get(
       });
     } catch (err) {
       console.error('[GET /api/reportes/cierre-dnc]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     }
   }
 );
@@ -3913,7 +4090,7 @@ app.get(
       });
     } catch (err) {
       console.error('[GET /api/fea-aprobadas]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     }
   }
 );
@@ -3975,7 +4152,7 @@ app.post(
       res.json({ ok: true, asignada: asignar, fea });
     } catch (err) {
       console.error('[POST /api/empleados/:id_empleado/fea-asignadas]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     }
   }
 );
@@ -3985,9 +4162,9 @@ app.get('/api/public/paquete/:token/empleado/:id_empleado/fea-aprobadas', async 
   const idEmp = String(req.params.id_empleado || '').trim();
   try {
     await asegurarTablaFeaAsignadas();
-    const pRes = await pool.query('SELECT * FROM paquetes_area_enlaces WHERE token = $1 AND activo = TRUE', [token]);
-    if (!pRes.rows.length) return res.status(403).json({ error: 'Enlace no válido o cerrado.' });
-    const paq = pRes.rows[0];
+    const vig = await obtenerPaquetePublicoVigente(pool, token);
+    if (vig.error) return res.status(403).json({ error: vig.error });
+    const paq = vig.paq;
 
     const empRes = await pool.query('SELECT id_empleado, persona_id, codigo_dp, codigo_area FROM empleados WHERE id_empleado = $1 AND codigo_area = $2', [idEmp, paq.codigo_area]);
     if (!empRes.rows.length) return res.status(404).json({ error: 'Trabajador no pertenece a esta área.' });
@@ -4020,7 +4197,7 @@ app.get('/api/public/paquete/:token/empleado/:id_empleado/fea-aprobadas', async 
     res.json({ codigo_area: paq.codigo_area, codigo_dp: empDp, aprobadas: aprobRes.rows, pendientes: pendRes.rows });
   } catch (err) {
     console.error('[GET /api/public/paquete/:token/empleado/:id_empleado/fea-aprobadas]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   }
 });
 
@@ -4034,13 +4211,16 @@ app.post('/api/public/paquete/:token/empleado/:id_empleado/fea-asignadas', async
 
   try {
     await asegurarTablaFeaAsignadas();
-    const pRes = await pool.query('SELECT * FROM paquetes_area_enlaces WHERE token = $1 AND activo = TRUE', [token]);
-    if (!pRes.rows.length) return res.status(403).json({ error: 'Enlace no válido o cerrado.' });
-    const paq = pRes.rows[0];
+    const vig = await obtenerPaquetePublicoVigente(pool, token);
+    if (vig.error) return res.status(403).json({ error: vig.error });
+    const paq = vig.paq;
 
     const empRes = await pool.query('SELECT id_empleado, persona_id, codigo_dp, codigo_area FROM empleados WHERE id_empleado = $1 AND codigo_area = $2', [idEmp, paq.codigo_area]);
     if (!empRes.rows.length) return res.status(404).json({ error: 'Trabajador no pertenece a esta área.' });
     const emp = empRes.rows[0];
+    if (await folioBloqueadoPorFirma(pool, paq.lote_id, idEmp)) {
+      return res.status(409).json({ error: 'La evaluación ya tiene registrada la constancia de firma y no puede modificarse.' });
+    }
     const empDp = String(emp.codigo_dp || '').trim().toUpperCase();
 
     const feaRes = await pool.query(`
@@ -4081,7 +4261,7 @@ app.post('/api/public/paquete/:token/empleado/:id_empleado/fea-asignadas', async
     res.json({ ok: true, asignada: asignar, fea });
   } catch (err) {
     console.error('[POST /api/public/paquete/:token/empleado/:id_empleado/fea-asignadas]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   }
 });
 
@@ -4319,7 +4499,7 @@ app.put(
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch (_) {}
       console.error('[PUT /api/empleados/:id_empleado/perfil-actividades]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     } finally {
       if (client) client.release();
     }
@@ -4339,7 +4519,7 @@ app.get(
       res.json(dp);
     } catch (err) {
       console.error('[GET /api/empleados/:id_empleado/dp-personalizada]', err);
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: seg.msgCliente(err) });
     }
   }
 );
@@ -4348,20 +4528,40 @@ app.get('/api/public/paquete/:token/empleado/:id_empleado/dp-personalizada', asy
   const token = String(req.params.token || '').trim();
   const idEmp = String(req.params.id_empleado || '').trim();
   try {
-    const pRes = await pool.query('SELECT * FROM paquetes_area_enlaces WHERE token = $1 AND activo = TRUE', [token]);
-    if (!pRes.rows.length) return res.status(403).json({ error: 'Enlace no válido o cerrado.' });
-    const paq = pRes.rows[0];
+    const vig = await obtenerPaquetePublicoVigente(pool, token);
+    if (vig.error) return res.status(403).json({ error: vig.error });
+    const paq = vig.paq;
     const dp = await construirDpPersonalizada(pool, idEmp, paq.codigo_area);
     if (!dp) return res.status(404).json({ error: 'Trabajador no encontrado.' });
     res.json(dp);
   } catch (err) {
     console.error('[GET /api/public/paquete/:token/empleado/:id_empleado/dp-personalizada]', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: seg.msgCliente(err) });
   }
 });
 
 
-const PORT = process.env.PORT || 4001;
-app.listen(PORT, () => {
-  console.log(`API Evaluación de Desempeño corriendo en puerto ${PORT}`);
+// Manejador global: nunca filtra trazas ni mensajes internos (JSON malformado, body demasiado grande, etc.).
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  const status = err && (err.status === 400 || err.status === 413) ? err.status : 500;
+  if (status === 500) console.error('[ERROR_NO_CONTROLADO]', err);
+  const textos = { 400: 'Solicitud inválida', 413: 'Solicitud demasiado grande', 500: 'Error interno del servidor' };
+  res.status(status).json({ error: textos[status] });
 });
+
+const PORT = process.env.PORT || 4001;
+if (require.main === module) {
+  // Fail-fast: sin secretos válidos el servicio no arranca (los valores nunca se imprimen).
+  const faltas = seg.validarConfiguracion();
+  if (faltas.length) {
+    console.error(`Configuración inválida, el servicio no arranca. Revisar: ${faltas.join(', ')}`);
+    process.exit(1);
+  }
+  inicializarEsquemaAlArrancar();
+  app.listen(PORT, () => {
+    console.log(`API Evaluación de Desempeño corriendo en puerto ${PORT}`);
+  });
+}
+
+module.exports = { app };

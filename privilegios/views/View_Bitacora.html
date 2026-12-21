@@ -157,7 +157,7 @@
             if (icon) icon.className = "bi bi-arrow-clockwise me-1";
           })
           .withFailureHandler(function(err) {
-            tbodyCam.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-danger">Error al cargar cambios: ' + err.message + '</td></tr>';
+            tbodyCam.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-danger">Error al cargar cambios: ' + escapeHTML(err.message) + '</td></tr>';
             if (btn) btn.disabled = false;
             if (icon) icon.className = "bi bi-arrow-clockwise me-1";
           })
@@ -165,7 +165,7 @@
 
       })
       .withFailureHandler(function(err) {
-        tbodyAcc.innerHTML = '<tr><td colspan="4" class="text-center py-4 text-danger">Error al cargar accesos: ' + err.message + '</td></tr>';
+        tbodyAcc.innerHTML = '<tr><td colspan="4" class="text-center py-4 text-danger">Error al cargar accesos: ' + escapeHTML(err.message) + '</td></tr>';
         if (btn) btn.disabled = false;
         if (icon) icon.className = "bi bi-arrow-clockwise me-1";
       })
@@ -195,9 +195,10 @@
     renderizarCambios(filtrados);
   };
 
+  // Escape HTML completo (incluye comilla simple; conserva el 0, que antes se perdía).
   function escapeHTML(str) {
-    if (!str) return '';
-    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    if (str === null || str === undefined) return '';
+    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
   function renderizarAccesos(data) {

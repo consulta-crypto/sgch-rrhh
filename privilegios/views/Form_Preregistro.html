@@ -385,15 +385,15 @@ window.renderizarProcedimientosMultiDPM = function() {
   var html = '';
   for (var dpmKey in ag) {
     var sObj = window.PRE_REGISTRO_VARS.DB_SERVICIOS.find(function(s) { return s.depId === dpmKey; });
-    html += '<div class="dpm-header shadow-sm"><i class="bi bi-hospital me-2"></i>[' + dpmKey + '] ' + window.escapeHTML_Pre(sObj.dpmNombre) + '</div>';
+    html += '<div class="dpm-header shadow-sm"><i class="bi bi-hospital me-2"></i>[' + window.escapeHTML_Pre(dpmKey) + '] ' + window.escapeHTML_Pre(sObj.dpmNombre) + '</div>';
     for (var sub in ag[dpmKey]) {
       html += '<div class="subcat-header">' + window.escapeHTML_Pre(sub) + '</div>';
       ag[dpmKey][sub].forEach(function(p) {
         var v = window.escapeHTML_Pre(p.codigoP) + '|' + window.escapeHTML_Pre(p.privilegio) + '|' + window.escapeHTML_Pre(p.depId) + '|' + window.escapeHTML_Pre(p.subcategoria);
         var activo = window.PRE_REGISTRO_VARS.CARRITO.has(v);
-        html += `<div class="priv-item item-procedimiento py-2" data-texto="${p.codigoP} ${p.privilegio}">
+        html += `<div class="priv-item item-procedimiento py-2" data-texto="${window.escapeHTML_Pre(p.codigoP)} ${window.escapeHTML_Pre(p.privilegio)}">
         <div class="d-flex justify-content-between align-items-center">
-        <div><span class="badge bg-secondary font-monospace me-2">${p.codigoP}</span><span class="fw-semibold text-dark small">${p.privilegio}</span></div>
+        <div><span class="badge bg-secondary font-monospace me-2">${window.escapeHTML_Pre(p.codigoP)}</span><span class="fw-semibold text-dark small">${window.escapeHTML_Pre(p.privilegio)}</span></div>
         <button type="button" class="btn btn-sm ${activo ? 'btn-success active' : 'btn-outline-secondary'} px-3 py-1 fw-bold btn-toggle-priv" data-val="${v}" onclick="window.togglePrivilegioDirecto(this)">
         ${activo ? '✓ SELECCIONADO' : '+ SELECCIONAR'}
         </button></div></div>`;
