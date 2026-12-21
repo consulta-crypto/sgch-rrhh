@@ -16,13 +16,15 @@ function ejecutar(mw, token) {
 }
 const crear = (extra = {}) => crearVerificador({ buscarUsuario: async () => usuarioBd, secreto: () => SECRETO, ...extra });
 
-test('vida del token: 4 h, HS256 y emisor fijados', () => {
+test('vida del token: 4 h (12 h solo SUPER_ADMIN), HS256 y emisor fijados', () => {
   assert.equal(VIDA_TOKEN, '4h');
-  const t = firmarToken({ id: 7, username: 'ana', rol: 'SUPER_ADMIN' }, SECRETO);
+  const t = firmarToken({ id: 7, username: 'ana', rol: 'JEFE_SERVICIO' }, SECRETO);
   const d = jwt.decode(t, { complete: true });
   assert.equal(d.header.alg, 'HS256');
   assert.equal(d.payload.iss, ISSUER);
   assert.equal(d.payload.exp - d.payload.iat, 4 * 3600);
+  const a = jwt.decode(firmarToken({ id: 1, username: 'adm', rol: 'SUPER_ADMIN' }, SECRETO));
+  assert.equal(a.exp - a.iat, 12 * 3600);
 });
 
 test('token válido: pasa y el rol sale de la BD, no del token', async () => {

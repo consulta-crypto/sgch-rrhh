@@ -5,7 +5,7 @@ const bcrypt = require('bcryptjs');
 
 const COSTO_BCRYPT = 12;
 const MIN_LONGITUD_SECRETO = 32;
-const MAX_USERNAME = 100;
+const MAX_USERNAME = 254; // un correo puede usarse como usuario (máx. 254 por RFC 5321)
 const MAX_PASSWORD_BYTES = 72; // límite real de bcrypt
 
 // Errores de negocio con mensaje apto para el cliente; cualquier otro error se responde genérico.
@@ -21,6 +21,7 @@ function validarConfiguracion(env = process.env) {
   const faltas = [];
   if (!secretoJwtValido(env.JWT_SECRET)) faltas.push(`JWT_SECRET (mínimo ${MIN_LONGITUD_SECRETO} caracteres)`);
   if (!env.PGPASSWORD) faltas.push('PGPASSWORD');
+  if (!require('./totp').claveCifradoValida(env.TOTP_ENC_KEY)) faltas.push('TOTP_ENC_KEY (32 bytes en base64)');
   return faltas;
 }
 
@@ -28,11 +29,17 @@ function validarConfiguracion(env = process.env) {
 function validarPassword(p) {
   return typeof p === 'string' && p.length > 0 && Buffer.byteLength(p, 'utf8') <= MAX_PASSWORD_BYTES;
 }
+// Formato de correo: parte local sin espacios ni @, dominio con punto, máx. 254 caracteres.
+const RE_EMAIL = /^[^@\s]{1,64}@[^@\s]+\.[^@\s]+$/;
+function validarEmail(v) {
+  return typeof v === 'string' && v.length <= 254 && RE_EMAIL.test(v.trim());
+}
 function validarCredenciales(body) {
   const b = body && typeof body === 'object' ? body : {};
   const username = typeof b.username === 'string' ? b.username.trim() : '';
   if (!username || username.length > MAX_USERNAME) return { ok: false, error: 'Usuario y contraseña requeridos' };
   if (!validarPassword(b.password)) return { ok: false, error: 'Usuario y contraseña requeridos' };
+  if (username.includes('@') && !validarEmail(username)) return { ok: false, error: 'Correo electrónico no válido' };
   return { ok: true, username, password: b.password };
 }
 
@@ -136,6 +143,6 @@ function bitacora(evento, datos = {}) {
 
 module.exports = {
   COSTO_BCRYPT, MIN_LONGITUD_SECRETO, MAX_PASSWORD_BYTES, ErrorNegocio, msgCliente, secretoJwtValido,
-  validarConfiguracion, validarPassword, validarCredenciales, HASH_FALSO, compararConstante, necesitaRehash,
+  validarConfiguracion, validarPassword, validarEmail, validarCredenciales, HASH_FALSO, compararConstante, necesitaRehash,
   hashear, crearLimiteFallos, crearRateLimiter, listaOrigenes, corsOpciones, CSP_DIRECTIVAS, bitacora,
 };

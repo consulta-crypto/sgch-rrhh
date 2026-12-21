@@ -4,6 +4,7 @@ const jwt = require('jsonwebtoken');
 const ISSUER = 'sgch-evaluaciones';
 const ALGORITMO = 'HS256';
 const VIDA_TOKEN = '4h';
+const VIDA_TOKEN_SUPER_ADMIN = '12h'; // SUPER_ADMIN pasa por 2FA; la sesión dura una jornada
 const TTL_CACHE_MS = 30 * 1000; // una baja o cambio de rol surte efecto en <= 30 s
 
 function buscarUsuarioEnBd(id) {
@@ -64,7 +65,7 @@ function firmarToken(usuario, secreto = process.env.JWT_SECRET) {
   return jwt.sign(
     { id: usuario.id, username: usuario.username, rol: usuario.rol },
     secreto,
-    { algorithm: ALGORITMO, issuer: ISSUER, expiresIn: VIDA_TOKEN }
+    { algorithm: ALGORITMO, issuer: ISSUER, expiresIn: usuario.rol === 'SUPER_ADMIN' ? VIDA_TOKEN_SUPER_ADMIN : VIDA_TOKEN }
   );
 }
 
@@ -79,4 +80,4 @@ function requerirRol(...rolesPermitidos) {
 
 const verificarToken = crearVerificador();
 
-module.exports = { verificarToken, requerirRol, crearVerificador, firmarToken, ISSUER, ALGORITMO, VIDA_TOKEN };
+module.exports = { verificarToken, requerirRol, crearVerificador, firmarToken, ISSUER, ALGORITMO, VIDA_TOKEN, VIDA_TOKEN_SUPER_ADMIN };

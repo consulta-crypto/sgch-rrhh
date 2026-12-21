@@ -7,7 +7,7 @@ const seg = require('../src/lib/seguridad');
 test('validarCredenciales: tipos, vacíos y longitudes', () => {
   assert.equal(seg.validarCredenciales({ username: ' ana ', password: 'x' }).username, 'ana');
   const malos = [null, {}, { username: 'a' }, { username: {}, password: 'x' }, { username: 'a', password: 123 },
-    { username: 'a', password: 'x'.repeat(73) }, { username: 'a'.repeat(101), password: 'x' }, { username: '  ', password: 'x' }];
+    { username: 'a', password: 'x'.repeat(73) }, { username: 'a'.repeat(255), password: 'x' }, { username: '  ', password: 'x' }];
   for (const mal of malos) {
     assert.equal(seg.validarCredenciales(mal).ok, false, JSON.stringify(mal));
   }
@@ -79,7 +79,9 @@ test('msgCliente: solo expone ErrorNegocio', () => {
 });
 
 test('validarConfiguracion: JWT_SECRET >= 32 y PGPASSWORD', () => {
-  assert.equal(seg.validarConfiguracion({ JWT_SECRET: 'corto', PGPASSWORD: 'x' }).length, 1);
-  assert.equal(seg.validarConfiguracion({ JWT_SECRET: 'a'.repeat(32) }).length, 1);
-  assert.equal(seg.validarConfiguracion({ JWT_SECRET: 'a'.repeat(32), PGPASSWORD: 'x' }).length, 0);
+  const K = Buffer.alloc(32, 7).toString('base64');
+  assert.equal(seg.validarConfiguracion({ JWT_SECRET: 'corto', PGPASSWORD: 'x', TOTP_ENC_KEY: K }).length, 1);
+  assert.equal(seg.validarConfiguracion({ JWT_SECRET: 'a'.repeat(32), TOTP_ENC_KEY: K }).length, 1);
+  assert.equal(seg.validarConfiguracion({ JWT_SECRET: 'a'.repeat(32), PGPASSWORD: 'x' }).length, 1); // falta TOTP_ENC_KEY
+  assert.equal(seg.validarConfiguracion({ JWT_SECRET: 'a'.repeat(32), PGPASSWORD: 'x', TOTP_ENC_KEY: Buffer.alloc(32, 7).toString('base64') }).length, 0);
 });

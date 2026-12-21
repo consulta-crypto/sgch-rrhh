@@ -6,7 +6,8 @@ const cors = require('cors');
 const helmet = require('helmet');
 const pool = require('./db');
 const seg = require('./lib/seguridad');
-const { verificarToken, requerirRol, firmarToken } = require('./middleware/auth');
+const { verificarToken, requerirRol } = require('./middleware/auth');
+const { crearRutasAuth } = require('./rutas/auth');
 
 process.on('unhandledRejection', (err) => console.error('[UNHANDLED_REJECTION]', err));
 
@@ -31,8 +32,6 @@ app.use(express.json({ limit: '2mb' }));
 // Rate limiting: endpoints públicos por token de paquete; el login usa bloqueo por fallos (más abajo).
 const limitePublico = seg.crearRateLimiter({ ventanaMs: 60 * 1000, max: 300 });
 app.use('/api/public', limitePublico);
-const LIMITE_FALLOS_USUARIO = seg.crearLimiteFallos({ max: 8, ventanaMs: 15 * 60 * 1000 });
-const LIMITE_FALLOS_IP = seg.crearLimiteFallos({ max: 100, ventanaMs: 15 * 60 * 1000 });
 const LIMITE_REAUTH = seg.crearLimiteFallos({ max: 5, ventanaMs: 15 * 60 * 1000 });
 app.use((req, res, next) => {
   if (req.path === '/' || req.path.endsWith('.html')) {
@@ -541,71 +540,8 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
-app.post('/api/auth/login', async (req, res) => {
-  const cred = seg.validarCredenciales(req.body);
-  if (!cred.ok) {
-    return res.status(400).json({ error: cred.error });
-  }
-  const { username, password } = cred;
-  const claveUsuario = `u:${username.toLowerCase()}`;
-  const claveIp = `ip:${req.ip}`;
-
-  const espera = Math.max(LIMITE_FALLOS_USUARIO.bloqueado(claveUsuario), LIMITE_FALLOS_IP.bloqueado(claveIp));
-  if (espera > 0) {
-    seg.bitacora('login_bloqueado', { ip: req.ip, usuario: username.slice(0, 64) });
-    res.set('Retry-After', String(espera));
-    return res.status(429).json({ error: 'Demasiados intentos fallidos. Intenta más tarde.' });
-  }
-
-  try {
-    const result = await pool.query(
-      'SELECT id, username, password_hash, nombre_completo, rol, activo FROM usuarios WHERE username = $1',
-      [username]
-    );
-    const user = result.rows[0];
-
-    // Siempre se ejecuta bcrypt (contra un hash falso si el usuario no existe o está inactivo):
-    // el tiempo de respuesta no revela si el usuario existe.
-    const valida = await seg.compararConstante(password, user && user.activo ? user.password_hash : null);
-    if (!valida) {
-      LIMITE_FALLOS_USUARIO.fallo(claveUsuario);
-      LIMITE_FALLOS_IP.fallo(claveIp);
-      seg.bitacora('login_fallido', { ip: req.ip, usuario: username.slice(0, 64) });
-      return res.status(401).json({ error: 'Credenciales inválidas' });
-    }
-    LIMITE_FALLOS_USUARIO.exito(claveUsuario);
-
-    // Re-hash transparente a coste 12 cuando el hash almacenado es más débil (best effort).
-    if (seg.necesitaRehash(user.password_hash)) {
-      try {
-        const nuevo = await seg.hashear(password);
-        await pool.query('UPDATE usuarios SET password_hash = $1 WHERE id = $2', [nuevo, user.id]);
-        seg.bitacora('password_rehash', { usuario: username.slice(0, 64) });
-      } catch (e) {
-        console.error('[POST /api/auth/login] re-hash fallido:', e);
-      }
-    }
-
-    await pool.query('UPDATE usuarios SET ultimo_acceso = NOW() WHERE id = $1', [user.id]);
-    seg.bitacora('login_ok', { ip: req.ip, usuario: username.slice(0, 64), rol: user.rol });
-
-    // HS256 fijado, emisor y vida corta (4 h); la validez real se confirma en BD en cada petición.
-    const token = firmarToken(user);
-
-    res.json({
-      token,
-      usuario: {
-        id: user.id,
-        username: user.username,
-        nombre_completo: user.nombre_completo,
-        rol: user.rol,
-      },
-    });
-  } catch (err) {
-    console.error('[POST /api/auth/login]', err);
-    res.status(500).json({ error: 'Error interno en login' });
-  }
-});
+// Login (usuario o correo) y 2FA TOTP obligatorio para SUPER_ADMIN: ver src/rutas/auth.js
+app.use('/api/auth', crearRutasAuth({ pool }));
 
 // Confirma que el token sigue siendo válido (usuario activo y rol vigente en BD). Útil para que otros
 // módulos (p. ej. el portal) validen la sesión en lugar de confiar solo en la firma.
