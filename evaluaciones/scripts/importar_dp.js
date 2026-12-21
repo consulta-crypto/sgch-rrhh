@@ -1,5 +1,8 @@
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '../.env') });
+// 'xlsx' ya NO es dependencia del proyecto (0.18.5 tiene vulnerabilidades sin corrección en npm). Para ejecutar este
+// script de uso puntual, instalar una versión corregida de SheetJS (>= 0.20, desde cdn.sheetjs.com) sin guardarla:
+//   npm install --no-save https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz
 const XLSX = require('xlsx');
 const { Pool } = require('pg');
 
