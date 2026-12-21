@@ -16,6 +16,18 @@
     body.sin-sesion #vistaServicios, body.sin-sesion #vistaPaquetes, body.sin-sesion #vistaDirectorio,
     body.sin-sesion #vistaPlanesMejora, body.sin-sesion #vistaEvalInicial, body.sin-sesion #vistaReporteDnc,
     body.sin-sesion #vistaHistorial, body.sin-sesion #panelModeracionPropuestas { display: none !important; }
+    /* Pantalla de acceso: con body.sin-sesion el encabezado se convierte en un fondo a pantalla completa y el login en una tarjeta centrada. */
+    .login-head, .login-label { display: none; }
+    body.sin-sesion header { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 16px; overflow-y: auto; background: linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%); }
+    body.sin-sesion header .header-marca { display: none; }
+    body.sin-sesion #authBox { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 6px; width: 100%; max-width: 380px; box-sizing: border-box; background: #fff; color: #0f172a; padding: 32px 28px; border-radius: 14px; box-shadow: 0 10px 30px rgba(15,23,42,.12); border: 1px solid #e2e8f0; }
+    body.sin-sesion #authBox .login-head { display: block; text-align: center; margin-bottom: 14px; }
+    body.sin-sesion #authBox .login-head h1 { margin: 0 0 6px; font-size: 21px; line-height: 1.25; color: #0f172a; }
+    body.sin-sesion #authBox .login-head p { margin: 0; font-size: 13.5px; color: #64748b; }
+    body.sin-sesion #authBox .login-label { display: block; font-size: 13px; font-weight: 600; color: #334155; margin-top: 8px; }
+    body.sin-sesion #authBox input { width: 100%; box-sizing: border-box; }
+    body.sin-sesion #authBox button { width: 100%; margin-top: 16px; padding: 10px 12px; background: #2563eb; color: #fff; border: none; font-weight: 600; cursor: pointer; }
+    body.sin-sesion #authBox button:hover { background: #1d4ed8; }
     .auth-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
     input, button, select, textarea { padding: 8px 12px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 14px; font-family: inherit; }
     button { background: #2563eb; color: #fff; border: none; cursor: pointer; font-weight: 600; }
@@ -404,7 +416,7 @@
 </head>
 <body class="sin-sesion">
   <header>
-    <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap;">
+    <div class="header-marca" style="display:flex; align-items:center; gap:16px; flex-wrap:wrap;">
       <strong>Sistema de Evaluación</strong>
       <div class="nav-tabs">
         <button id="tabCatalogo" class="tab-btn active" onclick="cambiarTab('catalogo')">Catálogo de Puestos</button>
@@ -420,8 +432,14 @@
       </div>
     </div>
     <div class="auth-bar" id="authBox">
-      <input id="userInput" type="text" placeholder="Usuario (admin)" value="admin" />
-      <input id="passInput" type="password" placeholder="Contraseña" />
+      <div class="login-head">
+        <h1>Sistema de Evaluación del Desempeño</h1>
+        <p>Acceso para jefes, evaluadores y RRHH</p>
+      </div>
+      <label class="login-label" for="userInput">Usuario</label>
+      <input id="userInput" type="text" placeholder="Usuario" autocomplete="username" onkeydown="if(event.key==='Enter') document.getElementById('passInput').focus()" />
+      <label class="login-label" for="passInput">Contraseña</label>
+      <input id="passInput" type="password" placeholder="Contraseña" autocomplete="current-password" onkeydown="if(event.key==='Enter') login()" />
       <button onclick="login()">Iniciar sesión</button>
     </div>
     <div class="auth-bar" id="sessionBox" style="display:none">
