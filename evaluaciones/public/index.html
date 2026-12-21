@@ -1072,6 +1072,30 @@
       catch (_) { return null; }
     }
 
+    // Sesión: los tokens duran 4 h y el servidor confirma que el usuario sigue activo. Si una llamada autenticada
+    // devuelve 401 por token expirado/revocado, se cierra la sesión una sola vez y se avisa. No aplica a /api/public
+    // ni al login, ni a la contraseña de SUPER_ADMIN incorrecta (también 401, pero con otro mensaje).
+    (function () {
+      const fetchOriginal = window.fetch.bind(window);
+      const MENSAJES_SESION = ['Token inválido o expirado', 'Sesión no válida', 'Token no proporcionado'];
+      let avisando = false;
+      window.fetch = async function (input, init) {
+        const res = await fetchOriginal(input, init);
+        const url = typeof input === 'string' ? input : ((input && input.url) || '');
+        const esApiPrivada = /\/api\//.test(url) && !/\/api\/(public\/|auth\/login)/.test(url);
+        if (res.status === 401 && esApiPrivada && getToken() && !avisando) {
+          const d = await res.clone().json().catch(() => ({}));
+          if (MENSAJES_SESION.includes(d.error)) {
+            avisando = true;
+            logout();
+            alert('Tu sesión expiró o fue cerrada. Inicia sesión de nuevo.');
+            avisando = false;
+          }
+        }
+        return res;
+      };
+    })();
+
             function cambiarTab(tab) {
   const vistas = {
     catalogo: ['vistaCatalogo', 'grid'],
