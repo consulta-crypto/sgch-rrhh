@@ -10,6 +10,12 @@
     .nav-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
     .tab-btn { background: #1e293b; color: #cbd5e1; border: 1px solid #334155; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-weight: 600; }
     .tab-btn.active { background: #2563eb; color: #fff; border-color: #2563eb; }
+    /* Sin sesión solo se ve el formulario de acceso: sin pestañas, vistas, banner de propuestas ni filtros. */
+    body.sin-sesion .nav-tabs,
+    body.sin-sesion #vistaCatalogo, body.sin-sesion #vistaEvaluacion, body.sin-sesion #vistaImportCsv,
+    body.sin-sesion #vistaServicios, body.sin-sesion #vistaPaquetes, body.sin-sesion #vistaDirectorio,
+    body.sin-sesion #vistaPlanesMejora, body.sin-sesion #vistaEvalInicial, body.sin-sesion #vistaReporteDnc,
+    body.sin-sesion #vistaHistorial, body.sin-sesion #panelModeracionPropuestas { display: none !important; }
     .auth-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
     input, button, select, textarea { padding: 8px 12px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 14px; font-family: inherit; }
     button { background: #2563eb; color: #fff; border: none; cursor: pointer; font-weight: 600; }
@@ -396,7 +402,7 @@
 </style>
 
 </head>
-<body>
+<body class="sin-sesion">
   <header>
     <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap;">
       <strong>Sistema de Evaluación</strong>
@@ -1097,6 +1103,8 @@
     })();
 
             function cambiarTab(tab) {
+  if (!getToken()) tab = 'catalogo';
+  if (tab === 'csv' && !esSuperAdminUI()) tab = 'catalogo';
   const vistas = {
     catalogo: ['vistaCatalogo', 'grid'],
     evaluacion: ['vistaEvaluacion', 'block'],
@@ -1297,6 +1305,8 @@
       localStorage.setItem('eval_token', data.token);
       localStorage.setItem('eval_user', JSON.stringify(data.usuario));
       actualizarSesion();
+      document.getElementById('passInput').value = '';
+      cambiarTab('catalogo');
       await cargarAreas();
       await cargarPuestos();
       refrescarSiguienteCodigoDp();
@@ -1307,21 +1317,37 @@
       localStorage.removeItem('eval_user');
       puestoActual = null;
       detalleActual = null;
+      puestosCache = [];
+      areasCache = [];
       actualizarSesion();
+      cambiarTab('catalogo');
       document.getElementById('listaPuestos').innerHTML = '<p class="muted">Sesión cerrada.</p>';
       document.getElementById('detallePuesto').innerHTML = '<p class="muted">Inicia sesión para consultar el catálogo.</p>';
     }
 
+    function esSuperAdminUI() {
+      const u = getUsuarioActual();
+      return !!(getToken() && u && u.rol === 'SUPER_ADMIN');
+    }
+
+    // Visibilidad de la interfaz según sesión y rol (el servidor sigue validando cada endpoint).
+    // Importar CSV solo para SUPER_ADMIN (rol admin del sistema).
     function actualizarSesion() {
       const token = getToken();
       const u = getUsuarioActual();
-      if (token && u) {
+      const conSesion = !!(token && u);
+      document.body.classList.toggle('sin-sesion', !conSesion);
+      const tabCsv = document.getElementById('tabCsv');
+      if (tabCsv) tabCsv.style.display = esSuperAdminUI() ? '' : 'none';
+      if (conSesion) {
         document.getElementById('authBox').style.display = 'none';
         document.getElementById('sessionBox').style.display = 'flex';
         document.getElementById('sessionInfo').textContent = `${u.nombre_completo} (${u.rol})`;
       } else {
         document.getElementById('authBox').style.display = 'flex';
         document.getElementById('sessionBox').style.display = 'none';
+        const pnl = document.getElementById('panelModeracionPropuestas');
+        if (pnl) pnl.style.display = 'none';
       }
     }
 
