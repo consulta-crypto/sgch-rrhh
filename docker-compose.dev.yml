@@ -7,6 +7,8 @@ services:
       POSTGRES_USER: ${DEV_DB_USER:?DEV_DB_USER requerida en .env.dev}
       POSTGRES_PASSWORD: ${DEV_DB_PASSWORD:?DEV_DB_PASSWORD requerida en .env.dev}
       POSTGRES_DB: ${DEV_DB_MAIN:?DEV_DB_MAIN requerida en .env.dev}
+      # Contraseña del rol usr_portal_rw (mínimo privilegio) creado por init-db/04-init-portal-rol.sh.
+      PORTAL_ROLE_PASSWORD: ${PORTAL_PGPASSWORD:?PORTAL_PGPASSWORD requerida en .env.dev}
     ports:
       - "127.0.0.1:${DEV_DB_PORT:?DEV_DB_PORT requerida en .env.dev}:5432"
     volumes:
@@ -28,6 +30,10 @@ services:
     working_dir: /app
     environment:
       PORT: ${PORTAL_INTERNAL_PORT:?PORTAL_INTERNAL_PORT requerida en .env.dev}
+      # production: sin trazas de pila en errores. El portal no arranca si JWT_SECRET < 32 caracteres o falta PGPASSWORD.
+      NODE_ENV: production
+      TRUST_PROXY: ${PORTAL_TRUST_PROXY:-false}
+      ENABLE_HSTS: ${PORTAL_ENABLE_HSTS:-false}
       PGHOST: ${PORTAL_PGHOST:?PORTAL_PGHOST requerida en .env.dev}
       PGPORT: ${PORTAL_PGPORT:?PORTAL_PGPORT requerida en .env.dev}
       PGDATABASE: ${PORTAL_PGDATABASE:?PORTAL_PGDATABASE requerida en .env.dev}
@@ -40,6 +46,22 @@ services:
     volumes:
       - ./portal:/app
     command: node --watch server.js
+    # Endurecimiento (igual que sgch-privilegios-dev): sin root (uid 1000 = propietario de ./portal), sin
+    # capacidades, sin escalada de privilegios y raíz de solo lectura (escribe solo el bind mount y /tmp).
+    user: "node"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:$${PORT}/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     depends_on:
       sgch-db-dev:
         condition: service_healthy
