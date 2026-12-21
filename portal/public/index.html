@@ -125,9 +125,12 @@
   <script>
     const hostIP = window.location.hostname || 'localhost';
     const TOKEN_KEY = 'portal_sgc_token';
+    const ROL_KEY = 'portal_sgc_rol';
+    const puedeEditar = () => sessionStorage.getItem(ROL_KEY) === 'SUPER_ADMIN';
 
     function mostrarLogin(msg) {
       sessionStorage.removeItem(TOKEN_KEY);
+      sessionStorage.removeItem(ROL_KEY);
       document.getElementById('appPanel').classList.add('hidden');
       document.getElementById('loginPanel').classList.remove('hidden');
       document.getElementById('statusBar').textContent = 'Sesión requerida';
@@ -141,7 +144,9 @@
       const headers = { ...(opts.headers || {}), Authorization: `Bearer ${token}` };
       const r = await fetch(url, { ...opts, headers });
       if (r.status === 401 || r.status === 403) {
-        const d = await r.json().catch(() => ({}));
+        const d = await r.clone().json().catch(() => ({}));
+        // 403 por falta de permiso de escritura: la sesión sigue válida, no se cierra.
+        if (r.status === 403 && d.codigo === 'SIN_PERMISO_ESCRITURA') return r;
         mostrarLogin(d.error || 'Sesión expirada');
         throw new Error(d.error || 'Sesión requerida');
       }
@@ -164,6 +169,7 @@
         const d = await r.json().catch(() => ({}));
         if (!r.ok || !d.token) { errBox.textContent = d.error || 'No se pudo iniciar sesión'; return; }
         sessionStorage.setItem(TOKEN_KEY, d.token);
+        sessionStorage.setItem(ROL_KEY, (d.usuario && d.usuario.rol) || '');
         document.getElementById('loginPass').value = '';
         arrancarApp();
       } catch (e) {
@@ -193,7 +199,7 @@
         const d = await r.json();
         if (d.status === 'ok') {
           document.getElementById('statusBar').textContent =
-            `BD: ${d.db.base_datos} · Rol: ${d.db.usuario_bd} · Plantilla: ${d.db.total_empleados} · Evaluaciones: ${d.db.total_evaluaciones} · PMID: ${d.db.total_pmid}`;
+            `BD: ${d.db.base_datos} · Plantilla: ${d.db.total_empleados} · Evaluaciones: ${d.db.total_evaluaciones} · PMID: ${d.db.total_pmid}`;
           renderModulos(d.modulos_en_bd || {});
         }
       } catch (e) {
@@ -307,10 +313,10 @@
             <div class="kv"><b>Puesto / DP:</b> ${esc(emp.codigo_dp || 'Sin DP')} — ${esc(emp.titulo_puesto || emp.dp_titulo_original || 'N/D')}</div>
             <div class="kv"><b>Exclusión evaluación:</b> ${emp.excluido_evaluacion || emp.exclusion_manual ? `<span class="badge warn">Sí (${esc(emp.tipo_exclusion || emp.motivo_exclusion || 'Excluido')})</span>` : '<span class="badge ok">No</span>'}</div>
             <div class="kv"><b>Ubicación física expediente:</b> <span id="ubActual">${esc(emp.ubicacion_expediente || 'Sin registrar')}</span></div>
-            <div class="inline-edit">
-              <input id="ubInput" type="text" value="${esc(emp.ubicacion_expediente || '')}" placeholder="Ej. Archivero 3, Cajón B, Carpeta 12" />
+            ${puedeEditar() ? `<div class="inline-edit">
+              <input id="ubInput" type="text" maxlength="200" value="${esc(emp.ubicacion_expediente || '')}" placeholder="Ej. Archivero 3, Cajón B, Carpeta 12" />
               <button onclick="guardarUbicacion('${esc(emp.id_empleado)}')">Guardar ubicación</button>
-            </div>
+            </div>` : '<div class="muted">Solo lectura (la edición requiere rol SUPER_ADMIN).</div>'}
           </div>
         </div>
       `;
