@@ -4,10 +4,9 @@ require('dotenv').config({ path: path.join(__dirname, '../.env') });
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
-const jwt = require('jsonwebtoken');
 const pool = require('./db');
 const seg = require('./lib/seguridad');
-const { verificarToken, requerirRol } = require('./middleware/auth');
+const { verificarToken, requerirRol, firmarToken } = require('./middleware/auth');
 
 process.on('unhandledRejection', (err) => console.error('[UNHANDLED_REJECTION]', err));
 
@@ -229,16 +228,20 @@ async function asegurarTablasSoporte() {
   })();
   return __promise_asegurarTablasSoporte;
 }
+// Preparación de esquema al arrancar. Antes se ejecutaba al importar el módulo; ahora solo cuando
+// el servicio arranca (require.main === module), para que importar el módulo (pruebas) no abra conexiones a la BD.
+function inicializarEsquemaAlArrancar() {
     Promise.resolve().catch(() => {});
     pool.query("INSERT INTO descripciones_puesto (codigo_dp, titulo_puesto, version_dp, activo) VALUES ('DP_PEND', 'PENDIENTE DE ASIGNAR', '1.0', TRUE) ON CONFLICT (codigo_dp) DO NOTHING").catch(() => {});
     pool.query(`
-      
+
       UPDATE empleados SET excluido_evaluacion = TRUE WHERE UPPER(COALESCE(codigo_dp, '')) LIKE 'DPM%' AND excluido_evaluacion = FALSE;
     `).catch(() => {});
     asegurarTablasSoporte().catch(() => {});
     asegurarTablaPerfilActividades().catch(() => {});
     asegurarTablaFeaAsignadas().catch(() => {});
     asegurarTablasFase2().catch(() => {});
+}
 
 function incrementarVersionTexto(versionActual) {
   const txt = String(versionActual || '').trim();
@@ -586,11 +589,8 @@ app.post('/api/auth/login', async (req, res) => {
     await pool.query('UPDATE usuarios SET ultimo_acceso = NOW() WHERE id = $1', [user.id]);
     seg.bitacora('login_ok', { ip: req.ip, usuario: username.slice(0, 64), rol: user.rol });
 
-    const token = jwt.sign(
-      { id: user.id, username: user.username, rol: user.rol },
-      process.env.JWT_SECRET,
-      { expiresIn: '12h' }
-    );
+    // HS256 fijado, emisor y vida corta (4 h); la validez real se confirma en BD en cada petición.
+    const token = firmarToken(user);
 
     res.json({
       token,
@@ -605,6 +605,12 @@ app.post('/api/auth/login', async (req, res) => {
     console.error('[POST /api/auth/login]', err);
     res.status(500).json({ error: 'Error interno en login' });
   }
+});
+
+// Confirma que el token sigue siendo válido (usuario activo y rol vigente en BD). Útil para que otros
+// módulos (p. ej. el portal) validen la sesión en lugar de confiar solo en la firma.
+app.get('/api/auth/sesion', verificarToken, (req, res) => {
+  res.json({ ok: true, usuario: { id: req.usuario.id, username: req.usuario.username, rol: req.usuario.rol } });
 });
 
 app.get(
@@ -4552,6 +4558,7 @@ if (require.main === module) {
     console.error(`Configuración inválida, el servicio no arranca. Revisar: ${faltas.join(', ')}`);
     process.exit(1);
   }
+  inicializarEsquemaAlArrancar();
   app.listen(PORT, () => {
     console.log(`API Evaluación de Desempeño corriendo en puerto ${PORT}`);
   });
