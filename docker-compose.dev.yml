@@ -88,6 +88,8 @@ services:
       PGUSER: ${EVAL_PGUSER:?EVAL_PGUSER requerida en .env.dev}
       PGPASSWORD: ${EVAL_PGPASSWORD:?EVAL_PGPASSWORD requerida en .env.dev}
       JWT_SECRET: ${EVAL_JWT_SECRET:?EVAL_JWT_SECRET requerida en .env.dev}
+      # Clave AES-256-GCM (32 bytes en base64) para cifrar los secretos TOTP; distinta de JWT_SECRET.
+      TOTP_ENC_KEY: ${EVAL_TOTP_ENC_KEY:?EVAL_TOTP_ENC_KEY requerida en .env.dev}
     ports:
       - "127.0.0.1:${EVAL_DEV_PORT:?EVAL_DEV_PORT requerida en .env.dev}:${EVAL_INTERNAL_PORT:?EVAL_INTERNAL_PORT requerida en .env.dev}"
     volumes:
