@@ -26,9 +26,8 @@ test('integración de los bloqueantes', { skip: !activa && 'requiere scripts/pro
   };
   const uno = async (sql, p) => (await pool.query(sql, p)).rows[0];
 
-  await t.test('esquema: tras migrar no faltan columnas de exclusión, áreas ni cortes', async () => {
-    const faltan = await faltantesDeEsquema(pool);
-    assert.deepEqual(faltan.filter((f) => /^(empleados|areas|lotes_evaluacion)/.test(f)), []);
+  await t.test('esquema: tras migrar no falta ninguna tabla ni columna', async () => {
+    assert.deepEqual(await faltantesDeEsquema(pool), []);
   });
 
   await t.test('1: el enlace de un área no entrega fichas de otra', async () => {
@@ -38,6 +37,81 @@ test('integración de los bloqueantes', { skip: !activa && 'requiere scripts/pro
     const dp = (id) => pedir('GET', `/api/public/paquete/${token}/empleado/${id}/dp-personalizada`, null, {});
     assert.equal((await dp('EMP-1001')).status, 200);
     assert.equal((await dp('EMP-1006')).status, 404);
+  });
+
+  await t.test('cortes: la migración conserva las relaciones de los cortes previos', async () => {
+    const previo = await uno("SELECT id FROM lotes_evaluacion WHERE token = 'LOTE-2026-S1'");
+    const { status, body } = await pedir('GET', `/api/cortes/${previo.id}/paquetes`);
+    assert.equal(status, 200);
+    assert.equal(body.paquetes.length, 4);
+    for (const tabla of ['evaluaciones_folios', 'evaluaciones_detalle']) {
+      const h = await uno(`SELECT count(*)::int AS total, count(l.id)::int AS con_corte FROM ${tabla} x LEFT JOIN lotes_evaluacion l ON l.id::text = x.lote_id`);
+      assert.ok(h.total > 0);
+      assert.equal(h.con_corte, h.total, tabla);
+    }
+  });
+
+  await t.test('cortes: crear, listar, consultar paquetes y abrir planes de mejoramiento', async () => {
+    const creado = await pedir('POST', '/api/cortes', { titulo: 'Corte uuid', periodo: '2027' });
+    assert.equal(creado.status, 200, JSON.stringify(creado.body));
+    assert.ok(creado.body.paquetes_generados > 0);
+    const id = creado.body.corte.id;
+    assert.match(id, /^[0-9a-f-]{36}$/);
+    assert.equal((await pedir('GET', '/api/cortes')).body[0].id, id);
+    assert.equal((await pedir('GET', '/api/lotes')).body[0].id, id);
+    assert.equal((await pedir('GET', '/api/empleados/EMP-1006/evaluacion')).body.lote.id, id, 'debe usar el corte más reciente');
+
+    const det = await pedir('GET', `/api/cortes/${id}/paquetes`);
+    assert.equal(det.status, 200);
+    assert.equal(det.body.paquetes.length, creado.body.paquetes_generados);
+    assert.equal((await pedir('GET', '/api/cortes/1/paquetes')).status, 400);
+    assert.equal((await pedir('GET', '/api/cortes/ffffffff-ffff-4fff-8fff-ffffffffffff/paquetes')).status, 404);
+
+    const plan = { id_empleado: 'EMP-1006', calificacion_letra: 'D', acciones_mejora: 'Capacitación de prueba' };
+    assert.equal((await pedir('POST', '/api/planes-mejoramiento', { ...plan, lote_id: '7' })).status, 400);
+    const interno = await pedir('POST', '/api/planes-mejoramiento', { ...plan, lote_id: id });
+    assert.ok(interno.status < 300, JSON.stringify(interno.body));
+    const { token } = det.body.paquetes.find((p) => p.codigo_area === 'ENF-HOSP');
+    const publico = await pedir('POST', `/api/public/paquete/${token}/plan-mejoramiento`, plan, {});
+    assert.ok(publico.status < 300, JSON.stringify(publico.body));
+    const n = await uno("SELECT count(*)::int AS n FROM planes_mejoramiento WHERE lote_id = $1 AND id_empleado = 'EMP-1006'", [id]);
+    assert.equal(n.n, 2);
+  });
+
+  await t.test('evaluación inicial: guarda la captura y la negativa de firma con dos testigos', async () => {
+    const guardar = (extra) => pedir('POST', '/api/evaluaciones-iniciales', {
+      id_empleado: 'EMP-1007', instructor_nombre: 'Instructora Ficticia', fecha_evaluacion: '2027-01-20',
+      dom1_funciones_ok: true, dom1_evidencia: 'Evidencia 1', dom2_normativa_ok: true, dom2_metodo: 'campo',
+      dom2_evidencia: 'Evidencia 2', dom3_seguridad_epp_ok: true, dom3_evidencia: 'Evidencia 3', observaciones: 'Sin novedad', ...extra,
+    });
+    const leer = (id) => uno('SELECT *, fecha_retroalimentacion::text AS retro FROM evaluaciones_iniciales WHERE id = $1', [id]);
+
+    const normal = await guardar();
+    assert.equal(normal.status, 200, JSON.stringify(normal.body));
+    const n = await leer(normal.body.evaluacion.id);
+    assert.match(n.folio_inicial, /^EIC-\d{4}-EMP-1007-\d+$/);
+    assert.equal(n.creado_por, admin.username);
+    assert.equal(n.dictamen, 'COMPETENTE');
+    assert.deepEqual([n.dom1_evidencia, n.dom2_metodo, n.dom2_evidencia, n.dom3_evidencia, n.observaciones],
+      ['Evidencia 1', 'CAMPO', 'Evidencia 2', 'Evidencia 3', 'Sin novedad']);
+    assert.deepEqual([n.negativa_firma, n.testigo1_nombre, n.testigo2_nombre], [false, null, null]);
+
+    const total = async () => (await uno('SELECT count(*)::int AS n FROM evaluaciones_iniciales')).n;
+    const antes = await total();
+    for (const testigos of [{}, { testigo1_nombre: 'Testigo Uno' }, { testigo1_nombre: 'Testigo Uno', testigo2_nombre: '  ' }]) {
+      assert.equal((await guardar({ negativa_firma: true, ...testigos })).status, 400);
+    }
+    assert.equal(await total(), antes, 'una negativa incompleta no debe guardarse');
+
+    const negativa = await guardar({
+      negativa_firma: true, testigo1_nombre: ' Testigo Uno ', testigo2_nombre: 'Testigo Dos', fecha_retroalimentacion: '2027-01-21', dom3_seguridad_epp_ok: false,
+    });
+    assert.equal(negativa.status, 200, JSON.stringify(negativa.body));
+    const f = await leer(negativa.body.evaluacion.id);
+    assert.deepEqual([f.negativa_firma, f.testigo1_nombre, f.testigo2_nombre, f.retro, f.dictamen, f.resolucion],
+      [true, 'Testigo Uno', 'Testigo Dos', '2027-01-21', 'NO_COMPETENTE', 'REFORZAMIENTO']);
+    const lista = (await pedir('GET', '/api/evaluaciones-iniciales')).body.evaluaciones.map((e) => e.id);
+    assert.ok(lista.includes(n.id) && lista.includes(f.id));
   });
 
   const CAB = 'id_empleado,nombre,apellido_paterno,apellido_materno,codigo_area,codigo_dp,turno,tipo_nomina,fecha_ingreso';
@@ -96,7 +170,7 @@ test('integración de los bloqueantes', { skip: !activa && 'requiere scripts/pro
     assert.equal((await guardar({ items: [nota(ficha.actividades[0], 'Z')] })).status, 400);
     assert.equal((await guardar({ items: [{ ...items[0], codigo_actividad: 'AJENA' }] })).status, 400);
     assert.equal((await guardar({ items: [...items, items[0]] })).status, 400);
-    assert.equal((await guardar({ lote_id: `0${ficha.lote.id}` })).status, 400);
+    for (const malo of ['1', `0${ficha.lote.id}`, 'x']) assert.equal((await guardar({ lote_id: malo })).status, 400);
 
     const firma = { negativa_firma: true, testigo1_nombre: 'Testigo Uno', testigo2_nombre: 'Testigo Dos' };
     assert.equal((await guardar(firma)).status, 200);

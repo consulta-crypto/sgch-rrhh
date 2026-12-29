@@ -35,4 +35,9 @@ function validarCalificaciones(items, { permitidas, requeridas = permitidas, exc
   return { limpias };
 }
 
-module.exports = { CALIFICACIONES_VALIDAS, validarCalificaciones };
+/** Identificador de corte: uuid en minúsculas, como lo devuelve PostgreSQL. */
+function esLoteId(valor) {
+  return typeof valor === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(valor);
+}
+
+module.exports = { CALIFICACIONES_VALIDAS, validarCalificaciones, esLoteId };

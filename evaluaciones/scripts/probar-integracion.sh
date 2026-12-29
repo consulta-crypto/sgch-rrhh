@@ -15,7 +15,7 @@ crear() {
   borrar
   dev "createdb -U \"\$POSTGRES_USER\" $BD && pg_dump -U \"\$POSTGRES_USER\" -Fc -d hu_rrhh_sgc | pg_restore -U \"\$POSTGRES_USER\" -d $BD --exit-on-error"
   for vuelta in 1 2; do
-    for m in migrations/2026-12-29_a_*.sql migrations/2026-12-29_b_*.sql; do sql < "$m" 2>/dev/null; done
+    for m in migrations/2026-12-29_[abcd]_*.sql; do sql < "$m" 2>/dev/null; done
   done
 }
 probar() {

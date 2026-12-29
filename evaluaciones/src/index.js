@@ -12,7 +12,7 @@ const { faltantesDeEsquema } = require('./lib/esquema');
 const { logError, logAviso } = require('./lib/registro');
 const { responderError, esPermisoDePadron } = require('./lib/errores');
 const publico = require('./lib/publico');
-const { validarCalificaciones } = require('./lib/evaluacion');
+const { validarCalificaciones, esLoteId } = require('./lib/evaluacion');
 const { fechaIso, fechaValida, clasificarFila } = require('./lib/matriculas');
 
 process.on('unhandledRejection', (err) => logError('[UNHANDLED_REJECTION]', err));
@@ -427,7 +427,7 @@ app.get(
   requerirRol('SUPER_ADMIN', 'CONSULTA_RRHH', 'JEFE_SERVICIO'),
   async (req, res) => {
     try {
-      const r = await pool.query('SELECT * FROM lotes_evaluacion ORDER BY 1 DESC');
+      const r = await pool.query('SELECT * FROM lotes_evaluacion ORDER BY creado_en DESC, id DESC');
       const lotes = r.rows.map((row) => ({
         ...row,
         id: row.id !== undefined ? String(row.id) : '',
@@ -1358,7 +1358,7 @@ app.get(
       let lote = null;
       try {
         const loteRes = await pool.query(
-          `SELECT * FROM lotes_evaluacion ORDER BY 1 DESC LIMIT 1`
+          `SELECT * FROM lotes_evaluacion ORDER BY creado_en DESC, id DESC LIMIT 1`
         );
         if (loteRes.rows.length) {
           const row = loteRes.rows[0];
@@ -1405,8 +1405,8 @@ app.get(
         const prevRes = await pool.query(
           `SELECT codigo_actividad, calificacion_habilidades, calificacion_conocimientos, calificacion_resultados, observaciones
            FROM evaluaciones_detalle
-           WHERE lote_id = $1::integer AND id_empleado = $2`,
-          [Number(lote.id), emp.id_empleado]
+           WHERE lote_id = $1 AND id_empleado = $2`,
+          [String(lote.id), emp.id_empleado]
         );
         for (const r of prevRes.rows) {
           prevMap[r.codigo_actividad] = r;
@@ -1479,8 +1479,8 @@ app.post(
     if (typeof id_empleado !== 'string' || !id_empleado || !Array.isArray(items) || !items.length) {
       return res.status(400).json({ error: 'id_empleado e items son obligatorios' });
     }
-    // Forma canónica: "05" y "5" son el mismo lote en detalle (entero) pero no en folios (texto).
-    if (lote_id && !/^[1-9]\d{0,8}$/.test(String(lote_id))) {
+    // Forma canónica (minúsculas): en detalle y folios el lote se guarda y compara como texto.
+    if (lote_id && !esLoteId(lote_id)) {
       return res.status(400).json({ error: 'lote_id inválido' });
     }
 
@@ -1924,6 +1924,7 @@ app.post('/api/planes-mejoramiento', verificarToken, requerirRol('SUPER_ADMIN', 
   if (!idEmp) return res.status(400).json({ error: 'id_empleado es requerido.' });
   if (!['C', 'D'].includes(letra) && !b.candado_seguridad && b.motivo_disparo !== 'CANDADO_SEGURIDAD') return res.status(400).json({ error: 'El Plan de Mejoramiento aplica para calificaciones globales C/D o por Candado de Seguridad del Paciente.' });
   if (!acciones) return res.status(400).json({ error: 'Describe las acciones de mejora y capacitacion acordadas.' });
+  if (b.lote_id && !esLoteId(b.lote_id)) return res.status(400).json({ error: 'lote_id inválido' });
 
   try {
     const empRes = await pool.query('SELECT id_empleado, codigo_dp, codigo_area FROM empleados WHERE id_empleado = $1', [idEmp]);
@@ -1945,7 +1946,7 @@ app.post('/api/planes-mejoramiento', verificarToken, requerirRol('SUPER_ADMIN', 
        RETURNING *`,
       [
         b.folio_evaluacion ? String(b.folio_evaluacion).trim() : null,
-        b.lote_id ? parseInt(b.lote_id, 10) : null,
+        b.lote_id || null,
         idEmp,
         codDp,
         codArea,
@@ -2358,7 +2359,7 @@ app.get('/api/cortes', verificarToken, requerirRol('SUPER_ADMIN', 'CONSULTA_RRHH
         (SELECT COUNT(*)::int FROM paquetes_area_enlaces p WHERE p.lote_id = l.id) AS total_areas,
         (SELECT COUNT(DISTINCT f.id_empleado)::int FROM evaluaciones_folios f WHERE f.lote_id = l.id::text) AS total_evaluados
       FROM lotes_evaluacion l
-      ORDER BY l.id DESC
+      ORDER BY l.creado_en DESC, l.id DESC
     `);
     res.json(r.rows);
   } catch (err) {
@@ -2426,8 +2427,8 @@ app.post('/api/cortes', verificarToken, requerirRol('SUPER_ADMIN'), async (req, 
 });
 
 app.get('/api/cortes/:lote_id/paquetes', verificarToken, requerirRol('SUPER_ADMIN', 'CONSULTA_RRHH', 'JEFE_SERVICIO'), async (req, res) => {
-  const loteId = parseInt(req.params.lote_id, 10);
-  if (!loteId) return res.status(400).json({ error: 'lote_id inválido' });
+  const loteId = req.params.lote_id;
+  if (!esLoteId(loteId)) return res.status(400).json({ error: 'lote_id inválido' });
   try {
     const lRes = await pool.query('SELECT * FROM lotes_evaluacion WHERE id = $1', [loteId]);
     if (!lRes.rows.length) return res.status(404).json({ error: 'Corte no encontrado' });

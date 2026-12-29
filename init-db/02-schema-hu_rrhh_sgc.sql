@@ -173,7 +173,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS usuarios_email_lower_uq
     ON evaluacion_desempeno.usuarios (lower(email)) WHERE email IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS evaluacion_desempeno.lotes_evaluacion (
-    id SERIAL PRIMARY KEY,
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     titulo VARCHAR(200) NOT NULL,
     periodo VARCHAR(100),
     turno VARCHAR(50),
@@ -187,7 +187,7 @@ CREATE TABLE IF NOT EXISTS evaluacion_desempeno.lotes_evaluacion (
 
 CREATE TABLE IF NOT EXISTS evaluacion_desempeno.paquetes_area_enlaces (
     id SERIAL PRIMARY KEY,
-    lote_id INTEGER NOT NULL,
+    lote_id UUID NOT NULL,
     codigo_area VARCHAR(50) NOT NULL,
     token VARCHAR(80) NOT NULL UNIQUE,
     jefe_asignado VARCHAR(255),
@@ -228,7 +228,7 @@ CREATE TABLE IF NOT EXISTS evaluacion_desempeno.evaluaciones_folios (
 CREATE TABLE IF NOT EXISTS evaluacion_desempeno.evaluaciones_detalle (
     id SERIAL PRIMARY KEY,
     folio_evaluacion VARCHAR(80),
-    lote_id INTEGER,
+    lote_id VARCHAR(60),
     id_empleado VARCHAR(50) NOT NULL,
     codigo_dp VARCHAR(50) NOT NULL,
     codigo_actividad VARCHAR(50) NOT NULL,
@@ -242,22 +242,41 @@ CREATE TABLE IF NOT EXISTS evaluacion_desempeno.evaluaciones_detalle (
 
 CREATE TABLE IF NOT EXISTS evaluacion_desempeno.evaluaciones_iniciales (
     id SERIAL PRIMARY KEY,
-    folio VARCHAR(80) UNIQUE NOT NULL,
+    folio_inicial VARCHAR(80) UNIQUE,
     id_empleado VARCHAR(50) NOT NULL,
+    persona_id INTEGER,
     codigo_dp VARCHAR(50),
     codigo_area VARCHAR(50),
-    fecha_evaluacion DATE,
-    respuestas JSONB DEFAULT '{}'::jsonb,
-    resultado VARCHAR(50),
-    evaluador VARCHAR(150),
-    creado_en TIMESTAMP DEFAULT NOW()
+    motivo VARCHAR(40) NOT NULL DEFAULT 'NUEVO_INGRESO',
+    fecha_ingreso DATE,
+    fecha_limite DATE,
+    fecha_evaluacion DATE NOT NULL DEFAULT CURRENT_DATE,
+    instructor_nombre VARCHAR(200) NOT NULL,
+    dom1_funciones_ok BOOLEAN NOT NULL DEFAULT TRUE,
+    dom1_evidencia TEXT,
+    dom2_normativa_ok BOOLEAN NOT NULL DEFAULT TRUE,
+    dom2_metodo VARCHAR(40) DEFAULT 'CAMPO',
+    dom2_evidencia TEXT,
+    dom3_seguridad_epp_ok BOOLEAN NOT NULL DEFAULT TRUE,
+    dom3_evidencia TEXT,
+    dictamen VARCHAR(30) NOT NULL DEFAULT 'COMPETENTE',
+    resolucion VARCHAR(60),
+    fecha_proxima_eid_3m DATE,
+    observaciones TEXT,
+    negativa_firma BOOLEAN NOT NULL DEFAULT FALSE,
+    fecha_retroalimentacion DATE,
+    testigo1_nombre VARCHAR(200),
+    testigo2_nombre VARCHAR(200),
+    creado_por VARCHAR(100),
+    creado_en TIMESTAMP NOT NULL DEFAULT NOW(),
+    actualizado_en TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS evaluacion_desempeno.planes_mejoramiento (
     id SERIAL PRIMARY KEY,
     folio_plan VARCHAR(80) UNIQUE,
     folio_evaluacion VARCHAR(80),
-    lote_id INTEGER,
+    lote_id UUID,
     id_empleado VARCHAR(50) NOT NULL,
     codigo_dp VARCHAR(50),
     codigo_area VARCHAR(50),
@@ -284,16 +303,31 @@ CREATE TABLE IF NOT EXISTS evaluacion_desempeno.planes_mejoramiento (
 
 CREATE TABLE IF NOT EXISTS evaluacion_desempeno.empleado_fea_asignadas (
     id SERIAL PRIMARY KEY,
+    persona_id INTEGER,
     id_empleado VARCHAR(50) NOT NULL,
-    actividades JSONB DEFAULT '[]'::jsonb,
-    actualizado_en TIMESTAMP DEFAULT NOW()
+    codigo_area VARCHAR(50) NOT NULL,
+    codigo_dp VARCHAR(50) NOT NULL,
+    area_actividad_id INTEGER,
+    codigo_actividad VARCHAR(60) NOT NULL,
+    asignado_por VARCHAR(120),
+    activa BOOLEAN NOT NULL DEFAULT TRUE,
+    creado_en TIMESTAMP NOT NULL DEFAULT NOW(),
+    actualizado_en TIMESTAMP NOT NULL DEFAULT NOW(),
+    UNIQUE (id_empleado, codigo_area, codigo_actividad)
 );
 
 CREATE TABLE IF NOT EXISTS evaluacion_desempeno.empleado_perfil_actividades (
     id SERIAL PRIMARY KEY,
+    persona_id INTEGER,
     id_empleado VARCHAR(50) NOT NULL,
-    perfil_actividades JSONB DEFAULT '[]'::jsonb,
-    actualizado_en TIMESTAMP DEFAULT NOW()
+    codigo_dp VARCHAR(50) NOT NULL,
+    codigo_area VARCHAR(50) NOT NULL DEFAULT '',
+    codigo_actividad VARCHAR(80) NOT NULL,
+    alcance VARCHAR(20) NOT NULL DEFAULT 'GENERAL',
+    incluida BOOLEAN NOT NULL DEFAULT TRUE,
+    actualizado_por VARCHAR(150),
+    actualizado_en TIMESTAMP NOT NULL DEFAULT NOW(),
+    UNIQUE (id_empleado, codigo_dp, codigo_area, codigo_actividad)
 );
 
 CREATE TABLE IF NOT EXISTS evaluacion_desempeno.dp_funciones (

@@ -123,20 +123,18 @@ SET password_hash = EXCLUDED.password_hash, activo = TRUE;
 -- Periodo 2: Abierto / En proceso (2026-1)
 INSERT INTO evaluacion_desempeno.lotes_evaluacion (id, titulo, periodo, turno, tipo_evaluacion, token, estatus, activo, creado_por)
 VALUES
-    (1, 'Evaluacion Anual del Desempeno 2025', '2025-ANUAL', 'GENERAL', 'ANUAL', 'LOTE-2025-ANUAL', 'CERRADO', TRUE, 'admin'),
-    (2, 'Evaluacion Semestral del Desempeno 2026-1', '2026-S1', 'GENERAL', 'SEMESTRAL', 'LOTE-2026-S1', 'ABIERTO', TRUE, 'admin')
+    ('00000000-0000-0000-0000-000000000001', 'Evaluacion Anual del Desempeno 2025', '2025-ANUAL', 'GENERAL', 'ANUAL', 'LOTE-2025-ANUAL', 'CERRADO', TRUE, 'admin'),
+    ('00000000-0000-0000-0000-000000000002', 'Evaluacion Semestral del Desempeno 2026-1', '2026-S1', 'GENERAL', 'SEMESTRAL', 'LOTE-2026-S1', 'ABIERTO', TRUE, 'admin')
 ON CONFLICT (id) DO UPDATE
 SET titulo = EXCLUDED.titulo, estatus = EXCLUDED.estatus;
-
-SELECT setval('evaluacion_desempeno.lotes_evaluacion_id_seq', (SELECT MAX(id) FROM evaluacion_desempeno.lotes_evaluacion));
 
 -- Enlaces y tokens para áreas en el Lote 2 (Activo)
 INSERT INTO evaluacion_desempeno.paquetes_area_enlaces (lote_id, codigo_area, token, jefe_asignado, activo)
 VALUES
-    (2, 'CIR-GEN', 'TOKEN-AREA-CIRGEN-2026', 'Dr. Roberto Salas Martinez', TRUE),
-    (2, 'MED-INT', 'TOKEN-AREA-MEDINT-2026', 'Dra. Carmen Loredo Vazquez', TRUE),
-    (2, 'ENF-HOSP', 'TOKEN-AREA-ENFHOSP-2026', 'Mtra. Patricia Lozano Garza', TRUE),
-    (2, 'ADM-RH', 'TOKEN-AREA-ADMRH-2026', 'Lic. Elena Beatriz Navarro', TRUE)
+    ('00000000-0000-0000-0000-000000000002', 'CIR-GEN', 'TOKEN-AREA-CIRGEN-2026', 'Dr. Roberto Salas Martinez', TRUE),
+    ('00000000-0000-0000-0000-000000000002', 'MED-INT', 'TOKEN-AREA-MEDINT-2026', 'Dra. Carmen Loredo Vazquez', TRUE),
+    ('00000000-0000-0000-0000-000000000002', 'ENF-HOSP', 'TOKEN-AREA-ENFHOSP-2026', 'Mtra. Patricia Lozano Garza', TRUE),
+    ('00000000-0000-0000-0000-000000000002', 'ADM-RH', 'TOKEN-AREA-ADMRH-2026', 'Lic. Elena Beatriz Navarro', TRUE)
 ON CONFLICT (lote_id, codigo_area) DO UPDATE
 SET token = EXCLUDED.token, jefe_asignado = EXCLUDED.jefe_asignado;
 
@@ -149,13 +147,13 @@ INSERT INTO evaluacion_desempeno.evaluaciones_folios (
     candado_seguridad, negativa_firma, fecha_retroalimentacion
 ) VALUES
     -- Evaluaciones Concluidas (Lote 1: 2025)
-    ('EV-2025-001', 'EMP-1001', '1', 'DPM-CIR-01', 'CIR-GEN', 'Dr. Roberto Salas Martinez', 96.00, 95.00, 95.70, 'A', FALSE, FALSE, '2025-11-20'),
-    ('EV-2025-002', 'EMP-1006', '1', 'DP-ENF-01', 'ENF-HOSP', 'Mtra. Patricia Lozano Garza', 92.00, 90.00, 91.40, 'A', FALSE, FALSE, '2025-11-22'),
-    ('EV-2025-003', 'EMP-1009', '1', 'DP-ADM-01', 'ADM-RH', 'Lic. Elena Beatriz Navarro', 88.00, 85.00, 87.10, 'B', FALSE, FALSE, '2025-11-25'),
+    ('EV-2025-001', 'EMP-1001', '00000000-0000-0000-0000-000000000001', 'DPM-CIR-01', 'CIR-GEN', 'Dr. Roberto Salas Martinez', 96.00, 95.00, 95.70, 'A', FALSE, FALSE, '2025-11-20'),
+    ('EV-2025-002', 'EMP-1006', '00000000-0000-0000-0000-000000000001', 'DP-ENF-01', 'ENF-HOSP', 'Mtra. Patricia Lozano Garza', 92.00, 90.00, 91.40, 'A', FALSE, FALSE, '2025-11-22'),
+    ('EV-2025-003', 'EMP-1009', '00000000-0000-0000-0000-000000000001', 'DP-ADM-01', 'ADM-RH', 'Lic. Elena Beatriz Navarro', 88.00, 85.00, 87.10, 'B', FALSE, FALSE, '2025-11-25'),
     -- Evaluaciones En Proceso / Pendientes (Lote 2: 2026-1)
-    ('EV-2026-001', 'EMP-1002', '2', 'DPM-MI-02', 'MED-INT', 'Dra. Carmen Loredo Vazquez', NULL, NULL, NULL, 'PEND', FALSE, FALSE, NULL),
-    ('EV-2026-002', 'EMP-1007', '2', 'DP-ENF-02', 'ENF-HOSP', 'Mtra. Patricia Lozano Garza', NULL, NULL, NULL, 'PEND', FALSE, FALSE, NULL),
-    ('EV-2026-003', 'EMP-1010', '2', 'DP-ADM-02', 'ADM-RH', 'Lic. Elena Beatriz Navarro', NULL, NULL, NULL, 'PEND', FALSE, FALSE, NULL)
+    ('EV-2026-001', 'EMP-1002', '00000000-0000-0000-0000-000000000002', 'DPM-MI-02', 'MED-INT', 'Dra. Carmen Loredo Vazquez', NULL, NULL, NULL, 'PEND', FALSE, FALSE, NULL),
+    ('EV-2026-002', 'EMP-1007', '00000000-0000-0000-0000-000000000002', 'DP-ENF-02', 'ENF-HOSP', 'Mtra. Patricia Lozano Garza', NULL, NULL, NULL, 'PEND', FALSE, FALSE, NULL),
+    ('EV-2026-003', 'EMP-1010', '00000000-0000-0000-0000-000000000002', 'DP-ADM-02', 'ADM-RH', 'Lic. Elena Beatriz Navarro', NULL, NULL, NULL, 'PEND', FALSE, FALSE, NULL)
 ON CONFLICT (folio) DO UPDATE
 SET calificacion_global = EXCLUDED.calificacion_global,
     promedio_ponderado = EXCLUDED.promedio_ponderado;
@@ -183,10 +181,10 @@ INSERT INTO evaluacion_desempeno.evaluaciones_detalle (
     folio_evaluacion, lote_id, id_empleado, codigo_dp, codigo_actividad,
     calificacion_habilidades, calificacion_conocimientos, calificacion_resultados, observaciones
 ) VALUES
-    ('EV-2025-001', 1, 'EMP-1001', 'DPM-CIR-01', 'ACT-CIR-001', '5', '5', '5', 'Excelente apego al protocolo de quirofano.'),
-    ('EV-2025-001', 1, 'EMP-1001', 'DPM-CIR-01', 'ACT-CIR-002', '5', '4', '5', 'Notas quirurgicas puntuales y detalladas.'),
-    ('EV-2025-002', 1, 'EMP-1006', 'DP-ENF-01', 'ACT-ENF-001', '4', '5', '5', 'Destacado compromiso con el cuidado seguro del paciente.'),
-    ('EV-2025-003', 1, 'EMP-1009', 'DP-ADM-01', 'ACT-ADM-001', '4', '4', '4', 'Buen avance en la transicion a digital de expedientes.')
+    ('EV-2025-001', '00000000-0000-0000-0000-000000000001', 'EMP-1001', 'DPM-CIR-01', 'ACT-CIR-001', '5', '5', '5', 'Excelente apego al protocolo de quirofano.'),
+    ('EV-2025-001', '00000000-0000-0000-0000-000000000001', 'EMP-1001', 'DPM-CIR-01', 'ACT-CIR-002', '5', '4', '5', 'Notas quirurgicas puntuales y detalladas.'),
+    ('EV-2025-002', '00000000-0000-0000-0000-000000000001', 'EMP-1006', 'DP-ENF-01', 'ACT-ENF-001', '4', '5', '5', 'Destacado compromiso con el cuidado seguro del paciente.'),
+    ('EV-2025-003', '00000000-0000-0000-0000-000000000001', 'EMP-1009', 'DP-ADM-01', 'ACT-ADM-001', '4', '4', '4', 'Buen avance en la transicion a digital de expedientes.')
 ON CONFLICT (lote_id, id_empleado, codigo_actividad) DO NOTHING;
 
 

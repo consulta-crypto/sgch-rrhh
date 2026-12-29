@@ -33,7 +33,7 @@ const { Pool } = require('pg');
 
     await client.query(`
       CREATE TABLE IF NOT EXISTS lotes_evaluacion (
-        id SERIAL PRIMARY KEY,
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         titulo VARCHAR(150) NOT NULL,
         turno VARCHAR(50),
         tipo_evaluacion VARCHAR(30) NOT NULL DEFAULT 'ANUAL',
@@ -46,7 +46,7 @@ const { Pool } = require('pg');
     await client.query(`
       CREATE TABLE IF NOT EXISTS evaluaciones_detalle (
         id SERIAL PRIMARY KEY,
-        lote_id INTEGER REFERENCES lotes_evaluacion(id) ON DELETE CASCADE,
+        lote_id VARCHAR(60),
         id_empleado VARCHAR(30) NOT NULL REFERENCES empleados(id_empleado) ON DELETE CASCADE,
         codigo_dp VARCHAR(30) NOT NULL,
         codigo_actividad VARCHAR(40) NOT NULL,

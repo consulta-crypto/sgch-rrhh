@@ -3282,7 +3282,7 @@ window.cargarListaCortes = async function() {
       return;
     }
     const prevVal = sel.value;
-    sel.innerHTML = cortes.map(c => '<option value="' + c.id + '">#' + c.id + ' — ' + escapeHtml(c.titulo) + (c.periodo ? ' (' + escapeHtml(c.periodo) + ')' : '') + ' [' + (c.total_areas || 0) + ' áreas]</option>').join('');
+    sel.innerHTML = cortes.map(c => '<option value="' + c.id + '">' + escapeHtml(c.titulo) + (c.periodo ? ' (' + escapeHtml(c.periodo) + ')' : '') + ' [' + (c.total_areas || 0) + ' áreas]</option>').join('');
     if (prevVal && cortes.some(c => String(c.id) === String(prevVal))) sel.value = prevVal;
     await cargarPaquetesCorte();
   } catch (err) {
@@ -5679,7 +5679,7 @@ window.imprimirPmidDesdeHistorial = function(idx) {
       const data = await res.json();
       const lotes = Array.isArray(data) ? data : (data.lotes || []);
       sel.innerHTML = '<option value="">Todos los cortes / acumulado</option>' +
-        lotes.map(l => '<option value="' + escapeHtml(String(l.id)) + '">#' + escapeHtml(String(l.id)) + ' — ' + escapeHtml(l.titulo || l.periodo || 'Corte') + '</option>').join('');
+        lotes.map(l => '<option value="' + escapeHtml(String(l.id)) + '">' + escapeHtml(l.titulo || l.periodo || 'Corte') + '</option>').join('');
       if (prev) sel.value = prev;
       else if (lotes.length) sel.value = String(lotes[0].id);
     } catch (_) {}
