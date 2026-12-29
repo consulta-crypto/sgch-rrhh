@@ -232,7 +232,7 @@
 
     function renderModulos(mods) {
       const cards = [
-        { titulo: 'Evaluación del Desempeño (PR-01)', desc: 'Evaluaciones periódicas 80/20, Inicial (RC-13), PMID y Cierre/DNC (RC-17).', badge: 'Activo', ok: true, url: `http://${hostIP}:4001` },
+        { titulo: 'Evaluación del Desempeño (PR-01)', desc: 'Evaluaciones periódicas 80/20, Inicial (RC-13), PMID y Cierre/DNC (RC-17).', badge: 'Activo', ok: true, url: window.location.port === '4100' ? `http://${hostIP}:4101` : 'https://david-meizoso-hp-t740-thin-client.tail27fea1.ts.net:8443' },
         { titulo: 'Capacitación (PG-03)', desc: 'Catálogo de cursos, asistencias, constancias y cierre de DNC.', badge: mods.capacitacion ? 'En BD' : 'Esquema listo', ok: !!mods.capacitacion, url: null },
         { titulo: 'Incapacidades y Salud (PG-02)', desc: 'Incapacidades, exclusiones/reincorporaciones y eventos laborales.', badge: mods.salud_seguridad ? 'En BD' : 'Movimientos RR.HH.', ok: !!mods.salud_seguridad, url: null },
         { titulo: 'Privilegios Médicos (DPM)', desc: 'Revisión manual de candidatos DPM mediante vista de solo lectura.', badge: 'Aislado', ok: true, url: `http://${hostIP}:4000` },
