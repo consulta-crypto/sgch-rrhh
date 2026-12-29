@@ -2,12 +2,19 @@ services:
   backend-evaluaciones:
     image: node:20-alpine
     container_name: backend-evaluaciones
+    user: "1000:1000"
     working_dir: /app
     network_mode: host
     restart: unless-stopped
     init: true
-    stdin_open: true
-    tty: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     volumes:
-      - /DATA/AppData/evaluaciones_desempeno:/app
+      - /DATA/AppData/evaluaciones_desempeno:/app:ro
+      - /DATA/AppData/evaluaciones_desempeno/datos:/app/datos:rw
     command: node src/index.js
