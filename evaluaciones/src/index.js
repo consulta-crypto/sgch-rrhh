@@ -4259,8 +4259,9 @@ if (require.main === module) {
     process.exit(1);
   }
   verificarEsquemaAlArrancar();
-  app.listen(PORT, () => {
-    console.log(`API Evaluación de Desempeño corriendo en puerto ${PORT}`);
+  const listenHost = process.env.HOST || '0.0.0.0';
+  app.listen(PORT, listenHost, () => {
+    console.log(`API Evaluación de Desempeño corriendo en ${listenHost}:${PORT}`);
   });
 }
 
