@@ -6,6 +6,7 @@ const QRCode = require('qrcode');
 const seg = require('../lib/seguridad');
 const totp = require('../lib/totp');
 const { firmarToken } = require('../middleware/auth');
+const { logError } = require('../lib/registro');
 
 const COLUMNAS = 'id, username, email, password_hash, nombre_completo, rol, activo, totp_secreto_cifrado, totp_activo, totp_ultimo_paso, totp_codigos_recuperacion';
 
@@ -66,7 +67,7 @@ function crearRutasAuth({
           await pool.query('UPDATE usuarios SET password_hash = $1 WHERE id = $2', [await seg.hashear(password), user.id]);
           seg.bitacora('password_rehash', { usuario: user.username.slice(0, 64) });
         } catch (e) {
-          console.error('[POST /api/auth/login] re-hash fallido:', e);
+          logError('[POST /api/auth/login] re-hash fallido:', e);
         }
       }
 
@@ -87,7 +88,7 @@ function crearRutasAuth({
       seg.bitacora('login_ok', { ip: req.ip, usuario: user.username.slice(0, 64), rol: user.rol });
       res.json(respuestaSesion(user));
     } catch (err) {
-      console.error('[POST /api/auth/login]', err);
+      logError('[POST /api/auth/login]', err);
       res.status(500).json({ error: 'Error interno en login' });
     }
   });
@@ -137,7 +138,7 @@ function crearRutasAuth({
       seg.bitacora('2fa_alta_iniciada', { ip: req.ip, usuario: ctx.u.username.slice(0, 64) });
       res.json({ secreto, uri, qr: await generarQr(uri) });
     } catch (err) {
-      console.error('[POST /api/auth/2fa/alta]', err);
+      logError('[POST /api/auth/2fa/alta]', err);
       res.status(500).json({ error: 'Error interno' });
     }
   });
@@ -171,7 +172,7 @@ function crearRutasAuth({
       // Los códigos de recuperación se muestran una sola vez: solo se guardan sus hashes.
       res.json({ ...respuestaSesion(u), codigos_recuperacion: codigos });
     } catch (err) {
-      console.error('[POST /api/auth/2fa/confirmar]', err);
+      logError('[POST /api/auth/2fa/confirmar]', err);
       res.status(500).json({ error: 'Error interno' });
     }
   });
@@ -228,7 +229,7 @@ function crearRutasAuth({
       if (restantes !== null) salida.codigos_recuperacion_restantes = restantes;
       res.json(salida);
     } catch (err) {
-      console.error('[POST /api/auth/2fa/verificar]', err);
+      logError('[POST /api/auth/2fa/verificar]', err);
       res.status(500).json({ error: 'Error interno' });
     }
   });

@@ -740,7 +740,6 @@
             <table>
               <thead>
                 <tr>
-                  <th>ID Único</th>
                   <th>Matrícula</th>
                   <th>Nombre y Apellidos</th>
                   <th>Puesto (DP)</th>
@@ -750,7 +749,7 @@
                 </tr>
               </thead>
               <tbody id="pubTablaEmpBody">
-                <tr><td colspan="7" class="muted">Cargando plantilla del área...</td></tr>
+                <tr><td colspan="6" class="muted">Cargando plantilla del área...</td></tr>
               </tbody>
             </table>
           </div>
@@ -3498,12 +3497,12 @@ window.renderTablaEmpleadosPublico = function() {
   const done = lista.filter(e => e.folio).length;
   document.getElementById('pubAvanceBadge').innerHTML = '<span class="badge aprobada" style="font-size:14px;">Avance: ' + done + ' de ' + lista.length + ' evaluados</span>';
 
-  const filtrados = q ? lista.filter(e => normTextoRapido(`${e.id_empleado} ${e.persona_id} ${e.nombre_completo} ${e.codigo_dp} ${e.titulo_puesto || ''}`).includes(q)) : lista;
+  const filtrados = q ? lista.filter(e => normTextoRapido(`${e.id_empleado} ${e.nombre_completo} ${e.codigo_dp} ${e.titulo_puesto || ''}`).includes(q)) : lista;
   const tbody = document.getElementById('pubTablaEmpBody');
   tbody.innerHTML = filtrados.length ? filtrados.map(e => {
     const evalTag = e.folio ? '<span class="badge aprobada">Evaluado (' + escapeHtml(e.folio) + ')</span>' : '<span class="badge pendiente">Pendiente</span>';
     return '<tr>' +
-      '<td><span class="badge area">#' + escapeHtml(String(e.persona_id || '')) + '</span></td>' +
+      
       '<td><strong>' + escapeHtml(e.id_empleado) + '</strong></td>' +
       '<td>' + escapeHtml(e.nombre_completo || '') + '</td>' +
       '<td><span class="codigo">' + escapeHtml(e.codigo_dp || '') + '</span> ' + escapeHtml(e.titulo_puesto || '') + '</td>' +
@@ -3511,7 +3510,7 @@ window.renderTablaEmpleadosPublico = function() {
       '<td>' + evalTag + '</td>' +
       '<td><button type="button" style="padding:5px 12px; font-size:12px;" data-emp="' + escapeHtml(e.id_empleado) + '" onclick="abrirEvaluacionPublicaEmpleado(this.dataset.emp)">' + (e.folio ? 'Editar' : 'Evaluar') + '</button></td>' +
       '</tr>';
-  }).join('') : '<tr><td colspan="7" class="muted">No se encontraron trabajadores en este filtro.</td></tr>';
+  }).join('') : '<tr><td colspan="6" class="muted">No se encontraron trabajadores en este filtro.</td></tr>';
 };
 
 window.abrirEvaluacionPublicaEmpleado = async function(idEmp) {
@@ -6988,7 +6987,7 @@ window.imprimirPmidDesdeHistorial = function(idx) {
         '<div style="grid-column: span 2;"><strong>Puesto Oficial (DP):</strong> ' + escapeHtml((e.codigo_dp || '') + (e.titulo_puesto ? ' — ' + e.titulo_puesto : '')) + '</div>' +
         '<div><strong>Turno:</strong> ' + escapeHtml(e.turno || 'N/D') + '</div>' +
         '<div style="grid-column: span 2;"><strong>Departamento / Servicio:</strong> ' + escapeHtml((e.codigo_area || '') + (e.titulo_area ? ' — ' + e.titulo_area : '')) + '</div>' +
-        '<div><strong>Fecha ingreso:</strong> ' + escapeHtml(e.fecha_ingreso || 'N/D') + '</div>' +
+        (e.fecha_ingreso ? '<div><strong>Fecha ingreso:</strong> ' + escapeHtml(e.fecha_ingreso) + '</div>' : '') +
       '</div>' +
 
       (e.proposito_principal

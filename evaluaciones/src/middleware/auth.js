@@ -1,5 +1,6 @@
 'use strict';
 const jwt = require('jsonwebtoken');
+const { logError } = require('../lib/registro');
 
 const ISSUER = 'sgch-evaluaciones';
 const ALGORITMO = 'HS256';
@@ -46,7 +47,7 @@ function crearVerificador({ buscarUsuario = buscarUsuarioEnBd, secreto = () => p
     try {
       usuario = await usuarioVigente(payload.id);
     } catch (err) {
-      console.error('[verificarToken] error consultando usuario:', err);
+      logError('[verificarToken] error consultando usuario:', err);
       return res.status(503).json({ error: 'Servicio no disponible' }); // falla cerrado
     }
     if (!usuario || !usuario.activo) {

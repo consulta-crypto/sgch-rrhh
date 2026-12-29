@@ -9,10 +9,13 @@ const seg = require('./lib/seguridad');
 const { verificarToken, requerirRol } = require('./middleware/auth');
 const { crearRutasAuth } = require('./rutas/auth');
 const { faltantesDeEsquema } = require('./lib/esquema');
+const { logError, logAviso } = require('./lib/registro');
+const { responderError, esPermisoDePadron } = require('./lib/errores');
+const publico = require('./lib/publico');
 const { validarCalificaciones } = require('./lib/evaluacion');
 const { fechaIso, fechaValida, clasificarFila } = require('./lib/matriculas');
 
-process.on('unhandledRejection', (err) => console.error('[UNHANDLED_REJECTION]', err));
+process.on('unhandledRejection', (err) => logError('[UNHANDLED_REJECTION]', err));
 
 const app = express();
 app.disable('x-powered-by');
@@ -83,7 +86,7 @@ async function verificarEsquemaAlArrancar() {
     const faltan = await faltantesDeEsquema(pool);
     if (faltan.length) console.warn(`[esquema] AVISO: faltan objetos, aplicar migrations/: ${faltan.join(', ')}`);
   } catch (err) {
-    console.warn('[esquema] No se pudo verificar el esquema:', err.message);
+    logAviso('[esquema] No se pudo verificar:', err);
   }
 }
 
@@ -382,7 +385,7 @@ app.get('/api/health', async (req, res) => {
     const r = await pool.query('SELECT COUNT(*) AS total_dp FROM descripciones_puesto');
     res.json({ status: 'ok', puestos_cargados: Number(r.rows[0].total_dp) });
   } catch (err) {
-    console.error('[GET /api/health]', err);
+    logError('[GET /api/health]', err);
     res.status(500).json({ status: 'error' });
   }
 });
@@ -411,8 +414,8 @@ app.get(
         const fallback = await pool.query('SELECT codigo_area, titulo_area FROM areas ORDER BY codigo_area');
         res.json(fallback.rows);
       } catch (e2) {
-        console.error('[GET /api/areas]', e2);
-        res.status(500).json({ error: seg.msgCliente(e2) });
+        logError('[GET /api/areas]', e2);
+        responderError(res, e2);
       }
     }
   }
@@ -448,8 +451,8 @@ app.get(
       );
       res.json(result.rows);
     } catch (err) {
-      console.error('[GET /api/puestos]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[GET /api/puestos]', err);
+      responderError(res, err);
     }
   }
 );
@@ -463,8 +466,8 @@ app.get(
       const siguiente_codigo = await calcularSiguienteCodigoDp(pool);
       res.json({ siguiente_codigo });
     } catch (err) {
-      console.error('[GET /api/puestos/siguiente-codigo]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[GET /api/puestos/siguiente-codigo]', err);
+      responderError(res, err);
     }
   }
 );
@@ -536,8 +539,8 @@ app.post(
       });
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch (_) {}
-      console.error('[POST /api/puestos]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[POST /api/puestos]', err);
+      responderError(res, err);
     } finally {
       if (client) client.release();
     }
@@ -676,8 +679,8 @@ app.get(
         historial_versiones: histRes.rows,
       });
     } catch (err) {
-      console.error('[GET /api/puestos/:codigo_dp]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[GET /api/puestos/:codigo_dp]', err);
+      responderError(res, err);
     }
   }
 );
@@ -985,8 +988,8 @@ app.post(
       });
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch (_) {}
-      console.error('[POST /api/empleados/importar-csv]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[POST /api/empleados/importar-csv]', err);
+      responderError(res, err);
     } finally {
       if (client) client.release();
     }
@@ -1097,8 +1100,8 @@ app.post(
       });
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch (_) {}
-      console.error('[POST /api/puestos/:codigo_dp/funciones]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[POST /api/puestos/:codigo_dp/funciones]', err);
+      responderError(res, err);
     } finally {
       if (client) client.release();
     }
@@ -1156,8 +1159,8 @@ app.patch(
       res.json({ ...fila, version_dp: nuevaVersion });
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch (_) {}
-      console.error('[PATCH /api/actividades/:id/descripcion]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[PATCH /api/actividades/:id/descripcion]', err);
+      responderError(res, err);
     } finally {
       if (client) client.release();
     }
@@ -1210,8 +1213,8 @@ app.post(
 
       res.status(201).json(ins.rows[0]);
     } catch (err) {
-      console.error('[POST /api/actividades/:id/control-cambios]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[POST /api/actividades/:id/control-cambios]', err);
+      responderError(res, err);
     }
   }
 );
@@ -1266,8 +1269,8 @@ app.patch(
       res.json({ ...updCc.rows[0], version_dp: nuevaVersion });
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch (_) {}
-      console.error('[PATCH /api/control-cambios/:ccId/resolver]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[PATCH /api/control-cambios/:ccId/resolver]', err);
+      responderError(res, err);
     } finally {
       if (client) client.release();
     }
@@ -1322,8 +1325,8 @@ app.patch(
       res.json({ ...act, version_dp: nuevaVersion });
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch (_) {}
-      console.error('[PATCH /api/actividades/:id/estatus]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[PATCH /api/actividades/:id/estatus]', err);
+      responderError(res, err);
     } finally {
       if (client) client.release();
     }
@@ -1461,8 +1464,8 @@ app.get(
       } catch (_) {}
       res.json({ empleado: emp, area_activa: areaActiva || null, lote, actividades, folio_actual, perfil_memoria: { configurado: perfilMem.configurado, actualizado_en: perfilMem.actualizado_en, actualizado_por: perfilMem.actualizado_por } });
     } catch (err) {
-      console.error('[GET /api/empleados/:id_empleado/evaluacion]', req.params.id_empleado, err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[GET /api/empleados/:id_empleado/evaluacion]', err);
+      responderError(res, err);
     }
   }
 );
@@ -1594,8 +1597,8 @@ app.post(
       res.json({ ok: true, guardados: validacion.limpias.length, folio: folioAsignado, resumen: res8020 });
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch (_) {}
-      console.error('[POST /api/evaluaciones]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[POST /api/evaluaciones]', err);
+      responderError(res, err);
     } finally {
       if (client) client.release();
     }
@@ -1723,8 +1726,8 @@ app.get(
         filas,
       });
     } catch (err) {
-      console.error('[GET /api/evaluaciones/corte-firmas]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[GET /api/evaluaciones/corte-firmas]', err);
+      responderError(res, err);
     }
   }
 );
@@ -1757,8 +1760,8 @@ app.patch('/api/empleados/:id_empleado/exclusion', verificarToken, requerirRol('
     );
     res.json({ ok: true, id_empleado: idEmp, excluido_evaluacion: nuevoExcl, exclusion_manual: excluir });
   } catch (err) {
-    console.error('[PATCH /api/empleados/:id_empleado/exclusion]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[PATCH /api/empleados/:id_empleado/exclusion]', err);
+    responderError(res, err);
   }
 });
 
@@ -1788,8 +1791,8 @@ app.get('/api/areas/directorio', verificarToken, requerirRol('SUPER_ADMIN', 'CON
     `);
     res.json(r.rows);
   } catch (err) {
-    console.error('[GET /api/areas/directorio]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[GET /api/areas/directorio]', err);
+    responderError(res, err);
   }
 });
 
@@ -1852,8 +1855,8 @@ app.patch('/api/areas/:codigo_area', verificarToken, requerirRol('SUPER_ADMIN'),
       }
     });
   } catch (err) {
-    console.error('[PATCH /api/areas/:codigo_area]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[PATCH /api/areas/:codigo_area]', err);
+    responderError(res, err);
   }
 });
 
@@ -1906,8 +1909,8 @@ app.get('/api/planes-mejoramiento', verificarToken, requerirRol('SUPER_ADMIN', '
     `, vals);
     res.json(r.rows);
   } catch (err) {
-    console.error('[GET /api/planes-mejoramiento]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[GET /api/planes-mejoramiento]', err);
+    responderError(res, err);
   }
 });
 
@@ -1968,8 +1971,8 @@ app.post('/api/planes-mejoramiento', verificarToken, requerirRol('SUPER_ADMIN', 
     const upd = await pool.query('UPDATE planes_mejoramiento SET folio_plan = $1 WHERE id = $2 RETURNING *', [folioPlan, row.id]);
     res.json({ ok: true, plan: upd.rows[0] });
   } catch (err) {
-    console.error('[POST /api/planes-mejoramiento]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[POST /api/planes-mejoramiento]', err);
+    responderError(res, err);
   }
 });
 
@@ -1996,8 +1999,8 @@ app.patch('/api/planes-mejoramiento/:id', verificarToken, requerirRol('SUPER_ADM
     );
     res.json({ ok: true, plan: r.rows[0] });
   } catch (err) {
-    console.error('[PATCH /api/planes-mejoramiento/:id]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[PATCH /api/planes-mejoramiento/:id]', err);
+    responderError(res, err);
   }
 });
 
@@ -2070,10 +2073,10 @@ app.post('/api/public/paquete/:token/plan-mejoramiento', async (req, res) => {
     const row = ins.rows[0];
     const folioPlan = `PMID-${new Date().getFullYear()}-${idEmp}-${row.id}`;
     const upd = await pool.query('UPDATE planes_mejoramiento SET folio_plan = $1 WHERE id = $2 RETURNING *', [folioPlan, row.id]);
-    res.json({ ok: true, plan: upd.rows[0] });
+    res.json({ ok: true, plan: publico.plan(upd.rows[0]) });
   } catch (err) {
-    console.error('[POST /api/public/paquete/:token/plan-mejoramiento]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[POST /api/public/paquete/:token/plan-mejoramiento]', err);
+    responderError(res, err);
   }
 });
 
@@ -2163,8 +2166,8 @@ app.post('/api/public/paquete/:token/proponer-actividad', async (req, res) => {
     });
   } catch (err) {
     try { await client.query('ROLLBACK'); } catch (_) {}
-    console.error('[POST /api/public/paquete/:token/proponer-actividad]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[POST /api/public/paquete/:token/proponer-actividad]', err);
+    responderError(res, err);
   } finally {
     if (client) client.release();
   }
@@ -2207,8 +2210,8 @@ app.post('/api/propuestas-area', verificarToken, requerirRol('SUPER_ADMIN', 'CON
     res.status(201).json({ ok: true, actividad: ins.rows[0] });
   } catch (err) {
     try { await client.query('ROLLBACK'); } catch (_) {}
-    console.error('[POST /api/propuestas-area]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[POST /api/propuestas-area]', err);
+    responderError(res, err);
   } finally {
     if (client) client.release();
   }
@@ -2229,8 +2232,8 @@ app.get('/api/pendientes-dp', verificarToken, requerirRol('SUPER_ADMIN', 'CONSUL
     `);
     res.json({ total: r.rows.length, empleados: r.rows });
   } catch (err) {
-    console.error('[GET /api/pendientes-dp]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[GET /api/pendientes-dp]', err);
+    responderError(res, err);
   }
 });
 
@@ -2252,8 +2255,8 @@ app.get('/api/propuestas-area', verificarToken, requerirRol('SUPER_ADMIN', 'CONS
     `, vals);
     res.json(r.rows);
   } catch (err) {
-    console.error('[GET /api/propuestas-area]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[GET /api/propuestas-area]', err);
+    responderError(res, err);
   }
 });
 
@@ -2341,8 +2344,8 @@ app.patch('/api/propuestas-area/:id', verificarToken, requerirRol('SUPER_ADMIN')
     res.json({ ok: true, estatus: 'APROBADA' });
   } catch (err) {
     try { await client.query('ROLLBACK'); } catch (_) {}
-    console.error('[PATCH /api/propuestas-area/:id]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[PATCH /api/propuestas-area/:id]', err);
+    responderError(res, err);
   } finally {
     if (client) client.release();
   }
@@ -2359,8 +2362,8 @@ app.get('/api/cortes', verificarToken, requerirRol('SUPER_ADMIN', 'CONSULTA_RRHH
     `);
     res.json(r.rows);
   } catch (err) {
-    console.error('[GET /api/cortes]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[GET /api/cortes]', err);
+    responderError(res, err);
   }
 });
 
@@ -2415,8 +2418,8 @@ app.post('/api/cortes', verificarToken, requerirRol('SUPER_ADMIN'), async (req, 
     res.json({ ok: true, corte: lote, paquetes_generados: creados });
   } catch (err) {
     try { await client.query('ROLLBACK'); } catch (_) {}
-    console.error('[POST /api/cortes]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[POST /api/cortes]', err);
+    responderError(res, err);
   } finally {
     if (client) client.release();
   }
@@ -2456,8 +2459,8 @@ app.get('/api/cortes/:lote_id/paquetes', verificarToken, requerirRol('SUPER_ADMI
     if (!esSuperAdmin) corte.token = null;
     res.json({ corte, paquetes });
   } catch (err) {
-    console.error('[GET /api/cortes/:lote_id/paquetes]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[GET /api/cortes/:lote_id/paquetes]', err);
+    responderError(res, err);
   }
 });
 
@@ -2485,8 +2488,10 @@ app.patch('/api/paquetes/:id', verificarToken, requerirRol('SUPER_ADMIN'), async
     }
     res.json({ ok: true, id: idPaq, jefe_asignado: nuevoJefe, activo: nuevoActivo, token: nuevoToken });
   } catch (err) {
-    console.error('[PATCH /api/paquetes/:id]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[PATCH /api/paquetes/:id]', err);
+    responderError(res, err, {
+      mensaje: 'El enlace se actualizó, pero cambiar el jefe en el catálogo de áreas requiere administración del padrón maestro.',
+    });
   }
 });
 
@@ -2512,10 +2517,9 @@ app.get('/api/public/paquete/:token', async (req, res) => {
     await pool.query('UPDATE paquetes_area_enlaces SET ultimo_acceso = NOW() WHERE id = $1', [paq.id]);
 
     const empRes = await pool.query(`
-      SELECT e.persona_id, e.id_empleado,
+      SELECT e.id_empleado,
         COALESCE(e.nombre_completo, CONCAT_WS(' ', e.nombre, e.apellido_paterno, e.apellido_materno)) AS nombre_completo,
-        e.codigo_dp, d.titulo_puesto, e.turno, e.tipo_nomina,
-        f.folio, f.actualizado_en AS fecha_evaluacion
+        e.codigo_dp, d.titulo_puesto, e.turno, f.folio
       FROM empleados e
       LEFT JOIN descripciones_puesto d ON d.codigo_dp = e.codigo_dp
       LEFT JOIN evaluaciones_folios f ON f.lote_id = $1 AND f.id_empleado = e.id_empleado
@@ -2542,8 +2546,8 @@ app.get('/api/public/paquete/:token', async (req, res) => {
       empleados: empRes.rows
     });
   } catch (err) {
-    console.error('[GET /api/public/paquete/:token]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[GET /api/public/paquete/:token]', err);
+    responderError(res, err);
   }
 });
 
@@ -2565,8 +2569,8 @@ app.patch('/api/public/paquete/:token/evaluador', async (req, res) => {
     if (!r.rows.length) return res.status(404).json({ error: 'Enlace no válido o inactivo.' });
     res.json({ ok: true });
   } catch (err) {
-    console.error('[PATCH /api/public/paquete/:token/evaluador]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[PATCH /api/public/paquete/:token/evaluador]', err);
+    responderError(res, err);
   }
 });
 
@@ -2650,7 +2654,9 @@ app.get('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) => 
     const paq = vig.paq;
 
     const empRes = await pool.query(`
-      SELECT e.*, d.titulo_puesto, a.titulo_area
+      SELECT e.id_empleado, e.persona_id, e.codigo_dp, e.codigo_area,
+        COALESCE(e.nombre_completo, CONCAT_WS(' ', e.nombre, e.apellido_paterno, e.apellido_materno)) AS nombre_completo,
+        d.titulo_puesto, a.titulo_area
       FROM empleados e
       LEFT JOIN descripciones_puesto d ON d.codigo_dp = e.codigo_dp
       LEFT JOIN areas a ON a.codigo_area = e.codigo_area
@@ -2672,19 +2678,18 @@ app.get('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) => 
     );
     const detMap = new Map(detRes.rows.map((d) => [d.codigo_actividad, d]));
 
-    const folRes = await pool.query('SELECT folio, evaluado_por, actualizado_en FROM evaluaciones_folios WHERE lote_id = $1 AND id_empleado = $2', [paq.lote_id, idEmp]);
-
-    let folio_actual = null;
-    try {
-      const fRes = await pool.query('SELECT * FROM evaluaciones_folios WHERE lote_id = $1::text AND id_empleado = $2 ORDER BY actualizado_en DESC LIMIT 1', [String(paq.lote_id), idEmp]);
-      if (fRes.rows.length) folio_actual = fRes.rows[0];
-    } catch (_) {}
+    const folRes = await pool.query(
+      `SELECT folio, ahv_detalle, negativa_firma, fecha_retroalimentacion, testigo1_nombre, testigo2_nombre
+       FROM evaluaciones_folios WHERE lote_id = $1::text AND id_empleado = $2 ORDER BY actualizado_en DESC LIMIT 1`,
+      [String(paq.lote_id), idEmp]
+    );
+    const folio_actual = folRes.rows[0] || null;
     const perfilMem = await obtenerPerfilMemoriaEmpleado(pool, emp, paq.codigo_area);
     const bloqueadoFirma = await folioBloqueadoPorFirma(pool, paq.lote_id, idEmp);
     res.json({
-      empleado: emp,
+      empleado: publico.empleadoFicha(emp),
       bloqueado_firma: bloqueadoFirma,
-      folio: folRes.rows[0] || null,
+      folio: folio_actual && { folio: folio_actual.folio },
       funciones_clave: funcRes.rows,
       actividades: actividades.map((a) => ({
         ...a,
@@ -2694,10 +2699,10 @@ app.get('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) => 
           calificacion_resultados: 'B',
           observaciones: ''
         })
-      })), folio_actual, perfil_memoria: { configurado: perfilMem.configurado, actualizado_en: perfilMem.actualizado_en, actualizado_por: perfilMem.actualizado_por }, perfil_mapa: perfilMem.mapa });
+      })), folio_actual, perfil_memoria: { configurado: perfilMem.configurado, actualizado_en: perfilMem.actualizado_en }, perfil_mapa: perfilMem.mapa });
   } catch (err) {
-    console.error('[GET /api/public/paquete/:token/empleado/:id_empleado]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[GET /api/public/paquete/:token/empleado/:id_empleado]', err);
+    responderError(res, err);
   }
 });
 
@@ -2808,8 +2813,8 @@ app.post('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) =>
     res.json({ ok: true, folio, evaluado_por: nombreEval, resumen: res8020 });
   } catch (err) {
     try { await client.query('ROLLBACK'); } catch (_) {}
-    console.error('[POST /api/public/paquete/:token/empleado/:id_empleado]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[POST /api/public/paquete/:token/empleado/:id_empleado]', err);
+    responderError(res, err);
   } finally {
     if (client) client.release();
   }
@@ -2928,8 +2933,8 @@ app.get('/api/empleados/directorio',
         filas: resFilas.rows,
       });
     } catch (err) {
-      console.error('[GET /api/empleados/directorio]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[GET /api/empleados/directorio]', err);
+      responderError(res, err);
     }
   }
 );
@@ -2956,8 +2961,8 @@ app.get(
       );
       res.json({ total: r.rows.length, filas: r.rows });
     } catch (err) {
-      console.error('[GET /api/empleados/auditoria-dp]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[GET /api/empleados/auditoria-dp]', err);
+      responderError(res, err);
     }
   }
 );
@@ -2995,8 +3000,8 @@ app.get(
           );
           res.json(r.rows);
         } catch (err) {
-          console.error('[GET /api/empleados/buscar]', err);
-          res.status(500).json({ error: seg.msgCliente(err) });
+          logError('[GET /api/empleados/buscar]', err);
+          responderError(res, err);
         }
       }
     );
@@ -3160,8 +3165,8 @@ app.get(
             cambios: cambiosRes.rows,
           });
         } catch (err) {
-          console.error('[GET /api/empleados/:id_empleado/historial]', req.params.id_empleado, err);
-          res.status(500).json({ error: seg.msgCliente(err) });
+          logError('[GET /api/empleados/:id_empleado/historial]', err);
+          responderError(res, err);
         }
       }
     );
@@ -3202,7 +3207,7 @@ app.get(
           }
           LIMITE_REAUTH.exito(claveReauth);
         } catch (authErr) {
-          console.error('[PATCH /api/empleados/:id_empleado]', authErr);
+          logError('[PATCH /api/empleados/:id_empleado]', authErr);
           return res.status(500).json({ error: 'Error validando credenciales de SUPER_ADMIN' });
         }
 
@@ -3350,8 +3355,8 @@ app.get(
           res.json({ ok: true, id_empleado_vigente: idFinal, cambios });
         } catch (err) {
           try { await client.query('ROLLBACK'); } catch (_) {}
-          console.error('[PATCH /api/empleados/:id_empleado]', err);
-          res.status(500).json({ error: seg.msgCliente(err) });
+          logError('[PATCH /api/empleados/:id_empleado]', err);
+          responderError(res, err);
         } finally {
           if (client) client.release();
         }
@@ -3434,8 +3439,8 @@ app.get(
         kpi_ed_02: { total: totalReg, oportunos, porcentaje: kpiOportunidad, meta: 95 }
       });
     } catch (err) {
-      console.error('[GET /api/evaluaciones-iniciales]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[GET /api/evaluaciones-iniciales]', err);
+      responderError(res, err);
     }
   }
 );
@@ -3516,8 +3521,8 @@ app.post(
       const upd = await pool.query('UPDATE evaluaciones_iniciales SET folio_inicial = $1 WHERE id = $2 RETURNING *', [folio, row.id]);
       res.json({ ok: true, evaluacion: upd.rows[0] });
     } catch (err) {
-      console.error('[POST /api/evaluaciones-iniciales]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[POST /api/evaluaciones-iniciales]', err);
+      responderError(res, err);
     }
   }
 );
@@ -3749,8 +3754,8 @@ app.get(
         dnc_matriz: dncMatriz
       });
     } catch (err) {
-      console.error('[GET /api/reportes/cierre-dnc]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[GET /api/reportes/cierre-dnc]', err);
+      responderError(res, err);
     }
   }
 );
@@ -3810,8 +3815,8 @@ app.get(
         pendientes: pendRes.rows
       });
     } catch (err) {
-      console.error('[GET /api/fea-aprobadas]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[GET /api/fea-aprobadas]', err);
+      responderError(res, err);
     }
   }
 );
@@ -3871,8 +3876,8 @@ app.post(
       await guardarPerfilMemoriaEmpleado(pool, emp, codigoArea, [{ codigo_actividad: codigoActividad, alcance: 'AREA', incluida: asignar }], req.usuario.username);
       res.json({ ok: true, asignada: asignar, fea });
     } catch (err) {
-      console.error('[POST /api/empleados/:id_empleado/fea-asignadas]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[POST /api/empleados/:id_empleado/fea-asignadas]', err);
+      responderError(res, err);
     }
   }
 );
@@ -3915,8 +3920,8 @@ app.get('/api/public/paquete/:token/empleado/:id_empleado/fea-aprobadas', async 
 
     res.json({ codigo_area: paq.codigo_area, codigo_dp: empDp, aprobadas: aprobRes.rows, pendientes: pendRes.rows });
   } catch (err) {
-    console.error('[GET /api/public/paquete/:token/empleado/:id_empleado/fea-aprobadas]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[GET /api/public/paquete/:token/empleado/:id_empleado/fea-aprobadas]', err);
+    responderError(res, err);
   }
 });
 
@@ -3978,8 +3983,8 @@ app.post('/api/public/paquete/:token/empleado/:id_empleado/fea-asignadas', async
     await guardarPerfilMemoriaEmpleado(pool, emp, paq.codigo_area, [{ codigo_actividad: codigoActividad, alcance: 'AREA', incluida: asignar }], quien);
     res.json({ ok: true, asignada: asignar, fea });
   } catch (err) {
-    console.error('[POST /api/public/paquete/:token/empleado/:id_empleado/fea-asignadas]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[POST /api/public/paquete/:token/empleado/:id_empleado/fea-asignadas]', err);
+    responderError(res, err);
   }
 });
 
@@ -4190,8 +4195,8 @@ app.put(
       res.json({ ok: true, guardadas: n });
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch (_) {}
-      console.error('[PUT /api/empleados/:id_empleado/perfil-actividades]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[PUT /api/empleados/:id_empleado/perfil-actividades]', err);
+      responderError(res, err);
     } finally {
       if (client) client.release();
     }
@@ -4210,8 +4215,8 @@ app.get(
       if (!dp) return res.status(404).json({ error: 'Trabajador no encontrado.' });
       res.json(dp);
     } catch (err) {
-      console.error('[GET /api/empleados/:id_empleado/dp-personalizada]', err);
-      res.status(500).json({ error: seg.msgCliente(err) });
+      logError('[GET /api/empleados/:id_empleado/dp-personalizada]', err);
+      responderError(res, err);
     }
   }
 );
@@ -4227,10 +4232,10 @@ app.get('/api/public/paquete/:token/empleado/:id_empleado/dp-personalizada', asy
     if (!pertenece.rows.length) return res.status(404).json({ error: 'Trabajador no pertenece a esta área.' });
     const dp = await construirDpPersonalizada(pool, idEmp, paq.codigo_area);
     if (!dp) return res.status(404).json({ error: 'Trabajador no encontrado.' });
-    res.json(dp);
+    res.json(publico.dpPersonalizada(dp));
   } catch (err) {
-    console.error('[GET /api/public/paquete/:token/empleado/:id_empleado/dp-personalizada]', err);
-    res.status(500).json({ error: seg.msgCliente(err) });
+    logError('[GET /api/public/paquete/:token/empleado/:id_empleado/dp-personalizada]', err);
+    responderError(res, err);
   }
 });
 
@@ -4239,7 +4244,8 @@ app.get('/api/public/paquete/:token/empleado/:id_empleado/dp-personalizada', asy
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
   const status = err && (err.status === 400 || err.status === 413) ? err.status : 500;
-  if (status === 500) console.error('[ERROR_NO_CONTROLADO]', err);
+  if (status === 500) logError('[ERROR_NO_CONTROLADO]', err);
+  if (esPermisoDePadron(err)) return responderError(res, err);
   const textos = { 400: 'Solicitud inválida', 413: 'Solicitud demasiado grande', 500: 'Error interno del servidor' };
   res.status(status).json({ error: textos[status] });
 });
