@@ -8,6 +8,9 @@ const pool = require('./db');
 const seg = require('./lib/seguridad');
 const { verificarToken, requerirRol } = require('./middleware/auth');
 const { crearRutasAuth } = require('./rutas/auth');
+const { faltantesDeEsquema } = require('./lib/esquema');
+const { validarCalificaciones } = require('./lib/evaluacion');
+const { fechaIso, fechaValida, clasificarFila } = require('./lib/matriculas');
 
 process.on('unhandledRejection', (err) => console.error('[UNHANDLED_REJECTION]', err));
 
@@ -47,15 +50,15 @@ async function migrarMatriculaPersona(client, actual, nuevoId, patchObj, empCols
   const dup = await client.query('SELECT id_empleado FROM empleados WHERE id_empleado = $1', [nuevoId]);
   if (dup.rows.length) throw new seg.ErrorNegocio(`El número de empleado "${nuevoId}" ya pertenece a otro trabajador activo.`);
   const nuevoReg = { ...actual, ...patchObj, id_empleado: nuevoId };
-  const cols = Object.keys(nuevoReg).filter((k) => empCols.has(k) && k !== 'updated_at');
+  const cols = Object.keys(nuevoReg).filter((k) => empCols.has(k) && !['id', 'updated_at', 'actualizado_en'].includes(k));
   const vals = cols.map((k) => nuevoReg[k]);
   await client.query(`INSERT INTO empleados (${cols.join(', ')}) VALUES (${vals.map((_, i) => `$${i + 1}`).join(', ')})`, vals);
   await client.query('UPDATE evaluaciones_folios SET id_empleado = $1 WHERE id_empleado = $2', [nuevoId, idAnt]);
   await client.query('UPDATE evaluaciones_detalle SET id_empleado = $1 WHERE id_empleado = $2', [nuevoId, idAnt]);
   await client.query('UPDATE historial_cambios_empleado SET id_empleado = $1, persona_id = $2 WHERE id_empleado = $3', [nuevoId, actual.persona_id, idAnt]);
   await client.query('DELETE FROM empleados WHERE id_empleado = $1', [idAnt]);
-  const fAnt = actual.fecha_ingreso ? String(actual.fecha_ingreso).slice(0, 10) : null;
-  const fNue = nuevoReg.fecha_ingreso ? String(nuevoReg.fecha_ingreso).slice(0, 10) : null;
+  const fAnt = fechaIso(actual.fecha_ingreso);
+  const fNue = fechaIso(nuevoReg.fecha_ingreso);
   await client.query(
     `INSERT INTO empleados_matriculas (persona_id, id_empleado, tipo_nomina, fecha_ingreso, vigente)
      VALUES ($1, $2, $3, $4, FALSE) ON CONFLICT (id_empleado) DO UPDATE SET vigente = FALSE, actualizado_en = NOW()`,
@@ -74,172 +77,14 @@ async function migrarMatriculaPersona(client, actual, nuevoId, patchObj, empCols
   );
 }
 
-let tablasSoporteListas = false;
-let __promise_asegurarTablasSoporte = null;
-async function asegurarTablasSoporte() {
-  if (tablasSoporteListas) return;
-  if (__promise_asegurarTablasSoporte) return __promise_asegurarTablasSoporte;
-  __promise_asegurarTablasSoporte = (async () => {
-    try {
-      await pool.query(`
-        CREATE TABLE IF NOT EXISTS evaluaciones_folios (
-          id SERIAL PRIMARY KEY,
-          folio VARCHAR(80) UNIQUE NOT NULL,
-          id_empleado VARCHAR(50) NOT NULL,
-          lote_id VARCHAR(60),
-          codigo_dp VARCHAR(50),
-          codigo_area VARCHAR(50),
-          evaluado_por VARCHAR(100),
-          actualizado_en TIMESTAMP NOT NULL DEFAULT NOW()
-        );
-
-        ALTER TABLE evaluaciones_folios ADD COLUMN IF NOT EXISTS ahv_detalle JSONB NOT NULL DEFAULT '[]'::jsonb;
-        ALTER TABLE evaluaciones_folios ADD COLUMN IF NOT EXISTS promedio_tecnico NUMERIC(5,2);
-        ALTER TABLE evaluaciones_folios ADD COLUMN IF NOT EXISTS promedio_ahv NUMERIC(5,2);
-        ALTER TABLE evaluaciones_folios ADD COLUMN IF NOT EXISTS promedio_ponderado NUMERIC(5,2);
-        ALTER TABLE evaluaciones_folios ADD COLUMN IF NOT EXISTS calificacion_global VARCHAR(5);
-        ALTER TABLE evaluaciones_folios ADD COLUMN IF NOT EXISTS candado_seguridad BOOLEAN NOT NULL DEFAULT FALSE;
-        ALTER TABLE evaluaciones_folios ADD COLUMN IF NOT EXISTS motivo_candado TEXT;
-        ALTER TABLE evaluaciones_folios ADD COLUMN IF NOT EXISTS negativa_firma BOOLEAN NOT NULL DEFAULT FALSE;
-        ALTER TABLE evaluaciones_folios ADD COLUMN IF NOT EXISTS fecha_retroalimentacion DATE;
-        ALTER TABLE evaluaciones_folios ADD COLUMN IF NOT EXISTS testigo1_nombre VARCHAR(200);
-        ALTER TABLE evaluaciones_folios ADD COLUMN IF NOT EXISTS testigo2_nombre VARCHAR(200);
-      `);
-
-      await pool.query(`
-        CREATE TABLE IF NOT EXISTS planes_mejoramiento (
-          id SERIAL PRIMARY KEY,
-          folio_plan VARCHAR(80) UNIQUE,
-          folio_evaluacion VARCHAR(80),
-          lote_id INTEGER,
-          id_empleado VARCHAR(50) NOT NULL,
-          codigo_dp VARCHAR(50),
-          codigo_area VARCHAR(50),
-          calificacion_letra VARCHAR(5) NOT NULL,
-          promedio_puntos NUMERIC(5,2),
-          brechas JSONB NOT NULL DEFAULT '[]'::jsonb,
-          acciones_mejora TEXT NOT NULL,
-          apoyo_requerido TEXT,
-          plazo_dias INTEGER NOT NULL DEFAULT 60,
-          fecha_compromiso DATE NOT NULL,
-          responsable_seguimiento VARCHAR(200),
-          estatus VARCHAR(40) NOT NULL DEFAULT 'ACTIVO',
-          observaciones_cierre TEXT,
-          creado_por VARCHAR(150),
-          creado_en TIMESTAMP NOT NULL DEFAULT NOW(),
-          actualizado_en TIMESTAMP NOT NULL DEFAULT NOW()
-        );
-        CREATE INDEX IF NOT EXISTS idx_pmid_empleado ON planes_mejoramiento(id_empleado);
-        CREATE INDEX IF NOT EXISTS idx_pmid_area ON planes_mejoramiento(codigo_area);
-        CREATE INDEX IF NOT EXISTS idx_pmid_estatus ON planes_mejoramiento(estatus);
-
-        ALTER TABLE planes_mejoramiento ADD COLUMN IF NOT EXISTS motivo_disparo VARCHAR(40) DEFAULT 'GLOBAL_CD';
-        ALTER TABLE planes_mejoramiento ADD COLUMN IF NOT EXISTS fecha_limite_apertura DATE;
-        ALTER TABLE planes_mejoramiento ADD COLUMN IF NOT EXISTS negativa_firma BOOLEAN NOT NULL DEFAULT FALSE;
-        ALTER TABLE planes_mejoramiento ADD COLUMN IF NOT EXISTS fecha_retroalimentacion DATE;
-        ALTER TABLE planes_mejoramiento ADD COLUMN IF NOT EXISTS testigo1_nombre VARCHAR(200);
-        ALTER TABLE planes_mejoramiento ADD COLUMN IF NOT EXISTS testigo2_nombre VARCHAR(200);
-      `);
-
-      await pool.query(`
-        CREATE TABLE IF NOT EXISTS lotes_evaluacion (
-          id SERIAL PRIMARY KEY,
-          titulo VARCHAR(200) NOT NULL,
-          periodo VARCHAR(100),
-          activo BOOLEAN NOT NULL DEFAULT TRUE,
-          creado_por VARCHAR(100),
-          creado_en TIMESTAMP NOT NULL DEFAULT NOW()
-        );
-        ALTER TABLE lotes_evaluacion ADD COLUMN IF NOT EXISTS titulo VARCHAR(200);
-        ALTER TABLE lotes_evaluacion ADD COLUMN IF NOT EXISTS periodo VARCHAR(100);
-        ALTER TABLE lotes_evaluacion ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TRUE;
-        ALTER TABLE lotes_evaluacion ADD COLUMN IF NOT EXISTS creado_por VARCHAR(100);
-        ALTER TABLE lotes_evaluacion ADD COLUMN IF NOT EXISTS creado_en TIMESTAMP NOT NULL DEFAULT NOW();
-
-        CREATE TABLE IF NOT EXISTS paquetes_area_enlaces (
-          id SERIAL PRIMARY KEY,
-          lote_id INTEGER NOT NULL,
-          codigo_area VARCHAR(50) NOT NULL,
-          token VARCHAR(80) NOT NULL UNIQUE,
-          jefe_asignado VARCHAR(255),
-          evaluador_confirmado VARCHAR(255),
-          evaluador_matricula VARCHAR(60),
-          evaluador_cargo VARCHAR(150),
-          activo BOOLEAN NOT NULL DEFAULT TRUE,
-          creado_en TIMESTAMP NOT NULL DEFAULT NOW(),
-          ultimo_acceso TIMESTAMP,
-          UNIQUE (lote_id, codigo_area)
-        );
-        CREATE INDEX IF NOT EXISTS idx_paquetes_lote ON paquetes_area_enlaces(lote_id);
-        CREATE INDEX IF NOT EXISTS idx_paquetes_token ON paquetes_area_enlaces(token);
-
-        UPDATE areas
-        SET titulo_area = TRIM(REGEXP_REPLACE(titulo_area, '^(?:Jef[ea]|Coordinador(?:a)?|Encargad[oa])\\s+(?:Provisional\\s+)?(?:del\\s+Departamento\\s+de|del\\s+Servicio\\s+de|de)\\s+', '', 'i'))
-        WHERE titulo_area ~* '^(?:Jef[ea]|Coordinador(?:a)?|Encargad[oa])\\s+(?:Provisional\\s+)?(?:del\\s+Departamento\\s+de|del\\s+Servicio\\s+de|de)\\s+';
-      `);
-
-      await pool.query(`
-        UPDATE empleados SET persona_id = nextval('empleados_persona_id_seq') WHERE persona_id IS NULL;
-
-        INSERT INTO personas (persona_id, nombre, apellido_paterno, apellido_materno, nombre_normalizado)
-        SELECT DISTINCT ON (e.persona_id)
-          e.persona_id,
-          COALESCE(NULLIF(TRIM(e.nombre), ''), SPLIT_PART(COALESCE(e.nombre_completo, 'SIN NOMBRE'), ' ', 1)),
-          e.apellido_paterno,
-          e.apellido_materno,
-          UPPER(REGEXP_REPLACE(TRIM(COALESCE(
-            NULLIF(CONCAT_WS(' ', e.nombre, e.apellido_paterno, e.apellido_materno), ''),
-            e.nombre_completo,
-            e.id_empleado
-          )), '\\s+', ' ', 'g'))
-        FROM empleados e
-        WHERE e.persona_id IS NOT NULL
-        ON CONFLICT (persona_id) DO NOTHING;
-
-        SELECT setval(
-          'empleados_persona_id_seq',
-          GREATEST(
-            COALESCE((SELECT MAX(persona_id) FROM personas), 0),
-            COALESCE((SELECT MAX(persona_id) FROM empleados), 0),
-            1
-          ),
-          TRUE
-        );
-      `);
-
-      await pool.query(`
-        UPDATE empleados SET persona_id = nextval('empleados_persona_id_seq') WHERE persona_id IS NULL;
-
-        INSERT INTO empleados_matriculas (persona_id, id_empleado, tipo_nomina, fecha_ingreso, vigente)
-        SELECT e.persona_id, e.id_empleado, e.tipo_nomina, e.fecha_ingreso, TRUE
-        FROM empleados e WHERE e.persona_id IS NOT NULL
-        ON CONFLICT (id_empleado) DO NOTHING;
-
-        UPDATE historial_cambios_empleado h SET persona_id = e.persona_id
-        FROM empleados e WHERE h.persona_id IS NULL AND h.id_empleado = e.id_empleado;
-      `);
-
-      tablasSoporteListas = true;
-    } catch (err) {
-      console.warn('[asegurarTablasSoporte] Advertencia DDL (no bloqueante):', err.message);
-      tablasSoporteListas = true;
-    }
-  })();
-  return __promise_asegurarTablasSoporte;
-}
-// Preparación de esquema al arrancar. Antes se ejecutaba al importar el módulo; ahora solo cuando
-// el servicio arranca (require.main === module), para que importar el módulo (pruebas) no abra conexiones a la BD.
-function inicializarEsquemaAlArrancar() {
-    Promise.resolve().catch(() => {});
-    pool.query("INSERT INTO descripciones_puesto (codigo_dp, titulo_puesto, version_dp, activo) VALUES ('DP_PEND', 'PENDIENTE DE ASIGNAR', '1.0', TRUE) ON CONFLICT (codigo_dp) DO NOTHING").catch(() => {});
-    pool.query(`
-
-      UPDATE empleados SET excluido_evaluacion = TRUE WHERE UPPER(COALESCE(codigo_dp, '')) LIKE 'DPM%' AND excluido_evaluacion = FALSE;
-    `).catch(() => {});
-    asegurarTablasSoporte().catch(() => {});
-    asegurarTablaPerfilActividades().catch(() => {});
-    asegurarTablaFeaAsignadas().catch(() => {});
-    asegurarTablasFase2().catch(() => {});
+// Solo lectura: avisa de lo que falte. Las migraciones de ./migrations las aplica el propietario de los objetos.
+async function verificarEsquemaAlArrancar() {
+  try {
+    const faltan = await faltantesDeEsquema(pool);
+    if (faltan.length) console.warn(`[esquema] AVISO: faltan objetos, aplicar migrations/: ${faltan.join(', ')}`);
+  } catch (err) {
+    console.warn('[esquema] No se pudo verificar el esquema:', err.message);
+  }
 }
 
 function incrementarVersionTexto(versionActual) {
@@ -378,6 +223,8 @@ function resolverAliasDp(dpTituloRaw, catalogoDp) {
   }
   return val;
 }
+
+const ALIAS_ID_EMPLEADO = ['id_empleado', 'empleado_id', 'matricula', 'no_empleado', 'num_empleado', 'numero', 'id'];
 
 function parsearCsvTexto(csvText) {
   const clean = String(csvText || '').replace(/^\uFEFF/, '').trim();
@@ -637,7 +484,6 @@ app.post(
     let client;
     try {
       client = await pool.connect();
-      await asegurarTablasSoporte();
       await client.query('BEGIN');
 
       let codigoLimpio = String(codigo_dp || '').trim().toUpperCase();
@@ -855,7 +701,6 @@ app.post(
     try {
       client = await pool.connect();
       const dpRes = await client.query('SELECT codigo_dp, titulo_puesto FROM descripciones_puesto');
-      await asegurarTablasSoporte();
       const areasRes = await client.query('SELECT codigo_area FROM areas');
       const empExistRes = await client.query('SELECT * FROM empleados');
       const matExistRes = await client.query('SELECT id_empleado, persona_id, vigente FROM empleados_matriculas');
@@ -894,10 +739,12 @@ app.post(
 
       const resultados = [];
       const validosParaGuardar = [];
+      const idsEnCsv = new Set(rows.map((r) => extraerCampo(r.data, ALIAS_ID_EMPLEADO)).filter(Boolean));
+      const idsVistos = new Set();
 
       for (const item of rows) {
         const d = item.data;
-        const idEmp = extraerCampo(d, ['id_empleado', 'empleado_id', 'matricula', 'no_empleado', 'num_empleado', 'numero', 'id']);
+        const idEmp = extraerCampo(d, ALIAS_ID_EMPLEADO);
         const nombre = extraerCampo(d, ['nombre', 'nombres', 'nombre_empleado']);
         const apPat = extraerCampo(d, ['apellido_paterno', 'apaterno', 'paterno', 'ape_paterno']);
         const apMat = extraerCampo(d, ['apellido_materno', 'amaterno', 'materno', 'ape_materno']);
@@ -906,13 +753,28 @@ app.post(
             const jefeAreaCsv = extraerCampo(d, ['jefe_dpto', 'jefe_nombre', 'jefe']);
         let codDp = extraerCampo(d, ['codigo_dp', 'dp_codigo', 'dp', 'puesto', 'clave_dp', 'codigo_puesto']).toUpperCase();
         const dpTituloRaw = extraerCampo(d, ['dp_titulo', 'titulo_puesto', 'puesto_titulo', 'titulo_dp', 'descripcion_puesto']);
-        const turno = extraerCampo(d, ['turno', 'tipo_nomina']);
+        const turno = extraerCampo(d, ['turno']);
+        const tipoNomina = extraerCampo(d, ['tipo_nomina', 'nomina', 'tipo_contrato']).toUpperCase();
         const fechaIngreso = normalizarFechaIngreso(extraerCampo(d, ['fecha_ingreso', 'fecingreso', 'ingreso', 'fecha_alta']));
 
         const errores = [];
         let observacion = 'OK';
         if (!idEmp) errores.push('Falta id_empleado');
         if (!nombre) errores.push('Falta nombre');
+        if (idEmp && idsVistos.has(idEmp)) errores.push('id_empleado repetido en el CSV');
+        idsVistos.add(idEmp);
+        if (fechaIngreso && !fechaValida(fechaIngreso)) errores.push('fecha_ingreso inválida (use DD/MM/AAAA o AAAA-MM-DD)');
+        const previoMismoId = empPorId.get(idEmp);
+        // Una fila sin dato de puesto no debe degradar a DP_PEND a quien ya tiene puesto.
+        if (!codDp && !dpTituloRaw && previoMismoId && previoMismoId.codigo_dp) {
+          codDp = String(previoMismoId.codigo_dp).trim().toUpperCase();
+        }
+        const clase = clasificarFila({
+          idEmp, tipoNomina, nombreNorm: normP(nombre, apPat, apMat), empPorId, matPorId, empPorNom, idsEnCsv,
+        });
+        if (clase.tipo === 'AMBIGUA') {
+          errores.push(`Posible transición a BASE ambigua (${clase.candidatos.map((c) => c.id_empleado).join(', ')}): hágala desde el expediente`);
+        }
 
         if (!codDp && dpTituloRaw) {
           const aliasRes = resolverAliasDp(dpTituloRaw, catalogoDp);
@@ -930,7 +792,8 @@ app.post(
           codDp = 'DP_PEND';
           observacion = 'Asignado a PENDIENTE DE ASIGNAR (Sin DP_TITULO en CSV)';
         } else if (codDp) {
-          observacion = 'Código DP directo';
+          observacion = previoMismoId && !extraerCampo(d, ['codigo_dp', 'dp_codigo', 'dp', 'puesto', 'clave_dp', 'codigo_puesto']) && !dpTituloRaw
+            ? 'Conserva su puesto actual' : 'Código DP directo';
         }
 
         if (!codDp) {
@@ -956,6 +819,8 @@ app.post(
             observacion: errores.join('; '),
           });
         } else {
+          if (clase.tipo === 'TRANSICION') observacion += ` | TRANSICIÓN: ${clase.previo.id_empleado} -> ${idEmp}`;
+          if (clase.tipo === 'HISTORICA') observacion = 'Matrícula histórica: se omite';
           const registro = {
             id_empleado: idEmp,
             nombre,
@@ -969,12 +834,12 @@ app.post(
                 excluido_evaluacion: String(codDp || '').toUpperCase().startsWith('DPM'),
             turno: turno || null,
             tipo_nomina: tipoNomina || null,
-            es_transicion: esTransicion,
-            es_matricula_historica: esMatriculaHistorica,
-            emp_prev: empPrevObj,
+            es_nuevo: clase.tipo === 'NUEVO',
+            es_transicion: clase.tipo === 'TRANSICION',
+            emp_prev: clase.previo || null,
             fecha_ingreso: fechaIngreso || null,
           };
-          validosParaGuardar.push(registro);
+          if (clase.tipo !== 'HISTORICA') validosParaGuardar.push(registro);
           resultados.push({
             fila: item.fila,
             id_empleado: idEmp,
@@ -982,7 +847,7 @@ app.post(
             codigo_area: codArea || '(sin área)',
             dp_titulo: dpTituloRaw || '(sin título)',
             codigo_dp: codDp,
-            estatus: soloValidar ? 'VALIDO' : 'IMPORTADO',
+            estatus: clase.tipo === 'HISTORICA' ? 'OMITIDO' : (soloValidar ? 'VALIDO' : 'IMPORTADO'),
             errores: [],
             observacion,
           });
@@ -1001,7 +866,6 @@ app.post(
                 );
                 areasValidas.add(reg.codigo_area);
               }
-            if (reg.es_matricula_historica) continue;
             if (reg.es_transicion && reg.emp_prev) {
               await migrarMatriculaPersona(
                 client, reg.emp_prev, reg.id_empleado,
@@ -1020,7 +884,24 @@ app.post(
             }
           const insertCols = ['id_empleado', 'nombre'];
           const insertVals = [reg.id_empleado, reg.nombre];
-          const updateSets = ['codigo_dp = EXCLUDED.codigo_dp'];
+          const updateSets = ['nombre = EXCLUDED.nombre'];
+
+          if (reg.es_nuevo && empCols.has('persona_id')) {
+            const per = await client.query(
+              `INSERT INTO personas (persona_id, nombre, apellido_paterno, apellido_materno, nombre_normalizado)
+               VALUES (nextval('empleados_persona_id_seq'), $1, $2, $3, $4) RETURNING persona_id`,
+              [reg.nombre, reg.apellido_paterno, reg.apellido_materno,
+                [reg.nombre, reg.apellido_paterno, reg.apellido_materno].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim().toUpperCase()]
+            );
+            reg.persona_id = per.rows[0].persona_id;
+            insertCols.push('persona_id');
+            insertVals.push(reg.persona_id);
+          }
+          if (empCols.has('tipo_nomina') && reg.tipo_nomina) {
+            insertCols.push('tipo_nomina');
+            insertVals.push(reg.tipo_nomina);
+            updateSets.push('tipo_nomina = EXCLUDED.tipo_nomina');
+          }
 
               if (empCols.has('nombre_completo')) {
                 const nombreCompleto = [reg.nombre, reg.apellido_paterno, reg.apellido_materno]
@@ -1035,17 +916,17 @@ app.post(
           if (empCols.has('apellido_paterno')) {
             insertCols.push('apellido_paterno');
             insertVals.push(reg.apellido_paterno);
-            updateSets.push('apellido_paterno = EXCLUDED.apellido_paterno');
+            updateSets.push('apellido_paterno = COALESCE(EXCLUDED.apellido_paterno, empleados.apellido_paterno)');
           }
           if (empCols.has('apellido_materno')) {
             insertCols.push('apellido_materno');
             insertVals.push(reg.apellido_materno);
-            updateSets.push('apellido_materno = EXCLUDED.apellido_materno');
+            updateSets.push('apellido_materno = COALESCE(EXCLUDED.apellido_materno, empleados.apellido_materno)');
           }
           if (empCols.has('codigo_area')) {
             insertCols.push('codigo_area');
             insertVals.push(reg.codigo_area);
-            updateSets.push('codigo_area = EXCLUDED.codigo_area');
+            updateSets.push('codigo_area = COALESCE(EXCLUDED.codigo_area, empleados.codigo_area)');
           }
           if (empCols.has('dp_titulo_original')) {
             insertCols.push('dp_titulo_original');
@@ -1055,7 +936,9 @@ app.post(
           if (empCols.has('excluido_evaluacion')) {
                 insertCols.push('excluido_evaluacion');
                 insertVals.push(Boolean(reg.excluido_evaluacion));
-                updateSets.push('excluido_evaluacion = (EXCLUDED.excluido_evaluacion OR COALESCE(empleados.exclusion_manual, FALSE))');
+                updateSets.push(empCols.has('exclusion_manual')
+                  ? 'excluido_evaluacion = (EXCLUDED.excluido_evaluacion OR COALESCE(empleados.exclusion_manual, FALSE))'
+                  : 'excluido_evaluacion = (EXCLUDED.excluido_evaluacion OR empleados.excluido_evaluacion)');
               }
               if (empCols.has('codigo_dp')) {
             insertCols.push('codigo_dp');
@@ -1081,6 +964,13 @@ app.post(
              SET ${updateSets.join(', ')}`,
             insertVals
           );
+          if (reg.es_nuevo && reg.persona_id) {
+            await client.query(
+              `INSERT INTO empleados_matriculas (persona_id, id_empleado, tipo_nomina, fecha_ingreso, vigente)
+               VALUES ($1, $2, $3, $4, TRUE) ON CONFLICT (id_empleado) DO NOTHING`,
+              [reg.persona_id, reg.id_empleado, reg.tipo_nomina, reg.fecha_ingreso]
+            );
+          }
         }
         await client.query('COMMIT');
       }
@@ -1123,7 +1013,6 @@ app.post(
 
     try {
       client = await pool.connect();
-      await asegurarTablasSoporte();
       await client.query('BEGIN');
 
       const puestoRes = await client.query(
@@ -1239,7 +1128,6 @@ app.patch(
     let client;
     try {
       client = await pool.connect();
-      await asegurarTablasSoporte();
       await client.query('BEGIN');
 
       const upd = await client.query(
@@ -1295,7 +1183,6 @@ app.post(
     }
 
     try {
-      await asegurarTablasSoporte();
       const actRes = await pool.query(
         'SELECT id, codigo_dp, codigo_actividad, descripcion FROM dp_actividades WHERE id = $1',
         [id]
@@ -1347,7 +1234,6 @@ app.patch(
     let client;
     try {
       client = await pool.connect();
-      await asegurarTablasSoporte();
       await client.query('BEGIN');
       const ccRes = await client.query('SELECT * FROM control_cambios_dp WHERE id = $1', [ccId]);
       if (!ccRes.rows.length) {
@@ -1407,7 +1293,6 @@ app.patch(
     let client;
     try {
       client = await pool.connect();
-      await asegurarTablasSoporte();
       await client.query('BEGIN');
       const activaFlag = estatus === 'APROBADA';
       const tabla = alcance === 'AREA' ? 'area_dp_actividades' : 'dp_actividades';
@@ -1528,7 +1413,6 @@ app.get(
       let feaAsigSet = new Set();
       if (areaActiva) {
         try {
-          await asegurarTablaFeaAsignadas();
           const asigRes = await pool.query(
             `SELECT codigo_actividad FROM empleado_fea_asignadas
              WHERE codigo_area = $1 AND activa = TRUE
@@ -1589,14 +1473,17 @@ app.post(
   requerirRol('SUPER_ADMIN', 'JEFE_SERVICIO'),
   async (req, res) => {
     const { id_empleado, lote_id, items, ahv, negativa_firma, fecha_retroalimentacion, testigo1_nombre, testigo2_nombre } = req.body;
-    if (!id_empleado || !Array.isArray(items)) {
+    if (typeof id_empleado !== 'string' || !id_empleado || !Array.isArray(items) || !items.length) {
       return res.status(400).json({ error: 'id_empleado e items son obligatorios' });
+    }
+    // Forma canónica: "05" y "5" son el mismo lote en detalle (entero) pero no en folios (texto).
+    if (lote_id && !/^[1-9]\d{0,8}$/.test(String(lote_id))) {
+      return res.status(400).json({ error: 'lote_id inválido' });
     }
 
     let client;
     try {
       client = await pool.connect();
-      await asegurarTablasSoporte();
       await client.query('BEGIN');
       const empRes = await client.query(
         'SELECT id_empleado, persona_id, codigo_dp, codigo_area FROM empleados WHERE id_empleado = $1',
@@ -1610,6 +1497,23 @@ app.post(
       const codigoArea = empRes.rows[0].codigo_area || null;
       const loteVal = lote_id ? String(lote_id) : null;
 
+      if (await folioBloqueadoPorFirma(client, loteVal, id_empleado)) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'La evaluación ya tiene registrada la constancia de firma y no puede modificarse.' });
+      }
+
+      // El simulador puede evaluar con las actividades de otra área (área activa); las PENDIENTE son opcionales aquí.
+      const areaActiva = String(req.body.codigo_area || codigoArea || '').trim();
+      const catalogo = await obtenerActividadesPublicas(client, areaActiva, codigoDp);
+      const permitidas = new Set(catalogo.map((a) => String(a.codigo_actividad)));
+      const requeridas = new Set(catalogo.filter((a) => a.estatus_aprobacion === 'APROBADA').map((a) => String(a.codigo_actividad)));
+      const excluidas = await actividadesExcluidas(client, empRes.rows[0], areaActiva, req.body.perfil_actividades, permitidas);
+      const validacion = validarCalificaciones(items, { permitidas, requeridas, excluidas });
+      if (validacion.error) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: validacion.error });
+      }
+
       if (loteVal === null) {
         await client.query(
           'DELETE FROM evaluaciones_detalle WHERE lote_id IS NULL AND id_empleado = $1',
@@ -1622,7 +1526,7 @@ app.post(
         );
       }
 
-      for (const it of items) {
+      for (const it of validacion.limpias) {
         await client.query(
           `INSERT INTO evaluaciones_detalle
              (lote_id, id_empleado, codigo_dp, codigo_actividad, calificacion_habilidades, calificacion_conocimientos, calificacion_resultados, observaciones)
@@ -1632,10 +1536,10 @@ app.post(
             id_empleado,
             codigoDp,
             it.codigo_actividad,
-            it.calificacion_habilidades || null,
-            it.calificacion_conocimientos || null,
-            it.calificacion_resultados || null,
-            it.observaciones || null,
+            it.calificacion_habilidades,
+            it.calificacion_conocimientos,
+            it.calificacion_resultados,
+            it.observaciones,
           ]
         );
       }
@@ -1650,7 +1554,7 @@ app.post(
         ? folioExistente.rows[0].folio
         : `${folioBase}-${Date.now().toString().slice(-4)}`;
 
-      const res8020 = calcularResumen8020Backend(items, ahv);
+      const res8020 = calcularResumen8020Backend(validacion.limpias, ahv);
       const negFlag = Boolean(negativa_firma);
       const fRetro = fecha_retroalimentacion ? String(fecha_retroalimentacion).slice(0, 10) : null;
       const t1 = testigo1_nombre ? String(testigo1_nombre).trim() : null;
@@ -1687,7 +1591,7 @@ app.post(
         await guardarPerfilMemoriaEmpleado(client, empRes.rows[0], codigoArea || '', req.body.perfil_actividades, req.usuario.username);
       }
       await client.query('COMMIT');
-      res.json({ ok: true, guardados: items.length, folio: folioAsignado, resumen: res8020 });
+      res.json({ ok: true, guardados: validacion.limpias.length, folio: folioAsignado, resumen: res8020 });
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch (_) {}
       console.error('[POST /api/evaluaciones]', err);
@@ -1707,7 +1611,6 @@ app.get(
     const loteId = (req.query.lote_id || '').trim();
 
     try {
-      await asegurarTablasSoporte();
 
       let areaInfo = null;
       if (codigoArea) {
@@ -1836,7 +1739,6 @@ app.patch('/api/empleados/:id_empleado/exclusion', verificarToken, requerirRol('
   const tipoExclusion = excluir ? (String((req.body && req.body.tipo_exclusion) || 'OTRA_TEMPORAL').trim().toUpperCase()) : null;
   const fechaReinc = (excluir && req.body && req.body.fecha_reincorporacion) ? String(req.body.fecha_reincorporacion).slice(0, 10) : null;
   try {
-    await asegurarTablasSoporte();
     const empRes = await pool.query('SELECT id_empleado, persona_id, codigo_dp, excluido_evaluacion, exclusion_manual FROM empleados WHERE id_empleado = $1', [idEmp]);
     if (!empRes.rows.length) return res.status(404).json({ error: 'Trabajador no encontrado' });
     const emp = empRes.rows[0];
@@ -1845,7 +1747,6 @@ app.patch('/api/empleados/:id_empleado/exclusion', verificarToken, requerirRol('
       return res.status(400).json({ error: 'Los médicos especialistas (DPM) están excluidos automáticamente por regla general.' });
     }
     const nuevoExcl = excluir ? true : esDpm;
-    await asegurarTablasFase2();
     await pool.query(
       'UPDATE empleados SET excluido_evaluacion = $1, exclusion_manual = $2, motivo_exclusion = $3, tipo_exclusion = $4, fecha_reincorporacion = $5 WHERE id_empleado = $6',
       [nuevoExcl, excluir, excluir ? motivo : null, tipoExclusion, fechaReinc, idEmp]
@@ -1871,7 +1772,6 @@ app.patch('/api/empleados/:id_empleado/exclusion', verificarToken, requerirRol('
 // ==============================================================================
 app.get('/api/areas/directorio', verificarToken, requerirRol('SUPER_ADMIN', 'CONSULTA_RRHH', 'JEFE_SERVICIO'), async (req, res) => {
   try {
-    await asegurarTablasSoporte();
     const r = await pool.query(`
       SELECT a.codigo_area, a.titulo_area, a.jefe_nombre,
         a.correo_1, a.correo_2, a.correo_3, a.activa,
@@ -1916,7 +1816,6 @@ app.patch('/api/areas/:codigo_area', verificarToken, requerirRol('SUPER_ADMIN'),
   }
 
   try {
-    await asegurarTablasSoporte();
     const curRes = await pool.query('SELECT * FROM areas WHERE codigo_area = $1', [cod]);
     if (!curRes.rows.length) return res.status(404).json({ error: 'Área no encontrada' });
     const cur = curRes.rows[0];
@@ -1972,7 +1871,6 @@ app.get('/api/planes-mejoramiento', verificarToken, requerirRol('SUPER_ADMIN', '
   const q = String(req.query.q || '').trim();
 
   try {
-    await asegurarTablasSoporte();
     const conds = [];
     const vals = [];
     if (estatus && estatus !== 'TODOS') {
@@ -2025,7 +1923,6 @@ app.post('/api/planes-mejoramiento', verificarToken, requerirRol('SUPER_ADMIN', 
   if (!acciones) return res.status(400).json({ error: 'Describe las acciones de mejora y capacitacion acordadas.' });
 
   try {
-    await asegurarTablasSoporte();
     const empRes = await pool.query('SELECT id_empleado, codigo_dp, codigo_area FROM empleados WHERE id_empleado = $1', [idEmp]);
     const emp = empRes.rows[0] || {};
     const codDp = String(b.codigo_dp || emp.codigo_dp || '').trim() || null;
@@ -2081,7 +1978,6 @@ app.patch('/api/planes-mejoramiento/:id', verificarToken, requerirRol('SUPER_ADM
   if (!idPlan) return res.status(400).json({ error: 'ID invalido' });
   const b = req.body || {};
   try {
-    await asegurarTablasSoporte();
     const curRes = await pool.query('SELECT * FROM planes_mejoramiento WHERE id = $1', [idPlan]);
     if (!curRes.rows.length) return res.status(404).json({ error: 'Plan de mejoramiento no encontrado' });
     const cur = curRes.rows[0];
@@ -2118,7 +2014,6 @@ app.post('/api/public/paquete/:token/plan-mejoramiento', async (req, res) => {
   if (!acciones) return res.status(400).json({ error: 'Ingresa las acciones de mejora.' });
 
   try {
-    await asegurarTablasSoporte();
     const vig = await obtenerPaquetePublicoVigente(pool, token);
     if (vig.error) return res.status(403).json({ error: vig.error });
     const paq = vig.paq;
@@ -2455,7 +2350,6 @@ app.patch('/api/propuestas-area/:id', verificarToken, requerirRol('SUPER_ADMIN')
 
 app.get('/api/cortes', verificarToken, requerirRol('SUPER_ADMIN', 'CONSULTA_RRHH', 'JEFE_SERVICIO'), async (req, res) => {
   try {
-    await asegurarTablasSoporte();
     const r = await pool.query(`
       SELECT l.id, l.titulo, l.periodo, l.activo, l.creado_por, l.creado_en,
         (SELECT COUNT(*)::int FROM paquetes_area_enlaces p WHERE p.lote_id = l.id) AS total_areas,
@@ -2478,7 +2372,6 @@ app.post('/api/cortes', verificarToken, requerirRol('SUPER_ADMIN'), async (req, 
   let client;
   try {
     client = await pool.connect();
-    await asegurarTablasSoporte();
     await client.query('BEGIN');
 
     const insLote = await client.query(
@@ -2533,7 +2426,6 @@ app.get('/api/cortes/:lote_id/paquetes', verificarToken, requerirRol('SUPER_ADMI
   const loteId = parseInt(req.params.lote_id, 10);
   if (!loteId) return res.status(400).json({ error: 'lote_id inválido' });
   try {
-    await asegurarTablasSoporte();
     const lRes = await pool.query('SELECT * FROM lotes_evaluacion WHERE id = $1', [loteId]);
     if (!lRes.rows.length) return res.status(404).json({ error: 'Corte no encontrado' });
 
@@ -2574,7 +2466,6 @@ app.patch('/api/paquetes/:id', verificarToken, requerirRol('SUPER_ADMIN'), async
   if (!idPaq) return res.status(400).json({ error: 'ID de paquete inválido' });
   const { jefe_asignado, activo, regenerar_token } = req.body || {};
   try {
-    await asegurarTablasSoporte();
     const curRes = await pool.query('SELECT * FROM paquetes_area_enlaces WHERE id = $1', [idPaq]);
     if (!curRes.rows.length) return res.status(404).json({ error: 'Paquete no encontrado' });
     const cur = curRes.rows[0];
@@ -2604,7 +2495,6 @@ app.get('/api/public/paquete/:token', async (req, res) => {
   const token = String(req.params.token || '').trim();
   if (!token) return res.status(400).json({ error: 'Token requerido' });
   try {
-    await asegurarTablasSoporte();
     const pRes = await pool.query(`
       SELECT p.*, l.titulo AS lote_titulo, l.periodo AS lote_periodo, l.activo AS lote_activo, l.estatus AS lote_estatus,
         a.titulo_area, a.jefe_nombre
@@ -2701,8 +2591,8 @@ async function obtenerPaquetePublicoVigente(db, token) {
 // A10: tras registrar la negativa de firma ante testigos (Política 5.7) el folio queda bloqueado.
 async function folioBloqueadoPorFirma(db, loteId, idEmp) {
   const r = await db.query(
-    'SELECT negativa_firma FROM evaluaciones_folios WHERE lote_id = $1::text AND id_empleado = $2',
-    [String(loteId), idEmp]
+    "SELECT negativa_firma FROM evaluaciones_folios WHERE COALESCE(lote_id, '') = $1::text AND id_empleado = $2",
+    [loteId === null || loteId === undefined ? '' : String(loteId), idEmp]
   );
   return r.rows.some((f) => f.negativa_firma === true);
 }
@@ -2734,7 +2624,22 @@ async function obtenerActividadesPublicas(db, codigoArea, codigoDp) {
   return [...actGen.rows, ...actAreaRows];
 }
 
-const CALIFICACIONES_VALIDAS = new Set(['S', 'A', 'B', 'C', 'D']);
+// Actividades no indispensables: las que envía el formulario o, en su defecto, las del perfil guardado.
+async function actividadesExcluidas(db, emp, codigoArea, perfilBody, permitidas) {
+  const excluidas = new Set();
+  if (Array.isArray(perfilBody) && perfilBody.length) {
+    for (const p of perfilBody) {
+      const cod = String((p && p.codigo_actividad) || '').trim();
+      if (permitidas.has(cod) && p.incluida === false) excluidas.add(cod);
+    }
+  } else {
+    const perfilMem = await obtenerPerfilMemoriaEmpleado(db, emp, codigoArea);
+    for (const [cod, inc] of Object.entries(perfilMem.mapa)) {
+      if (permitidas.has(cod) && !inc) excluidas.add(cod);
+    }
+  }
+  return excluidas;
+}
 
 app.get('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) => {
   const token = String(req.params.token || '').trim();
@@ -2831,56 +2736,13 @@ app.post('/api/public/paquete/:token/empleado/:id_empleado', async (req, res) =>
     // y sin omitir ninguna actividad indispensable (evita esquivar el candado de seguridad).
     const actividadesPermitidas = await obtenerActividadesPublicas(client, paq.codigo_area, emp.codigo_dp);
     const codigosPermitidos = new Set(actividadesPermitidas.map((a) => String(a.codigo_actividad)));
-    const excluidas = new Set();
-    const perfilBody = req.body && req.body.perfil_actividades;
-    if (Array.isArray(perfilBody) && perfilBody.length) {
-      for (const p of perfilBody) {
-        const cod = String((p && p.codigo_actividad) || '').trim();
-        if (codigosPermitidos.has(cod) && p.incluida === false) excluidas.add(cod);
-      }
-    } else {
-      const perfilMem = await obtenerPerfilMemoriaEmpleado(client, emp, paq.codigo_area);
-      for (const [cod, inc] of Object.entries(perfilMem.mapa)) {
-        if (codigosPermitidos.has(cod) && !inc) excluidas.add(cod);
-      }
-    }
-
-    const evaluacionesLimpias = [];
-    const vistos = new Set();
-    for (const item of evaluaciones) {
-      const cod = String((item && item.codigo_actividad) || '').trim();
-      if (!codigosPermitidos.has(cod)) {
-        try { await client.query('ROLLBACK'); } catch (_) {}
-        return res.status(400).json({ error: `La actividad "${cod}" no está asignada a este trabajador.` });
-      }
-      if (excluidas.has(cod)) {
-        try { await client.query('ROLLBACK'); } catch (_) {}
-        return res.status(400).json({ error: `La actividad "${cod}" está marcada como no indispensable y no debe calificarse.` });
-      }
-      if (vistos.has(cod)) {
-        try { await client.query('ROLLBACK'); } catch (_) {}
-        return res.status(400).json({ error: `La actividad "${cod}" viene duplicada.` });
-      }
-      vistos.add(cod);
-      const cals = ['calificacion_habilidades', 'calificacion_conocimientos', 'calificacion_resultados']
-        .map((k) => String((item && item[k]) || '').trim().toUpperCase());
-      if (!cals.every((c) => CALIFICACIONES_VALIDAS.has(c))) {
-        try { await client.query('ROLLBACK'); } catch (_) {}
-        return res.status(400).json({ error: `Calificación inválida en "${cod}": solo se admiten S, A, B, C o D.` });
-      }
-      evaluacionesLimpias.push({
-        codigo_actividad: cod,
-        calificacion_habilidades: cals[0],
-        calificacion_conocimientos: cals[1],
-        calificacion_resultados: cals[2],
-        observaciones: String((item && item.observaciones) || '').trim() || null
-      });
-    }
-    const faltantes = [...codigosPermitidos].filter((c) => !excluidas.has(c) && !vistos.has(c));
-    if (faltantes.length) {
+    const excluidas = await actividadesExcluidas(client, emp, paq.codigo_area, req.body && req.body.perfil_actividades, codigosPermitidos);
+    const validacion = validarCalificaciones(evaluaciones, { permitidas: codigosPermitidos, excluidas });
+    if (validacion.error) {
       try { await client.query('ROLLBACK'); } catch (_) {}
-      return res.status(400).json({ error: `Faltan calificar actividades asignadas: ${faltantes.join(', ')}` });
+      return res.status(400).json({ error: validacion.error });
     }
+    const evaluacionesLimpias = validacion.limpias;
 
     const nombreEval = String(evaluador_nombre || paq.evaluador_confirmado || paq.jefe_asignado || 'Jefe de Servicio').trim();
     if (evaluador_nombre && !paq.evaluador_confirmado) {
@@ -2964,7 +2826,6 @@ app.get('/api/empleados/directorio',
     const offset = Math.max(parseInt(req.query.offset || '0', 10) || 0, 0);
 
     try {
-      await asegurarTablasSoporte();
 
       const baseParams = [];
       let baseWhere = 'WHERE 1=1';
@@ -3147,7 +3008,6 @@ app.get(
       async (req, res) => {
         const idEmp = String(req.params.id_empleado || '').trim();
         try {
-          await asegurarTablasSoporte();
 
           const empRes = await pool.query(
             `SELECT e.*,
@@ -3349,7 +3209,6 @@ app.get(
         let client;
         try {
           client = await pool.connect();
-          await asegurarTablasSoporte();
           await client.query('BEGIN');
 
           const empRes = await client.query(
@@ -3505,50 +3364,6 @@ app.get(
 // - Evaluacion Inicial de Competencias 1er Mes (MOP-HU-536-SQE-RC-13)
 // - Reporte Consolidado de Cierre de Corte y DNC (MOP-HU-536-SQE-RC-17)
 // ============================================================================
-let __promise_asegurarTablasFase2 = null;
-async function asegurarTablasFase2() {
-  if (__promise_asegurarTablasFase2) return __promise_asegurarTablasFase2;
-  __promise_asegurarTablasFase2 = (async () => {
-
-  await pool.query(`
-    
-    
-    CREATE TABLE IF NOT EXISTS evaluaciones_iniciales (
-      id SERIAL PRIMARY KEY,
-      folio_inicial VARCHAR(80) UNIQUE,
-      id_empleado VARCHAR(50) NOT NULL,
-      persona_id INTEGER,
-      codigo_dp VARCHAR(50),
-      codigo_area VARCHAR(50),
-      motivo VARCHAR(40) NOT NULL DEFAULT 'NUEVO_INGRESO',
-      fecha_ingreso DATE,
-      fecha_limite DATE,
-      fecha_evaluacion DATE NOT NULL DEFAULT CURRENT_DATE,
-      instructor_nombre VARCHAR(200) NOT NULL,
-      dom1_funciones_ok BOOLEAN NOT NULL DEFAULT TRUE,
-      dom1_evidencia TEXT,
-      dom2_normativa_ok BOOLEAN NOT NULL DEFAULT TRUE,
-      dom2_metodo VARCHAR(40) DEFAULT 'CAMPO',
-      dom2_evidencia TEXT,
-      dom3_seguridad_epp_ok BOOLEAN NOT NULL DEFAULT TRUE,
-      dom3_evidencia TEXT,
-      dictamen VARCHAR(30) NOT NULL DEFAULT 'COMPETENTE',
-      resolucion VARCHAR(60),
-      fecha_proxima_eid_3m DATE,
-      observaciones TEXT,
-      negativa_firma BOOLEAN NOT NULL DEFAULT FALSE,
-      fecha_retroalimentacion DATE,
-      testigo1_nombre VARCHAR(200),
-      testigo2_nombre VARCHAR(200),
-      creado_por VARCHAR(100),
-      creado_en TIMESTAMP NOT NULL DEFAULT NOW(),
-      actualizado_en TIMESTAMP NOT NULL DEFAULT NOW()
-    );
-  `);
-
-  })().catch((err) => { __promise_asegurarTablasFase2 = null; throw err; });
-  return __promise_asegurarTablasFase2;
-}
 
 // 2.1 Evaluaciones Iniciales de Competencias (RC-13)
 app.get(
@@ -3561,7 +3376,6 @@ app.get(
     const q = String(req.query.q || '').trim();
     const idEmp = String(req.query.id_empleado || '').trim();
     try {
-      await asegurarTablasFase2();
       const conds = [];
       const vals = [];
       if (area) { vals.push(area); conds.push(`ei.codigo_area = $${vals.length}`); }
@@ -3638,7 +3452,6 @@ app.post(
     if (!instructor) return res.status(400).json({ error: 'El nombre del instructor asignado es obligatorio.' });
 
     try {
-      await asegurarTablasFase2();
       const empRes = await pool.query(
         'SELECT id_empleado, persona_id, codigo_dp, codigo_area, fecha_ingreso FROM empleados WHERE id_empleado = $1',
         [idEmp]
@@ -3718,8 +3531,6 @@ app.get(
     const loteId = String(req.query.lote_id || '').trim();
     const codigoArea = String(req.query.codigo_area || '').trim();
     try {
-      await asegurarTablasSoporte();
-      await asegurarTablasFase2();
 
       let loteInfo = null;
       if (loteId) {
@@ -3950,31 +3761,6 @@ app.get(
 // Opcion 1: Proponer nueva FEA (PENDIENTE de aprobacion RH/Calidad)
 // Opcion 2: Asignar FEA ya APROBADA del mismo DP dentro de la misma area
 // ============================================================================
-let __promise_asegurarTablaFeaAsignadas = null;
-async function asegurarTablaFeaAsignadas() {
-  if (__promise_asegurarTablaFeaAsignadas) return __promise_asegurarTablaFeaAsignadas;
-  __promise_asegurarTablaFeaAsignadas = (async () => {
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS empleado_fea_asignadas (
-      id SERIAL PRIMARY KEY,
-      persona_id INTEGER,
-      id_empleado VARCHAR(50) NOT NULL,
-      codigo_area VARCHAR(50) NOT NULL,
-      codigo_dp VARCHAR(50) NOT NULL,
-      area_actividad_id INTEGER,
-      codigo_actividad VARCHAR(60) NOT NULL,
-      asignado_por VARCHAR(120),
-      activa BOOLEAN NOT NULL DEFAULT TRUE,
-      creado_en TIMESTAMP NOT NULL DEFAULT NOW(),
-      actualizado_en TIMESTAMP NOT NULL DEFAULT NOW(),
-      UNIQUE (id_empleado, codigo_area, codigo_actividad)
-    );
-  `);
-
-  })().catch((err) => { __promise_asegurarTablaFeaAsignadas = null; throw err; });
-  return __promise_asegurarTablaFeaAsignadas;
-}
 
 app.get(
   '/api/fea-aprobadas',
@@ -3988,7 +3774,6 @@ app.get(
       return res.status(400).json({ error: 'codigo_area y codigo_dp son requeridos.' });
     }
     try {
-      await asegurarTablaFeaAsignadas();
       let personaId = null;
       if (idEmp) {
         const er = await pool.query('SELECT persona_id FROM empleados WHERE id_empleado = $1', [idEmp]);
@@ -4045,7 +3830,6 @@ app.post(
       return res.status(400).json({ error: 'id_empleado, codigo_area y codigo_actividad son obligatorios.' });
     }
     try {
-      await asegurarTablaFeaAsignadas();
       const empRes = await pool.query('SELECT id_empleado, persona_id, codigo_dp, codigo_area FROM empleados WHERE id_empleado = $1', [idEmp]);
       if (!empRes.rows.length) return res.status(404).json({ error: 'Trabajador no encontrado.' });
       const emp = empRes.rows[0];
@@ -4097,7 +3881,6 @@ app.get('/api/public/paquete/:token/empleado/:id_empleado/fea-aprobadas', async 
   const token = String(req.params.token || '').trim();
   const idEmp = String(req.params.id_empleado || '').trim();
   try {
-    await asegurarTablaFeaAsignadas();
     const vig = await obtenerPaquetePublicoVigente(pool, token);
     if (vig.error) return res.status(403).json({ error: vig.error });
     const paq = vig.paq;
@@ -4146,7 +3929,6 @@ app.post('/api/public/paquete/:token/empleado/:id_empleado/fea-asignadas', async
   if (!codigoActividad) return res.status(400).json({ error: 'codigo_actividad es obligatorio.' });
 
   try {
-    await asegurarTablaFeaAsignadas();
     const vig = await obtenerPaquetePublicoVigente(pool, token);
     if (vig.error) return res.status(403).json({ error: vig.error });
     const paq = vig.paq;
@@ -4205,33 +3987,8 @@ app.post('/api/public/paquete/:token/empleado/:id_empleado/fea-asignadas', async
 // ============================================================================
 // MEMORIA DE EVALUACIONES (FC / FEA) + DP PERSONALIZADA DEL TRABAJADOR
 // ============================================================================
-let __promise_asegurarTablaPerfilActividades = null;
-async function asegurarTablaPerfilActividades() {
-  if (__promise_asegurarTablaPerfilActividades) return __promise_asegurarTablaPerfilActividades;
-  __promise_asegurarTablaPerfilActividades = (async () => {
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS empleado_perfil_actividades (
-      id SERIAL PRIMARY KEY,
-      persona_id INTEGER,
-      id_empleado VARCHAR(50) NOT NULL,
-      codigo_dp VARCHAR(50) NOT NULL,
-      codigo_area VARCHAR(50) NOT NULL DEFAULT '',
-      codigo_actividad VARCHAR(80) NOT NULL,
-      alcance VARCHAR(20) NOT NULL DEFAULT 'GENERAL',
-      incluida BOOLEAN NOT NULL DEFAULT TRUE,
-      actualizado_por VARCHAR(150),
-      actualizado_en TIMESTAMP NOT NULL DEFAULT NOW(),
-      UNIQUE (id_empleado, codigo_dp, codigo_area, codigo_actividad)
-    );
-  `);
-
-  })().catch((err) => { __promise_asegurarTablaPerfilActividades = null; throw err; });
-  return __promise_asegurarTablaPerfilActividades;
-}
 
 async function obtenerPerfilMemoriaEmpleado(db, emp, codigoArea) {
-  await asegurarTablaPerfilActividades();
   const codDp = String((emp && emp.codigo_dp) || '').trim().toUpperCase();
   const codArea = String(codigoArea || (emp && emp.codigo_area) || '').trim();
   const idEmp = String((emp && emp.id_empleado) || '').trim();
@@ -4268,7 +4025,6 @@ async function obtenerPerfilMemoriaEmpleado(db, emp, codigoArea) {
 
 async function guardarPerfilMemoriaEmpleado(db, emp, codigoArea, perfilLista, usuario) {
   if (!Array.isArray(perfilLista) || !perfilLista.length) return 0;
-  await asegurarTablaPerfilActividades();
   const codDp = String((emp && emp.codigo_dp) || '').trim().toUpperCase();
   const codArea = String(codigoArea || (emp && emp.codigo_area) || '').trim();
   const idEmp = String((emp && emp.id_empleado) || '').trim();
@@ -4467,6 +4223,8 @@ app.get('/api/public/paquete/:token/empleado/:id_empleado/dp-personalizada', asy
     const vig = await obtenerPaquetePublicoVigente(pool, token);
     if (vig.error) return res.status(403).json({ error: vig.error });
     const paq = vig.paq;
+    const pertenece = await pool.query('SELECT 1 FROM empleados WHERE id_empleado = $1 AND codigo_area = $2', [idEmp, paq.codigo_area]);
+    if (!pertenece.rows.length) return res.status(404).json({ error: 'Trabajador no pertenece a esta área.' });
     const dp = await construirDpPersonalizada(pool, idEmp, paq.codigo_area);
     if (!dp) return res.status(404).json({ error: 'Trabajador no encontrado.' });
     res.json(dp);
@@ -4494,7 +4252,7 @@ if (require.main === module) {
     console.error(`Configuración inválida, el servicio no arranca. Revisar: ${faltas.join(', ')}`);
     process.exit(1);
   }
-  inicializarEsquemaAlArrancar();
+  verificarEsquemaAlArrancar();
   app.listen(PORT, () => {
     console.log(`API Evaluación de Desempeño corriendo en puerto ${PORT}`);
   });

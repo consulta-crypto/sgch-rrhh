@@ -1207,6 +1207,29 @@
 
         window.cambiarTab = cambiarTab;
 
+        // Excel suele guardar CSV en Windows-1252: si UTF-8 produce caracteres inválidos, se relee así.
+        window.leerArchivoCsv = async function(event) {
+          const archivo = event.target.files && event.target.files[0];
+          if (!archivo) return;
+          if (archivo.size > 6 * 1024 * 1024) return alert('El archivo supera 6 MB.');
+          const bytes = await archivo.arrayBuffer();
+          let texto = new TextDecoder('utf-8').decode(bytes);
+          if (texto.includes('\uFFFD')) texto = new TextDecoder('windows-1252').decode(bytes);
+          document.getElementById('csvTextoInput').value = texto;
+        };
+
+        window.cargarPlantillaCsv = function() {
+          document.getElementById('csvTextoInput').value = [
+            'id_empleado,nombre,apellido_paterno,apellido_materno,codigo_area,codigo_dp,turno,tipo_nomina,fecha_ingreso',
+            'EJEMPLO-001,NOMBRE,FICTICIO,UNO,CIR-GEN,DP-ENF-01,MATUTINO,BASE,15/01/2027',
+          ].join('\n');
+        };
+
+        window.pagDir = function(offset) {
+          window._dirOff = Math.max(0, offset);
+          cargarDirectorioArea(false);
+        };
+
         async function enviarCsvEmpleados(dryRun) {
           const csv = document.getElementById('csvTextoInput').value;
           if (!csv.trim()) return alert('Pega o selecciona un archivo CSV primero.');
@@ -1225,7 +1248,7 @@
       const filasHtml = (data.resultados || []).map((r) => {
         const esErr = r.estatus === 'ERROR';
         const badgeCls = esErr ? 'error' : 'aprobada';
-        const detalle = esErr ? r.errores.join('; ') : 'OK';
+        const detalle = esErr ? r.errores.join('; ') : (r.observacion || 'OK');
         return `
           <tr>
             <td>${r.fila}</td>
@@ -2471,6 +2494,7 @@ window.llenarPendientesConB = function() {
         body: JSON.stringify({
           id_empleado: evalDataActual.empleado.id_empleado,
           lote_id: evalDataActual.lote ? evalDataActual.lote.id : null,
+          codigo_area: evalDataActual.area_activa || null,
           items
         })
       });
@@ -2478,6 +2502,7 @@ window.llenarPendientesConB = function() {
       if (!res.ok) return alert(data.error || 'Error guardando evaluación');
       alert(`Simulación guardada: solo se registraron ${data.guardados} actividades indispensables.`);
       cargarEvaluacionEmpleado();
+      return true;
     }
 
     actualizarSesion();
@@ -4334,10 +4359,11 @@ if (typeof guardarEvaluacion === 'function') {
         return;
       }
     }
-    await _origGuardarEvalSim();
-    if ((info.letra === 'C' || info.letra === 'D') && evalDataActual && evalDataActual.empleado) {
+    const guardada = await _origGuardarEvalSim();
+    if (guardada && (info.letra === 'C' || info.letra === 'D') && evalDataActual && evalDataActual.empleado) {
       await guardarPlanMejoraDesdeSimulador(info);
     }
+    return guardada;
   };
 }
 
@@ -5265,8 +5291,8 @@ window.imprimirPmidDesdeHistorial = function(idx) {
           return;
         }
       }
-      await _origGuardarSim.apply(this, arguments);
-      if (info.requierePmid && info.letra !== 'C' && info.letra !== 'D' && typeof window.guardarPlanMejoraDesdeSimulador === 'function') {
+      const guardada = await _origGuardarSim.apply(this, arguments);
+      if (guardada && info.requierePmid && info.letra !== 'C' && info.letra !== 'D' && typeof window.guardarPlanMejoraDesdeSimulador === 'function') {
         await window.guardarPlanMejoraDesdeSimulador(info);
       }
     };
