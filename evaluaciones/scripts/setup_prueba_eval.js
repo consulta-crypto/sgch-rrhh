@@ -71,17 +71,17 @@ const { Pool } = require('pg');
         fecha_ingreso = EXCLUDED.fecha_ingreso,
         activo = TRUE,
         actualizado_en = NOW()
-    `, ['110529', 'DAVID', 'MEIZOSO', 'SALAS', 'MATUTINO', 'DP059', '2014-05-14']);
+    `, ['99999', 'JUAN', 'PEREZ', 'LOPEZ', 'MATUTINO', 'DP059', '2020-01-15']);
 
     await client.query(`
       INSERT INTO lotes_evaluacion (titulo, turno, tipo_evaluacion, token, estatus)
-      VALUES ('Prueba Piloto DP059 - Matutino', 'MATUTINO', 'ANUAL', 'TOKEN-PRUEBA-110529', 'ABIERTO')
+      VALUES ('Prueba Piloto DP059 - Matutino', 'MATUTINO', 'ANUAL', 'TOKEN-PRUEBA-99999', 'ABIERTO')
       ON CONFLICT (token) DO NOTHING
     `);
 
     await client.query('COMMIT');
     const dpCheck = await client.query('SELECT codigo_dp, titulo_puesto FROM descripciones_puesto WHERE codigo_dp = $1', ['DP059']);
-    console.log('Empleado 110529 listo. Puesto DP059:', dpCheck.rows[0] || 'No encontrado en descripciones_puesto');
+    console.log('Empleado 99999 listo. Puesto DP059:', dpCheck.rows[0] || 'No encontrado en descripciones_puesto');
   } catch (e) {
     await client.query('ROLLBACK');
     console.error('Error:', e.message);

@@ -794,7 +794,7 @@
             <div style="grid-column: span 2;">
               <label class="muted" for="dirBuscarInput">Buscador rápido (Nombre, Apellidos, Matrícula o #ID Único)</label>
               <div style="display:flex; gap:8px; margin-top:4px;">
-                <input id="dirBuscarInput" type="text" placeholder="Ej. MEIZOSO, 110529 o #1..." style="flex:1;" oninput="filtrarDirectorioDebounce()" onkeydown="if(event.key==='Enter') cargarDirectorioArea(true)" />
+                <input id="dirBuscarInput" type="text" placeholder="Ej. PEREZ, 99999 o #1..." style="flex:1;" oninput="filtrarDirectorioDebounce()" onkeydown="if(event.key==='Enter') cargarDirectorioArea(true)" />
                 <button type="button" onclick="cargarDirectorioArea(true)">Buscar</button>
                 <button type="button" style="background:#64748b;" onclick="limpiarFiltrosDirectorio()">Limpiar</button>
               </div>
@@ -852,7 +852,7 @@
             </div>
             <div style="grid-column: span 2;">
               <label class="muted" for="pmidBuscarInput">Buscar por trabajador, matrícula, folio PMID o servicio</label>
-              <input id="pmidBuscarInput" type="text" placeholder="Ej. PMID-2026, 110529, Cirugía..." style="width:100%; box-sizing:border-box; margin-top:4px;" oninput="renderTablaPlanesMejora()" />
+              <input id="pmidBuscarInput" type="text" placeholder="Ej. PMID-2026, 99999, Cirugía..." style="width:100%; box-sizing:border-box; margin-top:4px;" oninput="renderTablaPlanesMejora()" />
             </div>
           </div>
 
